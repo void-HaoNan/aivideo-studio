@@ -90,11 +90,11 @@
         <button class="btn ghost douyin-account-switch" id="biliAccountSwitch" type="button">切换账号</button>
       </div>
       <div class="douyin-tabs" id="biliActions" role="tablist" aria-label="B站内容来源" hidden>
-        <button class="btn ghost douyin-tab" id="biliHistory" type="button" role="tab" aria-selected="true" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 观看历史</button>
+        <button class="btn ghost douyin-tab" id="biliOwn" type="button" role="tab" aria-selected="true" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 我的作品</button>
         <button class="btn ghost douyin-tab" id="biliFav" type="button" role="tab" aria-selected="false" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-plus"/></svg> 我的收藏</button>
       </div>
       <button class="btn ghost douyin-login-btn" id="biliLogin" type="button" hidden><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 扫码登录</button>
-      <div class="douyin-body" id="biliBody" role="tabpanel" aria-labelledby="biliHistory" hidden>
+      <div class="douyin-body" id="biliBody" role="tabpanel" aria-labelledby="biliOwn" hidden>
         <div class="douyin-folder" id="biliFolderBar" hidden>
           <label for="biliFolderSelect">收藏夹</label>
           <select id="biliFolderSelect" aria-label="选择收藏夹"></select>
@@ -173,7 +173,7 @@
           <option value="4k">4K</option>
         </select>
       </div>
-      <p class="hintline" id="setDownloadQualityHint">选择 1080P 但当前视频不支持时自动回退 720P</p>
+      <p class="hintline" id="setDownloadQualityHint">当前视频不支持所选画质时自动逐级回退到可用画质</p>
     </div>
 
     <div class="sec accent sec-subs">字幕与翻译</div>

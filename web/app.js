@@ -5638,22 +5638,23 @@ if($("#douyinCard"))$("#douyinCard").addEventListener("toggle",()=>{
 });
 /* ---- B站发现列表：与抖音同构，作业端点 + 60 秒缓存（bit 每次调用约 10 秒） ---- */
 let biliItems=[], biliWorksSeq=0;
-let biliSource="history", biliHasMore=false;
+let biliSource="own", biliHasMore=false;
 let biliImporting=false, biliSelected=new Set();
 let biliImportSeq=0;
+let biliOwnPage=0, biliOwnNextPage=null, biliOwnLoading=false;
 let biliFavFolderId="", biliFavPage=0, biliFavNextPage=null;
 let biliFavLoading=false, biliFavFolders=null, biliFavFoldersTask=null;
-const BILI_PAGE_SIZE=30;
+const BILI_OWN_PAGE_SIZE=20;
 const BILI_FAV_PAGE_SIZE=20;
-const BILI_SOURCES=["history","fav"];
-const BILI_SOURCE_LABELS={history:"历史",fav:"收藏"};
+const BILI_SOURCES=["own","fav"];
+const BILI_SOURCE_LABELS={own:"作品",fav:"收藏"};
 const BILI_CACHE_TTL_MS=60000;
-const biliCache={history:null};
+const biliCache={own:null};
 const biliFavCache=new Map();
 let biliCacheGen=0, biliPrefetchTask=null;
 const biliInflight=new Map();
 function biliIdleText(){
-  return "选择“观看历史 / 我的收藏”，勾选后批量导入或点击条目右侧“导入”。";
+  return "选择“我的作品 / 我的收藏”，勾选后批量导入或点击条目右侧“导入”。";
 }
 function biliDisplayAccount(status){
   if(!status)return "";
@@ -5755,9 +5756,13 @@ function biliItemRow(item,index){
 }
 function biliCacheState(payload,error){
   const hasMore=payload&&(payload.has_more!==undefined?payload.has_more:payload.hasMore);
+  const raw=payload&&(payload.next_page!==undefined?payload.next_page:payload.nextPage);
+  const nextPage=hasMore&&raw!==null&&raw!==undefined&&Number(raw)>=1
+    ?Number(raw):null;
   return {
     items:Array.isArray(payload&&payload.items)?payload.items:[],
     hasMore:!!hasMore,
+    nextPage,
     error:error||null,
     at:Date.now(),
     fromCache:!!(payload&&(payload.from_cache!==undefined?payload.from_cache:payload.fromCache))
@@ -5768,8 +5773,8 @@ function biliShowFolderBar(show){
   if(bar)bar.hidden=!show;
 }
 function biliSetTab(source){
-  biliSource=BILI_SOURCES.includes(source)?source:"history";
-  const map={history:$("#biliHistory"),fav:$("#biliFav")};
+  biliSource=BILI_SOURCES.includes(source)?source:"own";
+  const map={own:$("#biliOwn"),fav:$("#biliFav")};
   Object.keys(map).forEach(key=>{
     if(map[key])map[key].setAttribute("aria-selected",String(key===biliSource));
   });
@@ -5778,24 +5783,17 @@ function biliSetTab(source){
   biliShowFolderBar(biliSource==="fav");
 }
 function biliSyncMore(){
-  const fav=biliSource==="fav";
   const end=$("#biliEnd"), more=$("#biliMore");
   const hasItems=biliItems.length>0;
+  const loading=biliSource==="fav"?biliFavLoading:biliOwnLoading;
   if(more){
-    more.hidden=!(fav&&biliHasMore&&hasItems);
-    more.disabled=biliFavLoading;
-    more.textContent=biliFavLoading?"正在加载…":"加载更多";
+    more.hidden=!(biliHasMore&&hasItems);
+    more.disabled=loading;
+    more.textContent=loading?"正在加载…":"加载更多";
   }
   if(end){
-    if(fav){
-      end.hidden=!hasItems||biliHasMore||biliFavLoading;
-      end.textContent="已全部加载";
-    }else{
-      end.hidden=!hasItems;
-      end.textContent=biliHasMore
-        ?`已加载最近 ${biliItems.length} 条`
-        :"已全部加载";
-    }
+    end.hidden=!(hasItems&&!biliHasMore);
+    end.textContent="已全部加载";
   }
   const batch=$("#biliBatch");
   if(batch)batch.hidden=!biliItems.length;
@@ -5845,7 +5843,10 @@ function biliCacheFresh(state){
 }
 function biliInvalidateCache(){
   biliCacheGen++;
-  biliCache.history=null;
+  biliCache.own=null;
+  biliOwnPage=0;
+  biliOwnNextPage=null;
+  biliOwnLoading=false;
   biliFavCache.clear();
   biliFavFolders=null;
   biliFavFoldersTask=null;
@@ -5857,24 +5858,36 @@ function biliInvalidateCache(){
   biliInflight.clear();
   cliJobCancelPlatform("bili");
 }
-async function biliFetchWorks(source){
-  const wanted=BILI_SOURCES.includes(source)?source:"history";
-  const key=wanted;
+async function biliFetchOwnPage(page){
+  const pageNo=Number(page);
+  const key=`own:${pageNo}`;
   const running=biliInflight.get(key);
   if(running)return running;
   const task=(async()=>{
-    biliShowLoading(wanted,{startedAt:Date.now()});
+    biliShowLoading("own",{startedAt:Date.now()});
     const result=await cliJobRun({
       platform:"bili",
-      action:"works",
-      source:wanted,
-      // 作业层只读观看历史；收藏夹需先选夹，不走本函数。
-      payload:{count:BILI_PAGE_SIZE},
-      onRunning:(state,runningTask)=>biliShowLoading(wanted,runningTask,state)
+      action:"own",
+      source:"own",
+      payload:{page:pageNo,page_size:BILI_OWN_PAGE_SIZE},
+      onRunning:(state,runningTask)=>biliShowLoading("own",runningTask,state)
     });
     if(!result)return null;
     if(!result.ok)throw new Error(result.error||"读取失败");
-    return biliCacheState(result.result);
+    const payload=result.result||{};
+    const items=Array.isArray(payload.items)?payload.items:[];
+    const hasMore=!!(payload.has_more!==undefined?payload.has_more:payload.hasMore);
+    let nextPage=payload.next_page!==undefined&&payload.next_page!==null
+      ?Number(payload.next_page):null;
+    if(hasMore&&!(nextPage>=1))nextPage=pageNo+1;
+    return {
+      page:pageNo,
+      items,
+      has_more:hasMore,
+      next_page:hasMore?nextPage:null,
+      total:payload.total,
+      from_cache:!!(payload.from_cache!==undefined?payload.from_cache:payload.fromCache)
+    };
   })();
   biliInflight.set(key,task);
   try{ return await task; }
@@ -6032,6 +6045,83 @@ async function biliLoadFavPage(folderId,page,opts={}){
     }
   }
 }
+function biliApplyOwnPage(page,state,reset){
+  const list=$("#biliList");
+  if(!list)return;
+  if(reset)biliResetList("own");
+  biliOwnPage=Number(page)||1;
+  biliHasMore=!!state.has_more;
+  biliOwnNextPage=biliHasMore?(Number(state.next_page)||biliOwnPage+1):null;
+  list.dataset.fromCache=state.from_cache?"1":"0";
+  if(state.error){
+    list.innerHTML=biliEmptyRow(biliFailureText("作品",state.error),true);
+  }else if(!biliItems.length&&!state.items.length){
+    if(reset)list.innerHTML=biliEmptyRow("暂无作品，暂无可导入的视频。");
+  }else if(state.items.length){
+    if(reset)list.innerHTML="";
+    const existing=new Set(biliItems.map(biliItemKey));
+    const fresh=[];
+    state.items.forEach(item=>{
+      const key=biliItemKey(item);
+      if(!key||existing.has(key))return;
+      existing.add(key);
+      fresh.push(item);
+    });
+    biliAppendRows(fresh);
+  }
+  biliSyncMore();
+  biliUpdateSelectionUi();
+}
+async function biliLoadOwnPage(page,opts={}){
+  const pageNo=Number(page);
+  if(!Number.isInteger(pageNo)||pageNo<1)return;
+  const reset=!!opts.reset;
+  const seq=++biliWorksSeq;
+  const list=$("#biliList");
+  if(reset){
+    biliResetList("own");
+    if(list)list.innerHTML=biliEmptyRow(biliLoadingText("own",{startedAt:Date.now()}));
+  }else{
+    biliOwnLoading=true;
+    biliSyncMore();
+    biliUpdateSelectionUi();
+  }
+  try{
+    const state=await biliFetchOwnPage(pageNo);
+    if(!state||seq!==biliWorksSeq)return;
+    biliApplyOwnPage(pageNo,state,reset);
+    const cached=biliCache.own;
+    if(reset||!cached){
+      biliCache.own=biliCacheState({
+        items:biliItems.slice(),
+        has_more:biliHasMore,
+        next_page:biliOwnNextPage,
+        from_cache:state.from_cache
+      });
+    }else{
+      cached.items=biliItems.slice();
+      cached.hasMore=biliHasMore;
+      cached.nextPage=biliOwnNextPage;
+      cached.at=Date.now();
+      cached.fromCache=!!state.from_cache;
+    }
+  }catch(e){
+    if(seq!==biliWorksSeq)return;
+    if(reset){
+      biliResetList("own");
+      if(list)list.innerHTML=biliEmptyRow(biliFailureText("作品",e),true);
+    }else{
+      biliSetProgress(`加载更多作品失败：${String(e&&e.message||e)}`,true);
+    }
+  }
+  finally{
+    if(seq===biliWorksSeq){
+      biliOwnLoading=false;
+      biliSyncMore();
+      biliUpdateSelectionUi();
+    }
+  }
+}
 async function biliLoadFavTab(){
   const seq=++biliWorksSeq;
   biliSetTab("fav");
@@ -6169,6 +6259,11 @@ function biliResetList(source){
   biliItems=[];
   biliSelected=new Set();
   biliHasMore=false;
+  if(source==="own"){
+    biliOwnPage=0;
+    biliOwnNextPage=null;
+    biliOwnLoading=false;
+  }
   biliSetProgress("");
   biliUpdateSelectionUi();
   biliSyncMore();
@@ -6182,6 +6277,10 @@ function biliRenderCached(source){
   biliResetList(source);
   list.dataset.fromCache=state.fromCache?"1":"0";
   biliHasMore=state.hasMore;
+  if(source==="own"){
+    biliOwnPage=1;
+    biliOwnNextPage=biliHasMore?(Number(state.nextPage)||2):null;
+  }
   if(state.error){
     list.innerHTML=biliEmptyRow(biliFailureText(kind,state.error),true);
   }else if(!state.items.length){
@@ -6199,9 +6298,9 @@ async function biliPrefetchBoth(){
   const gen=biliCacheGen;
   const seq=++biliWorksSeq;
   const task=(async()=>{
-    const sources=["history"];
+    const sources=["own"];
     const results=await Promise.allSettled(
-      sources.map(source=>biliFetchWorks(source)));
+      sources.map(source=>biliFetchOwnPage(1)));
     if(gen!==biliCacheGen||seq!==biliWorksSeq)return;
     results.forEach((result,index)=>{
       const source=sources[index];
@@ -6226,43 +6325,23 @@ async function biliLoadInitial(){
   if(biliCache[biliSource])biliRenderCached(biliSource);
 }
 function biliSelectSource(source){
-  const wanted=BILI_SOURCES.includes(source)?source:"history";
+  const wanted=BILI_SOURCES.includes(source)?source:"own";
   if(wanted==="fav")return biliLoadFavTab();
   if(biliSource==="fav"){
     biliWorksSeq++;
     biliFavLoading=false;
   }
   biliShowFolderBar(false);
-  const cached=biliCache[wanted];
-  if(cached&&!cached.error&&biliCacheFresh(cached)){ biliRenderCached(wanted); return Promise.resolve(); }
+  const cached=biliCache.own;
+  if(cached&&!cached.error&&biliCacheFresh(cached)){ biliRenderCached("own"); return Promise.resolve(); }
   if(biliPrefetchTask){
     return biliPrefetchTask.then(()=>{
-      const state=biliCache[wanted];
-      if(state&&!state.error)biliRenderCached(wanted);
-      else return loadBiliWorks(wanted);
+      const state=biliCache.own;
+      if(state&&!state.error)biliRenderCached("own");
+      else return biliLoadOwnPage(1,{reset:true});
     });
   }
-  return loadBiliWorks(wanted);
-}
-async function loadBiliWorks(source){
-  const list=$("#biliList");
-  if(!list)return;
-  const wanted=BILI_SOURCES.includes(source)?source:"history";
-  const seq=++biliWorksSeq;
-  biliResetList(wanted);
-  list.innerHTML=biliEmptyRow(biliLoadingText(wanted,{startedAt:Date.now()}));
-  try{
-    const state=await biliFetchWorks(wanted);
-    if(state===null||seq!==biliWorksSeq)return;
-    biliCache[wanted]=biliCacheState(state);
-    if(wanted!==biliSource)return;
-    biliRenderCached(wanted);
-  }catch(e){
-    if(seq!==biliWorksSeq)return;
-    biliCache[wanted]=biliCacheState(null,e);
-    if(wanted!==biliSource)return;
-    biliRenderCached(wanted);
-  }
+  return biliLoadOwnPage(1,{reset:true});
 }
 async function biliOpenCard(){
   if(!biliStatus||biliStatus.checking)await loadBiliStatus(true);
@@ -6289,7 +6368,15 @@ function importBiliItem(item){
   if(typeof clearUrlError==="function")clearUrlError();
   $("#go").click();
 }
-if($("#biliHistory"))$("#biliHistory").onclick=()=>biliSelectSource("history");
+function biliLoadMore(){
+  if(biliSource==="fav"){
+    if(biliFavLoading||!biliHasMore||!biliFavNextPage)return;
+    return biliLoadFavPage(biliFavFolderId,biliFavNextPage,{reset:false});
+  }
+  if(biliOwnLoading||!biliHasMore||!biliOwnNextPage)return;
+  return biliLoadOwnPage(biliOwnNextPage,{reset:false});
+}
+if($("#biliOwn"))$("#biliOwn").onclick=()=>biliSelectSource("own");
 if($("#biliFav"))$("#biliFav").onclick=()=>biliSelectSource("fav");
 if($("#biliFolderSelect"))$("#biliFolderSelect").addEventListener("change",()=>{
   const select=$("#biliFolderSelect");
@@ -6301,10 +6388,7 @@ if($("#biliFolderSelect"))$("#biliFolderSelect").addEventListener("change",()=>{
   biliSelected=new Set();
   biliLoadFavPage(id,1,{reset:true});
 });
-if($("#biliMore"))$("#biliMore").onclick=()=>{
-  if(biliSource!=="fav"||biliFavLoading||!biliHasMore||!biliFavNextPage)return;
-  return biliLoadFavPage(biliFavFolderId,biliFavNextPage,{reset:false});
-};
+if($("#biliMore"))$("#biliMore").onclick=biliLoadMore;
 if($("#biliSelectAll"))$("#biliSelectAll").onclick=biliSelectAll;
 if($("#biliImportSelected"))$("#biliImportSelected").onclick=biliImportSelected;
 if($("#biliLogin"))$("#biliLogin").onclick=()=>accountLoginBegin("bili");

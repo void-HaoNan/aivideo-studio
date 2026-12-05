@@ -827,7 +827,7 @@ aivideo-cli --timeout 600 videos translate run 0123456789ab --yes-cost
 
 字幕字号按显示模式拆分：预览窗口用 `subs_font_size`（12–28，默认 15），全屏用 `subs_font_size_fullscreen`（12–48，默认 25），两者独立保存、互不影响。位置规则随模式变化：预览窗口字幕下移至播放预览条（贴近进度条，bottom 约 6–8px），全屏保持标准字幕位（bottom 84px），进出全屏时自动重算布局。
 
-`download_quality` 只影响 B站链接：本机 `bit` 已安装且已登录时用登录态取流（`bit video download -Q <id> -e avc`，质量 id：480p=32、720p=64、1080p=80、1080p60=116、4k=120），1080P 及以上不支持时自动回退 720P；`bit` 不可用、未登录或回退后仍失败则走 yt-dlp 默认路径。抖音、YouTube 与本地文件不使用该设置。
+`download_quality` 只影响 B站链接：本机 `bit` 已安装且已登录时用登录态取流（`bit video download -Q <id> -e avc`，质量 id：360p=16、480p=32、720p=64、1080p=80、1080p60=116、4k=120）。**当前视频不支持所选画质时按 4k→1080p60→1080p→720p→480p→360p 逐级自动回退到可用画质**，返回实际画质与 `所选→实际` 说明；全部档位失败或 `bit` 不可用、未登录时走 yt-dlp 默认路径。抖音、YouTube 与本地文件不使用该设置。
 
 ```powershell
 aivideo-cli settings set --set download_quality=1080p --yes

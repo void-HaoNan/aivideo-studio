@@ -404,7 +404,7 @@ class SettingsReorgContractTest(unittest.TestCase):
         self.assertEqual([node.attrs.get("value") for node in options
                           if "selected" in node.attrs], ["720p"],
                          "默认下载画质必须是 720P")
-        self.assertIn("选择 1080P 但当前视频不支持时自动回退 720P",
+        self.assertIn("当前视频不支持所选画质时自动逐级回退到可用画质",
                       _normalized_text(general))
 
     def test_models_system_and_account_tabs_keep_their_controls(self):
@@ -1246,7 +1246,7 @@ class BiliDiscoveryCardLayoutTest(unittest.TestCase):
         tabs = _by_id(DOCUMENT, "biliActions")
         self.assertIsNotNone(tabs)
         self.assertEqual(tabs.attrs.get("role"), "tablist")
-        expected = {"biliHistory": "观看历史", "biliFav": "我的收藏"}
+        expected = {"biliOwn": "我的作品", "biliFav": "我的收藏"}
         for element_id, label in expected.items():
             tab = _by_id(DOCUMENT, element_id)
             self.assertIsNotNone(tab, "缺少 #%s" % element_id)
@@ -1254,22 +1254,27 @@ class BiliDiscoveryCardLayoutTest(unittest.TestCase):
             self.assertIn(label, _normalized_text(tab))
         self.assertIsNone(_by_id(DOCUMENT, "biliLater"),
                           "B站“稍后再看”tab 必须从面板删除")
-        self.assertEqual(_by_id(DOCUMENT, "biliHistory").attrs.get("aria-selected"),
+        self.assertIsNone(_by_id(DOCUMENT, "biliHistory"),
+                          "B站“观看历史”tab 必须从面板删除")
+        self.assertEqual(_by_id(DOCUMENT, "biliOwn").attrs.get("aria-selected"),
                          "true")
         self.assertEqual(_by_id(DOCUMENT, "biliFav").attrs.get("aria-selected"),
                          "false")
         self.assertEqual(len(tabs.children), 2,
-                         "B站来源 tabs 只保留观看历史与我的收藏")
+                         "B站来源 tabs 与抖音统一为我的作品与我的收藏")
 
-    def test_later_tab_loading_logic_is_removed_from_panel(self):
+    def test_later_and_history_tab_loading_logic_is_removed_from_panel(self):
         self.assertNotIn('#biliLater', JS, "面板不得再绑定稍后再看入口")
         self.assertNotIn('"稍后再看"', JS, "面板文案不得再出现稍后再看")
-        self.assertIn('const BILI_SOURCES=["history","fav"]', JS)
+        self.assertNotIn('#biliHistory', JS, "面板不得再绑定观看历史入口")
+        self.assertNotIn('biliSelectSource("history")', JS)
+        self.assertIn('const BILI_SOURCES=["own","fav"]', JS)
         start = JS.index("async function biliPrefetchBoth(){")
         block = JS[start:JS.index("\n}\n", start)]
-        self.assertIn('const sources=["history"]', block,
-                      "展开 B站卡片只预取观看历史")
+        self.assertIn('const sources=["own"]', block,
+                      "展开 B站卡片只预取我的作品")
         self.assertNotIn('"later"', block)
+        self.assertNotIn('"history"', block)
 
     def test_body_has_list_pagination_batch_progress_and_login(self):
         body = _by_id(DOCUMENT, "biliBody")

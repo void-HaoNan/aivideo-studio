@@ -77,6 +77,7 @@ class DownloadRunner:
 class QualityMappingTests(unittest.TestCase):
     def test_quality_id_mapping_matches_contract(self):
         self.assertEqual(bili_tools.QUALITY_IDS, {
+            "360p": 16,
             "480p": 32,
             "720p": 64,
             "1080p": 80,
@@ -151,33 +152,37 @@ class DownloadVideoTests(unittest.TestCase):
         self.assertEqual(result["path"], target)
         self.assertEqual(runner.quality_ids(), ["80", "64"])
 
-    def test_4k_unsupported_retries_with_720p(self):
+    def test_4k_unsupported_falls_back_down_the_ladder(self):
         target = _write_media(os.path.join(self.temp.name, "source.mp4"))
         result, runner = self._download("4k", [
             _fail_envelope("quality 120 is not supported for this video"),
+            _fail_envelope("quality 116 is not supported for this video"),
             lambda argv, timeout: _ok_envelope({"path": target}),
         ])
-        self.assertEqual(result["fallback"], "4k→720p")
-        self.assertEqual(runner.quality_ids(), ["120", "64"])
+        self.assertEqual(result["fallback"], "4k→1080p")
+        self.assertEqual(runner.quality_ids(), ["120", "116", "80"])
 
-    def test_720p_unsupported_is_not_retried(self):
-        runner = DownloadRunner([_fail_envelope("该视频不支持 720P 清晰度")])
-        with self.assertRaises(bili_tools.CliCallError):
-            bili_tools.download_video(BILI_URL, "720p", self.template,
-                                      runner=runner)
-        # 回退目标本身就是 720p，重复请求没有意义。
-        self.assertEqual(runner.quality_ids(), ["64"])
+    def test_720p_unsupported_falls_back_to_480p(self):
+        target = _write_media(os.path.join(self.temp.name, "source.mp4"))
+        result, runner = self._download("720p", [
+            _fail_envelope("该视频不支持 720P 清晰度"),
+            lambda argv, timeout: _ok_envelope({"path": target}),
+        ])
+        self.assertEqual(result["fallback"], "720p→480p")
+        self.assertEqual(runner.quality_ids(), ["64", "32"])
 
-    def test_second_failure_raises_for_pipeline_fallback(self):
+    def test_all_ladder_failures_raise_for_pipeline_fallback(self):
         runner = DownloadRunner([
             _fail_envelope("不支持 1080P 清晰度"),
+            _fail_envelope("不支持 720P 清晰度"),
+            _fail_envelope("不支持 480P 清晰度"),
             _fail_envelope("network unreachable", code="NETWORK"),
         ])
         with self.assertRaises(bili_tools.CliCallError) as caught:
             bili_tools.download_video(BILI_URL, "1080p", self.template,
                                       runner=runner)
         self.assertIn("network unreachable", str(caught.exception))
-        self.assertEqual(runner.quality_ids(), ["80", "64"])
+        self.assertEqual(runner.quality_ids(), ["80", "64", "32", "16"])
 
     def test_non_quality_error_is_not_retried(self):
         runner = DownloadRunner([_fail_envelope("network unreachable",

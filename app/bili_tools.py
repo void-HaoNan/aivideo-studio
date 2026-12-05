@@ -3,8 +3,9 @@
 
 ``bit`` 是社区工具，凭据由它自己保存在 ``%APPDATA%\\bit\\cookies.json``；本模块
 只调用本机已安装的 ``bit``，**不读取、不打印凭据文件**，也不提供任何内容写操作
-（收藏夹增删、点赞、投币、上传等）。内容侧只做只读发现：收藏夹、观看历史、
-稍后再看与链接解析；拿到 ``url`` 后媒体仍由现有下载管线获取。账号会话管理
+（收藏夹增删、点赞、投币、上传等）。内容侧只做只读发现：当前账号投稿、
+收藏夹、观看历史、稍后再看与链接解析；拿到 ``url`` 后媒体仍由现有下载管线
+获取。账号会话管理
 包含扫码登录（``login_begin`` / ``login_complete``）与退出登录（``logout``）。
 
 ``--json`` 是 ``bit`` 的全局旗标，这里自动附加。成功/失败都要求 JSON 信封，
@@ -19,7 +20,9 @@
   ``media``/``archive``/``video``/``item`` 对象；
 - 分页：``has_more``/``hasMore``/``more``、``next_page``/``nextPage``，或按
   当前页 +1 推断；``fav show`` 使用 ``--page N``（1 起）与
-  ``--page-size N``（1-20，默认 20），无分页旗标时按满页推断还有下一页。
+  ``--page-size N``（1-20，默认 20），无分页旗标时按满页推断还有下一页；
+  ``user videos`` 使用 ``--page N`` 与 ``--page-size N``（1-50，默认 20），
+  分页读取 ``data.page.{count,pn,ps}``（``pn*ps < count`` 表示还有下一页）。
 
 这些是待真实安装后联调校准的**结构假设**，缺失字段一律容忍，不让单条坏数据
 拖垮整页。所有函数都支持注入 ``runner``；默认 runner 不访问网络、不起 shell。
@@ -44,7 +47,9 @@ DOWNLOAD_TIMEOUT = 600
 CREATE_NO_WINDOW = 0x08000000
 
 # bit video download -Q 的画质编号；1080P 及以上依赖登录态，未登录时只能拿到低清。
-QUALITY_IDS = {"480p": 32, "720p": 64, "1080p": 80, "1080p60": 116, "4k": 120}
+QUALITY_IDS = {"360p": 16, "480p": 32, "720p": 64, "1080p": 80,
+               "1080p60": 116, "4k": 120}
+QUALITY_LADDER = ("4k", "1080p60", "1080p", "720p", "480p", "360p")
 DEFAULT_QUALITY = "720p"
 FALLBACK_QUALITY = "720p"
 # 命中这些词说明失败与“该视频没有请求的清晰度”有关，可降级重试；单纯网络/登录
@@ -75,6 +80,11 @@ MAX_HISTORY_LIMIT = 100
 DEFAULT_FAV_PAGE_SIZE = 20
 MIN_FAV_PAGE_SIZE = 1
 MAX_FAV_PAGE_SIZE = 20
+
+# ``bit user videos`` 的分页上限；与收藏夹的 1-20 不同，作品列表允许到 50。
+DEFAULT_OWN_PAGE_SIZE = 20
+MIN_OWN_PAGE_SIZE = 1
+MAX_OWN_PAGE_SIZE = 50
 
 INSTALL_HINT = (
     "未检测到 B站命令行工具 bit（bili-tools）。请在终端运行 "
@@ -474,6 +484,9 @@ def run_cli(args, timeout=DEFAULT_TIMEOUT, runner=None, path=None):
             payload = json.loads(text)
         except ValueError:
             payload = None
+    if isinstance(payload, list):
+        # bit history/later 等命令直接返回顶层 JSON 数组，没有 data 信封。
+        payload = {"ok": True, "data": {"items": payload}}
     if not isinstance(payload, dict):
         detail = _safe_text(stderr or stdout)
         raise CliCallError(
@@ -577,7 +590,8 @@ def _bvid_from_text(text):
 
 
 def _author(entry):
-    for key in ("author", "up_name", "uname", "upper_name", "owner_name"):
+    for key in ("author", "author_name", "up_name", "uname", "upper_name",
+                "owner_name"):
         value = entry.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -633,13 +647,20 @@ def _video_item(entry):
             entry = merged
             break
     bvid = _first_text(entry, "bvid", "bv_id", "bv", "bvid_str")
+    if not bvid:
+        hist = entry.get("history")
+        if isinstance(hist, dict):
+            bvid = _first_text(hist, "bvid", "bv_id", "bv")
     url = _first_text(entry, "url", "link", "share_url", "short_link",
                       "short_url")
+    if not url:
+        url = _first_text(entry, "uri", "jump_url")
     if not bvid:
         bvid = _bvid_from_text(url) or _bvid_from_text(
             _first_text(entry, "uri", "jump_url"))
-    if not url and bvid:
-        url = "https://www.bilibili.com/video/%s" % bvid
+    if not url or not url.lower().startswith(("http://", "https://")):
+        # bilibili:// 等非网页形式统一换成可点击的原始链接。
+        url = "https://www.bilibili.com/video/%s" % bvid if bvid else url
     duration = _duration(entry.get("duration"))
     if duration is None:
         duration = _duration(entry.get("length"))
@@ -649,6 +670,10 @@ def _video_item(entry):
         pubdate = _int_or_none(entry.get("ctime"))
     if pubdate is None:
         pubdate = _int_or_none(entry.get("pub_time"))
+    if pubdate is None:
+        pubdate = _int_or_none(entry.get("view_at"))
+    if pubdate is None:
+        pubdate = _int_or_none(entry.get("created"))
     return {
         "bvid": bvid,
         "title": _first_text(entry, "title", "name", "archive_title"),
@@ -1190,6 +1215,87 @@ def fav_contents(media_id, page=1, page_size=DEFAULT_FAV_PAGE_SIZE,
     }
 
 
+def _own_video_entries(envelope):
+    """``bit user videos`` 的 ``data.list.vlist`` 专用提取。
+
+    真实返回的 ``data.list`` 里同时有 ``slist``/``tlist``/``vlist``；通用
+    探测会先命中 ``slist``，所以这里必须显式取 ``vlist``。
+    """
+    data = _payload_data(envelope)
+    list_node = data.get("list")
+    if isinstance(list_node, dict) and "vlist" in list_node:
+        vlist = list_node.get("vlist")
+        if isinstance(vlist, list):
+            return [entry for entry in vlist if isinstance(entry, dict)]
+        return []
+    if isinstance(list_node, list):
+        return [entry for entry in list_node if isinstance(entry, dict)]
+    for key in ("vlist", "items", "videos", "archives"):
+        value = data.get(key)
+        if isinstance(value, list):
+            return [entry for entry in value if isinstance(entry, dict)]
+    return _entries(envelope)
+
+
+def _own_pagination(envelope, items, page, page_size):
+    """读取 ``data.page.{count,pn,ps}``，缺失时退回满页推断。"""
+    data = _payload_data(envelope)
+    node = data.get("page")
+    node = node if isinstance(node, dict) else {}
+    total = _int_or_none(node.get("count"))
+    current = _int_or_none(node.get("pn"))
+    width = _int_or_none(node.get("ps"))
+    current = current if current is not None and current > 0 else page
+    width = width if width is not None and width > 0 else page_size
+    if total is not None:
+        has_more = current * width < total
+    else:
+        has_more = _has_more(envelope, items, width)
+    next_page = page + 1 if has_more else None
+    return page, width, has_more, next_page, total
+
+
+def own_videos(uid=None, page=1, page_size=DEFAULT_OWN_PAGE_SIZE,
+               runner=None, path=None):
+    """当前登录账号的投稿作品；``uid`` 为空时用登录账号。
+
+    命令形如 ``bit user videos [UID] --page N --page-size N``；``page`` 从 1
+    起，``page_size`` 范围 1-50。返回 ``items/has_more/next_page/total``，
+    其中分页直接读取 ``data.page.{count,pn,ps}``（``pn*ps < count`` 即还有
+    下一页），缺失时按满页推断。
+    """
+    if isinstance(uid, bool):
+        raise ValueError("uid 必须是数字或字符串")
+    uid = "" if uid is None else str(uid).strip()
+    page = _positive_int(page, "page 必须是 ≥1 的整数")
+    page_size = _positive_int(
+        page_size,
+        "page_size 必须是 %d-%d 的整数" % (MIN_OWN_PAGE_SIZE,
+                                           MAX_OWN_PAGE_SIZE),
+        minimum=MIN_OWN_PAGE_SIZE, maximum=MAX_OWN_PAGE_SIZE)
+    _ensure_compatible(path, runner)
+    args = ["user", "videos"]
+    if uid:
+        args.append(uid)
+    args.extend(["--page", str(page), "--page-size", str(page_size)])
+    envelope = run_cli(args, runner=runner, path=path)
+    items = []
+    for entry in _own_video_entries(envelope):
+        item = _video_item(entry)
+        if item["bvid"] or item["url"] or item["title"]:
+            items.append(item)
+    current, width, has_more, next_page, total = _own_pagination(
+        envelope, items, page, page_size)
+    return {
+        "page": current,
+        "page_size": width,
+        "items": items,
+        "has_more": has_more,
+        "next_page": next_page,
+        "total": total,
+    }
+
+
 def history(limit=DEFAULT_HISTORY_LIMIT, runner=None, path=None):
     """观看历史（archive 分类）；``limit`` 范围 1-100，默认 30。"""
     message = "limit 必须是 %d-%d 的整数" % (MIN_HISTORY_LIMIT,
@@ -1339,11 +1445,11 @@ def _spawner_runner(spawner):
 def download_video(url, quality, output_template, runner=None, spawner=None):
     """用 bit 的登录态下载 B站视频并混流，返回落盘路径与实际画质。
 
-    ``quality`` 取 ``QUALITY_IDS`` 的键（480p/720p/1080p/1080p60/4k）。1080P 及
-    以上依赖登录态；若 bit 明确回报“该清晰度不支持”，自动用 720P 重试一次并
-    返回 ``fallback="1080p→720p"``。第二次仍失败则抛 ``CliCallError``，由管线
-    回退 yt-dlp。``runner`` 与 ``spawner`` 二选一：显式 runner 优先，spawner 是
-    Popen 风格启动器（便于自行承接进度输出）。
+    ``quality`` 取 ``QUALITY_IDS`` 的键（360p/480p/720p/1080p/1080p60/4k）。
+    若 bit 明确回报“该清晰度不支持”，按 ``QUALITY_LADDER`` 逐级向下回退到
+    可用画质并返回 ``fallback="<所选>→<实际>"``；全部失败则抛 ``CliCallError``，
+    由管线回退 yt-dlp。``runner`` 与 ``spawner`` 二选一：显式 runner 优先，
+    spawner 是 Popen 风格启动器（便于自行承接进度输出）。
     """
     quality = "" if quality is None else str(quality).strip().lower()
     if quality not in QUALITY_IDS:
@@ -1367,19 +1473,26 @@ def download_video(url, quality, output_template, runner=None, spawner=None):
     except AuthRequiredError:
         raise
     except CliCallError as exc:
-        if quality == FALLBACK_QUALITY or not _is_quality_error(str(exc)):
+        if not _is_quality_error(str(exc)):
             raise
-        try:
-            envelope = attempt(FALLBACK_QUALITY)
-        except AuthRequiredError:
-            raise
-        except CliCallError as second:
-            raise CliCallError(
-                "B站 %s 下载失败，回退 %s 仍失败：%s" %
-                (quality, FALLBACK_QUALITY, _safe_text(second))) from second
-        return {"ok": True, "path": _resolve_output(envelope, template),
-                "quality": FALLBACK_QUALITY,
-                "fallback": "%s→%s" % (quality, FALLBACK_QUALITY)}
+        # 所选画质不受支持时逐级向下回退到可用画质，而不是只回退 720P。
+        last_error = exc
+        for fallback in QUALITY_LADDER:
+            if QUALITY_IDS[fallback] >= QUALITY_IDS[quality]:
+                continue
+            try:
+                envelope = attempt(fallback)
+            except AuthRequiredError:
+                raise
+            except CliCallError as second:
+                last_error = second
+                continue
+            return {"ok": True, "path": _resolve_output(envelope, template),
+                    "quality": fallback,
+                    "fallback": "%s→%s" % (quality, fallback)}
+        raise CliCallError(
+            "B站 %s 下载失败，逐级回退仍失败：%s" %
+            (quality, _safe_text(last_error))) from last_error
 
     return {"ok": True, "path": _resolve_output(envelope, template),
             "quality": quality, "fallback": ""}

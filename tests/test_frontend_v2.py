@@ -4780,7 +4780,10 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       posts: cjBodies().filter(body => body.platform === 'bili'),
       sources: cjBodies().filter(body => body.platform === 'bili').map(body => body.source),
       text: dyText('#biliList'),
-      actionsHidden: dyProp('#biliActions', 'hidden')
+      actionsHidden: dyProp('#biliActions', 'hidden'),
+      tabs: ['#biliOwn', '#biliFav'].map(selector => v2q(selector)
+        ? v2q(selector).textContent.trim() : null),
+      historyTab: !!v2q('#biliHistory')
     };
     runTimers();
     await v2flush(180);
@@ -4801,12 +4804,12 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
         } : null;
       })
     };
-    await dyClick('#biliHistory');
+    await dyClick('#biliOwn');
     await v2flush(80);
-    const history = {
+    const own = {
       rows: cjRows('#biliList').length,
       titles: cjTitles('#biliList'),
-      selected: v2q('#biliHistory').getAttribute('aria-selected'),
+      selected: v2q('#biliOwn').getAttribute('aria-selected'),
       endText: dyText('#biliEnd'),
       endHidden: dyProp('#biliEnd', 'hidden')
     };
@@ -4820,10 +4823,51 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     return {
       starting,
       done,
-      history,
+      own,
       posts: dyPosts().map(row => row.body && row.body.url),
       progress: dyText('#biliProgress'),
       laterExists: !!v2q('#biliLater')
+    };
+  },
+
+  async v2_bili_own_pagination() {
+    await v2flush(240);
+    const card = v2q('#biliCard');
+    card.open = true;
+    v2fire(card, 'toggle', { target: card });
+    await v2flush(180);
+    runTimers();
+    await v2flush(200);
+    const ownPosts = () => cjBodies().filter(body =>
+      body.platform === 'bili' && body.action === 'own');
+    const first = {
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      moreHidden: dyProp('#biliMore', 'hidden'),
+      endHidden: dyProp('#biliEnd', 'hidden'),
+      posts: ownPosts()
+    };
+    const moreTask = dyClick('#biliMore');
+    await v2flush(60);
+    const pending = {
+      label: dyText('#biliMore'),
+      disabled: dyProp('#biliMore', 'disabled'),
+      hidden: dyProp('#biliMore', 'hidden')
+    };
+    runTimers();
+    await v2flush(80);
+    runTimers();
+    await v2flush(140);
+    await moreTask;
+    return {
+      first,
+      pending,
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      posts: ownPosts(),
+      moreHidden: dyProp('#biliMore', 'hidden'),
+      endHidden: dyProp('#biliEnd', 'hidden'),
+      endText: dyText('#biliEnd')
     };
   },
 
@@ -4913,11 +4957,11 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       checked: cjRows('#biliList')
         .filter(row => row.querySelector('.douyin-item-select').checked).length
     };
-    await dyClick('#biliHistory');
+    await dyClick('#biliOwn');
     await v2flush(120);
     const back = {
       folderBarHidden: dyProp('#biliFolderBar', 'hidden'),
-      selected: v2q('#biliHistory').getAttribute('aria-selected'),
+      selected: v2q('#biliOwn').getAttribute('aria-selected'),
       rows: cjRows('#biliList').length
     };
     return { first, pending, appended, imported, switched, back };
@@ -5316,7 +5360,7 @@ class FrontendV2Test(unittest.TestCase):
             ["480p", "480P"], ["720p", "720P"], ["1080p", "1080P"],
             ["1080p60", "1080P60"], ["4k", "4K"],
         ])
-        self.assertIn("选择 1080P 但当前视频不支持时自动回退 720P",
+        self.assertIn("当前视频不支持所选画质时自动逐级回退到可用画质",
                       before["hint"])
         self.assertEqual(r["dirty"], "保存设置（有未保存修改）")
         self.assertEqual(r["savedValue"], "1080p",
@@ -7663,8 +7707,8 @@ class FrontendV2Test(unittest.TestCase):
         self.assertTrue(r["escaped"]["hidden"], "Esc 关闭必须保留")
         self.assertEqual(r["escaped"]["expanded"], "false")
 
-    def test_bili_discovery_uses_jobs_for_history_only(self):
-        history_first = self._bili_items(2)
+    def test_bili_discovery_uses_own_jobs_only(self):
+        own_first = self._bili_items(2)
         cfg = self.config(v2Routes=[
             {"method": "GET", "url": "/api/bili/status",
              "response": {"installed": True, "logged_in": True,
@@ -7673,16 +7717,22 @@ class FrontendV2Test(unittest.TestCase):
             {"method": "POST", "url": "/api/videos",
              "response": {"id": "new1", "reused": False}},
         ], v2Jobs=[
-            {"platform": "bili", "source": "history", "states": [
-                {"state": "running"},
-                {"state": "done", "result": {"items": history_first,
-                                            "has_more": False,
-                                            "next_max_time": None}},
-            ]},
+            {"platform": "bili", "action": "own", "source": "own",
+             "states": [
+                 {"state": "running"},
+                 {"state": "done", "result": {"items": own_first,
+                                             "has_more": False,
+                                             "next_page": None,
+                                             "total": 2}},
+             ]},
         ])
         r = self.run_scenario("v2_bili_discovery_jobs", cfg)
-        self.assertEqual(r["starting"]["sources"], ["history"],
-                         "展开 B站卡片只预取观看历史")
+        self.assertEqual(r["starting"]["sources"], ["own"],
+                         "展开 B站卡片只预取我的作品")
+        self.assertEqual(r["starting"]["tabs"], ["我的作品", "我的收藏"],
+                         "两平台 tab 文案必须完全统一")
+        self.assertFalse(r["starting"]["historyTab"],
+                         "B站“观看历史”tab 必须从面板删除")
         self.assertFalse(r["starting"]["actionsHidden"])
         self.assertIn("正在读取", r["starting"]["text"])
         self.assertEqual(r["done"]["rows"], 2)
@@ -7695,16 +7745,65 @@ class FrontendV2Test(unittest.TestCase):
             {"tag": "A", "href": "https://www.bilibili.com/video/BV1xx411c7m2",
              "target": "_blank", "rel": "noopener noreferrer"},
         ], "B站条目标题必须渲染为新窗口打开的原始链接")
-        self.assertEqual(r["history"]["rows"], 2, "历史 tab 仍复用预取缓存")
-        self.assertEqual(r["history"]["titles"], ["B站视频1", "B站视频2"])
-        self.assertEqual(r["history"]["selected"], "true")
-        self.assertFalse(r["history"]["endHidden"])
-        self.assertEqual(r["history"]["endText"], "已全部加载")
+        self.assertEqual(r["own"]["rows"], 2, "我的作品 tab 仍复用预取缓存")
+        self.assertEqual(r["own"]["titles"], ["B站视频1", "B站视频2"])
+        self.assertEqual(r["own"]["selected"], "true")
+        self.assertFalse(r["own"]["endHidden"])
+        self.assertEqual(r["own"]["endText"], "已全部加载")
         self.assertEqual(r["posts"], ["https://www.bilibili.com/video/BV1xx411c7m1"],
                          "B站发现列表必须复用单条导入流程")
         self.assertIn("导入完成", r["progress"])
         self.assertFalse(any(body.get("max_time") for body in r["starting"]["posts"]),
                          "B站作业不得发送只属于抖音的 max_time 游标")
+        self.assertTrue(all(body.get("action") == "own"
+                            for body in r["starting"]["posts"]),
+                        "我的作品 tab 必须提交 action=own 作业")
+        self.assertTrue(all(body.get("page") == 1 and
+                            body.get("page_size") for body in r["starting"]["posts"]),
+                        "我的作品作业必须携带 page/page_size")
+
+    def test_bili_own_tab_paginates_with_next_page(self):
+        first_page = self._bili_items(2)
+        second_page = self._bili_items(1, start=11)
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/bili/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.4", "account_id": "42",
+                          "compatible": True, "hint": ""}},
+        ], v2Jobs=[
+            {"platform": "bili", "action": "own", "source": "own",
+             "page": 1, "page_size": 20, "immediate": {
+                 "state": "done", "result": {
+                     "page": 1, "page_size": 20, "items": first_page,
+                     "has_more": True, "next_page": 2, "total": 3,
+                     "from_cache": False}}},
+            {"platform": "bili", "action": "own", "source": "own",
+             "page": 2, "page_size": 20, "states": [
+                 {"state": "running"},
+                 {"state": "done", "result": {
+                     "page": 2, "page_size": 20, "items": second_page,
+                     "has_more": False, "next_page": None, "total": 3,
+                     "from_cache": False}}]},
+        ])
+        r = self.run_scenario("v2_bili_own_pagination", cfg)
+        self.assertEqual(r["first"]["rows"], 2)
+        self.assertEqual(r["first"]["titles"], ["B站视频1", "B站视频2"])
+        self.assertFalse(r["first"]["moreHidden"], "还有下一页时必须显示加载更多")
+        self.assertTrue(r["first"]["endHidden"], "还有下一页时不得显示已全部加载")
+        self.assertEqual(r["first"]["posts"], [{
+            "platform": "bili", "action": "own", "source": "own",
+            "page": 1, "page_size": 20}])
+        self.assertEqual(r["pending"]["label"], "正在加载…")
+        self.assertTrue(r["pending"]["disabled"])
+        self.assertFalse(r["pending"]["hidden"])
+        self.assertEqual(r["rows"], 3, "加载更多必须追加而不是替换")
+        self.assertEqual(r["titles"], ["B站视频1", "B站视频2", "B站视频11"])
+        self.assertEqual(r["posts"][-1], {
+            "platform": "bili", "action": "own", "source": "own",
+            "page": 2, "page_size": 20}, "下一页必须透传 next_page")
+        self.assertTrue(r["moreHidden"])
+        self.assertFalse(r["endHidden"])
+        self.assertEqual(r["endText"], "已全部加载")
 
     def test_bili_favorites_folder_select_pagination_and_batch_import(self):
         first_page = self._bili_items(2)
@@ -7725,8 +7824,12 @@ class FrontendV2Test(unittest.TestCase):
                 {"status": 409, "detail": "该链接已在任务列表中"},
             ]},
         ], v2Jobs=[
-            {"platform": "bili", "source": "history", "immediate": {
-                "state": "done", "result": {"items": [], "has_more": False}}},
+            {"platform": "bili", "action": "own", "source": "own",
+             "immediate": {
+                 "state": "done", "result": {"items": self._bili_items(2),
+                                             "has_more": False,
+                                             "next_page": None,
+                                             "total": 2}}},
             {"platform": "bili", "action": "fav", "source": "fav",
              "media_id": "111", "page": 1, "page_size": 20, "immediate": {
                  "state": "done", "result": {
@@ -7803,8 +7906,10 @@ class FrontendV2Test(unittest.TestCase):
         self.assertFalse(switched["endHidden"])
         self.assertEqual(switched["endText"], "已全部加载")
         self.assertTrue(r["back"]["folderBarHidden"],
-                        "切回观看历史必须收起收藏夹下拉")
+                        "切回我的作品必须收起收藏夹下拉")
         self.assertEqual(r["back"]["selected"], "true")
+        self.assertEqual(r["back"]["rows"], 2,
+                         "切回我的作品必须复用已预取的作品列表")
 
     def test_bili_account_prefers_display_account_nickname(self):
         cfg = self.config(v2Routes=[

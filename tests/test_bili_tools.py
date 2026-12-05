@@ -94,6 +94,33 @@ FAV_PAYLOAD = {
     "next_page": 2,
 }
 
+OWN_VIDEOS_PAYLOAD = {
+    "list": {
+        # 真实返回同时带 slist/tlist；own_videos 必须只取 vlist。
+        "slist": [{"bvid": "BV1ss411c7mS", "title": "搜索命中"}],
+        "tlist": [],
+        "vlist": [
+            {
+                "aid": 1001,
+                "bvid": "BV1oo411c7mO",
+                "title": "我的作品A",
+                "author": "我自己",
+                "length": "05:10",
+                "pic": "https://i0.hdslb.com/bfs/own-a.jpg",
+                "created": 1690000400,
+            },
+            {
+                "aid": 1002,
+                "bvid": "BV1pp411c7mP",
+                "title": "我的作品B",
+                "author": "我自己",
+                "duration": 61,
+            },
+        ],
+    },
+    "page": {"count": 5, "pn": 1, "ps": 2},
+}
+
 HISTORY_PAYLOAD = {
     "medias": [
         {"bvid": "BV1hh411c7mH", "title": "历史A", "duration": 60},
@@ -1195,6 +1222,90 @@ class FavContentsTests(unittest.TestCase):
                     bili_tools.fav_contents("1", path="bit", page=value)
 
 
+class OwnVideosTests(unittest.TestCase):
+    def test_extracts_vlist_and_page_pagination(self):
+        runner = FakeRunner(business=_proc(_envelope(OWN_VIDEOS_PAYLOAD)))
+        result = bili_tools.own_videos(runner=runner, path="bit")
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["bit", "user", "videos", "--page", "1",
+                          "--page-size", "20", "--json"],
+                         "uid 为空时不得传 USER 参数")
+        self.assertEqual(result["total"], 5)
+        self.assertEqual(result["page"], 1)
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["next_page"], 2)
+        items = result["items"]
+        self.assertEqual([item["bvid"] for item in items],
+                         ["BV1oo411c7mO", "BV1pp411c7mP"],
+                         "只能读取 data.list.vlist，不能误取 slist")
+        self.assertEqual(items[0], {
+            "bvid": "BV1oo411c7mO",
+            "title": "我的作品A",
+            "url": "https://www.bilibili.com/video/BV1oo411c7mO",
+            "author": "我自己",
+            "duration": 310,
+            "cover": "https://i0.hdslb.com/bfs/own-a.jpg",
+            "pubdate": 1690000400,
+        })
+        self.assertEqual(items[1]["duration"], 61)
+        self.assertEqual(items[1]["url"],
+                         "https://www.bilibili.com/video/BV1pp411c7mP")
+
+    def test_uid_and_paging_flags_are_forwarded(self):
+        runner = FakeRunner(business=_proc(_envelope(OWN_VIDEOS_PAYLOAD)))
+        result = bili_tools.own_videos("123456", page=2, page_size=2,
+                                       runner=runner, path="bit")
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["bit", "user", "videos", "123456", "--page", "2",
+                          "--page-size", "2", "--json"])
+        self.assertEqual(result["page"], 2)
+
+    def test_blank_uid_is_omitted(self):
+        runner = FakeRunner(business=_proc(_envelope(OWN_VIDEOS_PAYLOAD)))
+        bili_tools.own_videos("   ", runner=runner, path="bit")
+        self.assertEqual(runner.calls[0]["argv"][:4],
+                         ["bit", "user", "videos", "--page"])
+
+    def test_last_page_has_no_more(self):
+        payload = {
+            "list": {"vlist": [{"bvid": "BV1oo411c7mO"}]},
+            "page": {"count": 5, "pn": 3, "ps": 2},
+        }
+        runner = FakeRunner(business=_proc(_envelope(payload)))
+        result = bili_tools.own_videos(runner=runner, path="bit", page=3,
+                                       page_size=2)
+        self.assertEqual(result["page"], 3)
+        self.assertFalse(result["has_more"])
+        self.assertIsNone(result["next_page"])
+        self.assertEqual(result["total"], 5)
+
+    def test_missing_page_node_falls_back_to_full_page_inference(self):
+        payload = {"list": {"vlist": [{"bvid": "BV1aa411c7mA"},
+                                     {"bvid": "BV1bb411c7mB"}]}}
+        runner = FakeRunner(business=_proc(_envelope(payload)))
+        result = bili_tools.own_videos(runner=runner, path="bit", page=1,
+                                       page_size=2)
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["next_page"], 2)
+        self.assertIsNone(result["total"])
+
+    def test_page_and_page_size_are_validated(self):
+        runner = FakeRunner(business=_proc(_envelope(OWN_VIDEOS_PAYLOAD)))
+        for value in (0, -1, "abc", 1.5, True):
+            with self.subTest(page=value):
+                with self.assertRaises(ValueError):
+                    bili_tools.own_videos(path="bit", runner=runner,
+                                          page=value)
+        for value in (0, 51, -1, "abc", 1.5, True):
+            with self.subTest(page_size=value):
+                with self.assertRaises(ValueError):
+                    bili_tools.own_videos(path="bit", runner=runner,
+                                          page_size=value)
+        result = bili_tools.own_videos(path="bit", runner=runner,
+                                       page_size=50)
+        self.assertIn("items", result)
+
+
 class HistoryTests(unittest.TestCase):
     def test_extracts_history_aliases(self):
         runner = FakeRunner(business=_proc(_envelope(HISTORY_PAYLOAD)))
@@ -1690,3 +1801,40 @@ class BiliIncompatibleEndpointTests(_ApiBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealEnvelopeRegressionTests(unittest.TestCase):
+    """按 bit 真实返回补的回归：顶层数组、history.bvid、URI 与作者字段。"""
+
+    def test_history_bare_array_is_accepted(self):
+        payload = [{
+            "author_face": "https://i2.hdslb.com/x.jpg",
+            "author_name": "凌翼R",
+            "cover": "http://i1.hdslb.com/c.jpg",
+            "duration": 40,
+            "history": {"business": "archive", "bvid": "BV1vP1yz7EEG",
+                        "part": "重装快拆机构演示"},
+            "title": " ignored ",
+            "uri": "bilibili://video/117700290413931",
+            "view_at": 1796061201,
+        }]
+        runner = FakeRunner(business=_proc(payload))
+        result = bili_tools.history(2, runner=runner)
+        self.assertEqual(len(result["items"]), 1)
+        item = result["items"][0]
+        self.assertEqual(item["bvid"], "BV1vP1yz7EEG")
+        self.assertEqual(item["url"],
+                         "https://www.bilibili.com/video/BV1vP1yz7EEG")
+        self.assertEqual(item["author"], "凌翼R")
+        self.assertEqual(item["pubdate"], 1796061201)
+
+    def test_fav_bilibili_scheme_url_becomes_https(self):
+        payload = {"has_more": True, "info": {}, "medias": [
+            {"bvid": "BV1XdHT6eEg6", "title": "T",
+             "url": "bilibili://video/117496631921636",
+             "author_name": "P1nkDog", "duration": 734}]}
+        runner = FakeRunner(business=_proc(payload))
+        result = bili_tools.fav_contents("1", 1, 1, runner=runner)
+        self.assertEqual(result["items"][0]["url"],
+                         "https://www.bilibili.com/video/BV1XdHT6eEg6")
+        self.assertEqual(result["items"][0]["author"], "P1nkDog")

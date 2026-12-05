@@ -2702,16 +2702,41 @@ class CliJobAndDiscoveryContractTest(unittest.TestCase):
         self.assertIn('action:"works"', dy)
         self.assertIn("count:DOUYIN_PAGE_SIZE", dy)
         self.assertIn("max_time:cursor", dy)
-        bili = _function_block(self.src, "async function biliFetchWorks(source){")
+        bili = _function_block(
+            self.src, "async function biliFetchOwnPage(page){")
         self.assertIn('platform:"bili"', bili)
-        self.assertIn('action:"works"', bili)
-        self.assertIn("count:BILI_PAGE_SIZE", bili)
+        self.assertIn('action:"own"', bili)
+        self.assertIn("source:\"own\"", bili)
+        self.assertIn("page:pageNo", bili)
+        self.assertIn("page_size:BILI_OWN_PAGE_SIZE", bili)
         self.assertNotIn("max_time", bili,
-                         "作业层的 B站契约不提供翻页游标")
-        self.assertIn('const BILI_SOURCES=["history","fav"]', self.src,
-                      "B站面板只保留 history/fav 两个来源")
-        for source in ("favorites", "history"):
-            self.assertIn('"%s"' % source, self.src)
+                         "作业层的 B站契约不提供抖音式翻页游标")
+        self.assertIn('const BILI_SOURCES=["own","fav"]', self.src,
+                      "B站面板与抖音统一为 own/fav 两个来源")
+        self.assertIn('const BILI_SOURCE_LABELS={own:"作品",fav:"收藏"}',
+                      self.src)
+        self.assertNotIn('const BILI_SOURCES=["history","fav"]', self.src,
+                         "观看历史不再作为 UI 来源")
+
+    def test_bili_own_tab_uses_page_jobs_and_load_more(self):
+        self.assertIn('id="biliOwn"', self.html)
+        self.assertIn("我的作品", self.html)
+        self.assertNotIn("观看历史", _function_block(
+            self.src, "function biliIdleText(){"))
+        fetch = _function_block(
+            self.src, "async function biliFetchOwnPage(page){")
+        self.assertIn('action:"own"', fetch)
+        self.assertIn("page:pageNo", fetch)
+        self.assertIn("page_size:BILI_OWN_PAGE_SIZE", fetch)
+        load = _function_block(
+            self.src, "async function biliLoadOwnPage(page,opts={}){")
+        self.assertIn("biliOwnNextPage", load)
+        self.assertIn("next_page", load)
+        more = _function_block(self.src, "function biliLoadMore(){")
+        self.assertIn("biliLoadOwnPage", more)
+        self.assertIn("biliLoadFavPage", more)
+        invalidate = _function_block(self.src, "function biliInvalidateCache(){")
+        self.assertIn("biliOwnNextPage=null", invalidate)
 
     def test_discovery_jobs_are_cancelled_on_task_switch_and_terminal_page(self):
         select = _function_block(self.src, "async function select(id, opts={}){")
@@ -2749,7 +2774,7 @@ class CliJobAndDiscoveryContractTest(unittest.TestCase):
 
     def test_bili_discovery_card_shares_the_douyin_layout_and_styles(self):
         for element_id in ("biliCard", "biliStatus", "biliActions",
-                           "biliHistory", "biliFav", "biliBody", "biliList",
+                           "biliOwn", "biliFav", "biliBody", "biliList",
                            "biliEnd", "biliSelectAll",
                            "biliImportSelected", "biliProgress"):
             self.assertIn('id="%s"' % element_id, self.html,
@@ -2757,7 +2782,11 @@ class CliJobAndDiscoveryContractTest(unittest.TestCase):
         self.assertNotIn('id="biliLater"', self.html,
                          "B站“稍后再看”tab 必须从面板删除")
         self.assertNotIn('id="biliLater"', self.src)
+        self.assertNotIn('id="biliHistory"', self.html,
+                         "B站“观看历史”tab 必须从面板删除")
+        self.assertNotIn('id="biliHistory"', self.src)
         self.assertNotIn('biliSelectSource("later")', self.src)
+        self.assertNotIn('biliSelectSource("history")', self.src)
         self.assertRegex(self.css, r"\.bili-import\{[^}]*position:relative")
         self.assertIn("function biliItemRow(", self.src)
         self.assertIn("douyin-item-select", _function_block(
@@ -2795,7 +2824,7 @@ class CliJobAndDiscoveryContractTest(unittest.TestCase):
                 r'<option value="%s"[^>]*>%s</option>' % (value, label),
                 "缺失画质选项 %s" % label)
         self.assertIn('value="720p" selected', self.html, "默认画质必须是 720P")
-        self.assertIn("选择 1080P 但当前视频不支持时自动回退 720P", self.html)
+        self.assertIn("当前视频不支持所选画质时自动逐级回退到可用画质", self.html)
         self.assertIn('const DOWNLOAD_QUALITY_VALUES=["480p","720p","1080p",'
                       '"1080p60","4k"]', self.src)
         load = _function_block(self.src, "async function loadSettings(){")

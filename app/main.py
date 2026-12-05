@@ -1195,6 +1195,7 @@ class CliJobReq(BaseModel):
     count: int | None = None
     max_time: int | None = None
     media_id: str | int | None = None
+    uid: str | int | None = None
     page: int | str | None = None
     page_size: int | str | None = None
 
@@ -1206,7 +1207,8 @@ def cli_job_create(req: CliJobReq):
         return cli_runtime.submit(
             req.platform, action=req.action, source=req.source,
             count=req.count, max_time=req.max_time,
-            media_id=req.media_id, page=req.page, page_size=req.page_size)
+            media_id=req.media_id, uid=req.uid, page=req.page,
+            page_size=req.page_size)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

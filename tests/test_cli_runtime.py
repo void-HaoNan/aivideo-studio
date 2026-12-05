@@ -52,6 +52,19 @@ BILI_LATER_RESULT = {
                "pubdate": None}],
 }
 
+BILI_OWN_RESULT = {
+    "uid": None,
+    "page": 1,
+    "page_size": 2,
+    "items": [{"bvid": "BV1oo411c7mO", "title": "我的作品A",
+               "url": "https://www.bilibili.com/video/BV1oo411c7mO",
+               "author": "我自己", "duration": 310, "cover": None,
+               "pubdate": 1690000400}],
+    "has_more": True,
+    "next_page": 2,
+    "total": 5,
+}
+
 BILI_FAV_RESULT = {
     "media_id": "111111",
     "page": 1,
@@ -283,6 +296,127 @@ class CacheTests(JobTestBase):
             bili = cli_runtime.submit("bili", source="later", runner=object(),
                                       path="bit", wait=True)
         self.assertTrue(bili["result"]["from_cache"])
+
+
+class OwnJobTests(JobTestBase):
+    def test_own_dispatch_passes_uid_page_and_page_size(self):
+        seen = {}
+
+        def fake_own(uid=None, page=1, page_size=20, **kwargs):
+            seen.update(uid=uid, page=page, page_size=page_size,
+                        kwargs=kwargs)
+            return dict(BILI_OWN_RESULT)
+
+        with mock.patch.object(bili_tools, "own_videos",
+                               side_effect=fake_own):
+            final = cli_runtime.submit(
+                "bili", action="own", source="own", uid="123456", page=2,
+                page_size=2, runner=object(), path="bit", wait=True)
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(final["action"], "own")
+        self.assertEqual(final["source"], "own")
+        self.assertEqual(final["uid"], "123456")
+        self.assertEqual(final["page"], 2)
+        self.assertEqual(final["page_size"], 2)
+        self.assertEqual(final["result"]["items"], BILI_OWN_RESULT["items"])
+        self.assertTrue(final["result"]["has_more"])
+        self.assertEqual(final["result"]["next_page"], 3)
+        self.assertEqual(seen["uid"], "123456")
+        self.assertEqual(seen["page"], 2)
+        self.assertEqual(seen["page_size"], 2)
+        self.assertEqual(seen["kwargs"], {"runner": mock.ANY, "path": "bit"})
+
+    def test_own_defaults_uid_page_and_page_size(self):
+        seen = {}
+
+        def fake_own(uid=None, page=1, page_size=20, **kwargs):
+            seen.update(uid=uid, page=page, page_size=page_size)
+            return dict(BILI_OWN_RESULT)
+
+        with mock.patch.object(bili_tools, "own_videos",
+                               side_effect=fake_own):
+            final = cli_runtime.submit(
+                "bili", action="own", runner=object(), path="bit", wait=True)
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(final["source"], "own")
+        self.assertIsNone(final["uid"])
+        self.assertEqual(seen, {"uid": None, "page": 1, "page_size": 20})
+
+    def test_own_cache_key_includes_uid_page_and_page_size(self):
+        calls = []
+
+        def fake_own(uid=None, page=1, page_size=20, **kwargs):
+            calls.append((uid, page, page_size))
+            return {"items": [], "has_more": page < 2, "next_page": None,
+                    "total": None}
+
+        with mock.patch.object(bili_tools, "own_videos",
+                               side_effect=fake_own):
+            first = cli_runtime.submit(
+                "bili", action="own", uid="1", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+            cached = cli_runtime.submit(
+                "bili", action="own", uid="1", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+            next_page = cli_runtime.submit(
+                "bili", action="own", uid="1", page=2, page_size=20,
+                runner=object(), path="bit", wait=True)
+            other_size = cli_runtime.submit(
+                "bili", action="own", uid="1", page=1, page_size=10,
+                runner=object(), path="bit", wait=True)
+            other_uid = cli_runtime.submit(
+                "bili", action="own", uid="2", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+        self.assertFalse(first["result"]["from_cache"])
+        self.assertTrue(cached["result"]["from_cache"])
+        self.assertFalse(next_page["result"]["from_cache"])
+        self.assertFalse(other_size["result"]["from_cache"])
+        self.assertFalse(other_uid["result"]["from_cache"])
+        self.assertEqual(calls, [("1", 1, 20), ("1", 2, 20),
+                                 ("1", 1, 10), ("2", 1, 20)])
+
+    def test_own_invalidate_clears_cache_and_marks_inflight_stale(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow(uid=None, page=1, page_size=20, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5), "在途作品作业未释放")
+            return dict(BILI_OWN_RESULT)
+
+        with mock.patch.object(bili_tools, "own_videos", side_effect=slow):
+            job = cli_runtime.submit(
+                "bili", action="own", page=1, page_size=20,
+                runner=object(), path="bit")
+            self.assertTrue(entered.wait(5))
+            cli_runtime.invalidate("bili")
+            release.set()
+            final = cli_runtime.wait(job["job_id"], timeout=5)
+        self.assertEqual(final["state"], "error")
+        self.assertEqual(final["error_kind"], "stale")
+
+        with mock.patch.object(bili_tools, "own_videos",
+                               return_value=dict(BILI_OWN_RESULT)) as called:
+            fresh = cli_runtime.submit(
+                "bili", action="own", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+        self.assertFalse(fresh["result"]["from_cache"],
+                         "登录变化后不得复用旧账号作品缓存")
+        called.assert_called_once()
+
+    def test_own_validation(self):
+        for kwargs in (
+                {"page": 0}, {"page": -1}, {"page": "abc"},
+                {"page": 1.5}, {"page": True},
+                {"page_size": 0}, {"page_size": 51}, {"page_size": "abc"},
+                {"page_size": 1.5}, {"page_size": True},
+                {"source": "history"}, {"source": "fav"},
+                {"media_id": "1"}, {"max_time": 1}, {"uid": True}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    cli_runtime.submit("bili", action="own", **kwargs)
+        with self.assertRaises(ValueError):
+            cli_runtime.submit("douyin", action="own")
 
 
 class FavJobTests(JobTestBase):
@@ -684,6 +818,39 @@ class CliJobEndpointTests(_ApiBase):
         self.assertEqual(final["state"], "done")
         self.assertEqual(final["result"]["items"],
                          BILI_HISTORY_RESULT["items"])
+
+    def test_create_and_poll_bili_own(self):
+        with mock.patch.object(bili_tools, "own_videos",
+                               return_value=dict(BILI_OWN_RESULT)) as called:
+            status, created = self._post_job({
+                "platform": "bili", "action": "own", "uid": "123456",
+                "page": 2, "page_size": 2})
+            self.assertEqual(status, 202)
+            final = self._poll(created["job_id"])
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(final["action"], "own")
+        self.assertEqual(final["uid"], "123456")
+        self.assertEqual(final["result"]["items"], BILI_OWN_RESULT["items"])
+        called.assert_called_once()
+        _args, kwargs = called.call_args
+        self.assertEqual(kwargs.get("uid"), "123456")
+        self.assertEqual(kwargs.get("page"), 2)
+        self.assertEqual(kwargs.get("page_size"), 2)
+
+    def test_own_invalid_parameters_are_400_without_job(self):
+        for payload in (
+                {"platform": "bili", "action": "own", "page": 0},
+                {"platform": "bili", "action": "own", "page_size": 0},
+                {"platform": "bili", "action": "own", "page_size": 51},
+                {"platform": "bili", "action": "own", "source": "history"},
+                {"platform": "bili", "action": "own", "media_id": "1"},
+                {"platform": "douyin", "action": "own"}):
+            with self.subTest(payload=payload):
+                with mock.patch.object(bili_tools, "own_videos") as called:
+                    status, body = self._post_job(payload)
+                self.assertEqual(status, 400)
+                self.assertIn("detail", body)
+                called.assert_not_called()
 
     def test_create_and_poll_bili_fav(self):
         with mock.patch.object(bili_tools, "fav_contents",
