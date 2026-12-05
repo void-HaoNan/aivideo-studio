@@ -15,6 +15,7 @@
 }
 """
 import base64
+import ctypes
 import glob
 import json
 import os
@@ -124,22 +125,139 @@ def _notify_status(on_status, message):
         pass
 
 
+_DEVICE_CHOICES = ("auto", "cpu", "cuda")
+
+# CUDA 运行库分组：每组只要有一个候选可加载即视为齐全。
+# 版本覆盖 CUDA 11/12/13 与 cuDNN 8/9；Linux 用 .so 名称。
+_CUDA_LIBRARY_GROUPS = (
+    ("cuBLAS", ("cublas64_13.dll", "cublas64_12.dll", "cublas64_11.dll",
+                "libcublas.so.13", "libcublas.so.12", "libcublas.so.11")),
+    ("cuDNN", ("cudnn64_9.dll", "cudnn64_8.dll",
+               "libcudnn.so.9", "libcudnn.so.8")),
+)
+
+
+def _cuda_library_dirs():
+    """ctranslate2 查找 CUDA 运行库的目录：pip 的 nvidia/*/bin 与自带 DLL 目录。"""
+    purelib = sysconfig.get_paths()["purelib"]
+    dirs = list(glob.glob(os.path.join(purelib, "nvidia", "*", "bin")))
+    bundled = os.path.join(purelib, "ctranslate2")
+    if os.path.isdir(bundled):
+        dirs.append(bundled)
+    seen, unique = set(), []
+    for directory in dirs:
+        key = os.path.normcase(os.path.abspath(directory))
+        if key not in seen:
+            seen.add(key)
+            unique.append(directory)
+    return unique
+
+
+def _load_library(name, dirs):
+    """按完整路径优先、裸文件名兜底尝试加载一个 DLL；失败只表示该候选不可用。"""
+    loader = getattr(ctypes, "WinDLL", ctypes.CDLL)
+    candidates = [os.path.join(directory, name) for directory in dirs
+                  if os.path.isfile(os.path.join(directory, name))]
+    candidates.append(name)
+    for candidate in candidates:
+        try:
+            loader(candidate)
+            return True
+        except (OSError, AttributeError):
+            continue
+    return False
+
+
+def _cuda_libraries_status():
+    """检查 cuBLAS / cuDNN 运行库是否可加载，返回 (齐全, 缺失分组名列表)。
+
+    只加载运行库本身，不创建模型、不跑推理；用于在加载大模型前给出可操作的
+    失败原因（例如 Blackwell 新卡配了旧 cuDNN）。
+    """
+    dirs = _cuda_library_dirs()
+    missing = [name for name, candidates in _CUDA_LIBRARY_GROUPS
+               if not any(_load_library(candidate, dirs) for candidate in candidates)]
+    return (not missing, missing)
+
+
+def _cuda_device_count():
+    import ctranslate2
+    return int(ctranslate2.get_cuda_device_count())
+
+
+def _cuda_compute_types():
+    import ctranslate2
+    return set(ctranslate2.get_supported_compute_types("cuda"))
+
+
+def _unavailable_probe(reason):
+    return {"available": False, "reason": reason, "device": "cpu", "compute": "int8"}
+
+
+def probe_cuda(count_fn=None):
+    """轻量 CUDA 可用性验证，返回 {available, reason, device, compute}。
+
+    顺序：设备数 → cuBLAS/cuDNN DLL 可加载 → ctranslate2 能枚举 CUDA 计算类型。
+    不加载 Whisper 模型，也不做真实转写，只验证显卡驱动与运行库链路。
+    """
+    _setup_cuda_dlls()
+    try:
+        count = int((count_fn or _cuda_device_count)())
+    except ImportError as exc:
+        return _unavailable_probe(
+            f"未安装 ctranslate2（{type(exc).__name__}），无法使用 GPU 加速")
+    except Exception as exc:
+        return _unavailable_probe(
+            f"CUDA 设备检测失败（{type(exc).__name__}: {exc}）")
+    if count <= 0:
+        return _unavailable_probe("未检测到可用的 NVIDIA CUDA 设备")
+    try:
+        libraries_ok, missing = _cuda_libraries_status()
+    except Exception:
+        libraries_ok, missing = True, []
+    if not libraries_ok:
+        return _unavailable_probe(
+            "CUDA 运行库缺失（缺少 %s）：请更新显卡驱动，或安装与当前 CUDA "
+            "版本匹配的 cuBLAS/cuDNN 运行库" % "、".join(missing))
+    try:
+        compute_types = _cuda_compute_types()
+    except Exception as exc:
+        return _unavailable_probe(
+            "CUDA 设备存在但无法加载计算类型（%s）：常见于驱动过旧或 cuDNN "
+            "版本与 ctranslate2 不匹配" % type(exc).__name__)
+    if not compute_types:
+        return _unavailable_probe(
+            "CUDA 设备存在但未返回可用计算类型：请检查驱动与 cuDNN 版本")
+    compute = "float16" if "float16" in compute_types else sorted(compute_types)[-1]
+    return {"available": True, "reason": "", "device": "cuda", "compute": compute}
+
+
 def _cuda_available():
-    """CUDA 是否真的可用：既要求有设备，也要求 ctranslate2 能枚举 CUDA 计算类型。"""
+    """CUDA 是否真的可用：兼容旧调用方，复用同一套探测。"""
     try:
-        import ctranslate2
+        return bool(probe_cuda()["available"])
     except Exception:
         return False
+
+
+def _read_device_setting():
+    """读取全局转写设备设置；App 层不可用时返回 None（保持旧配置行为）。"""
     try:
-        if int(ctranslate2.get_cuda_device_count()) <= 0:
-            return False
+        import db
+        value = db.get_setting("asr_device", None)
     except Exception:
-        return False
-    try:
-        return bool(ctranslate2.get_supported_compute_types("cuda"))
-    except Exception:
-        # 设备存在但无法枚举计算类型（常见于缺驱动/cuDNN），按不可用处理。
-        return False
+        return None
+    return value if value in _DEVICE_CHOICES else None
+
+
+def _local_conf(asr_conf):
+    """把全局 asr_device 注入本地配置；显式传入的 asr_device 优先。"""
+    conf = dict(asr_conf.get("local") or {})
+    if "asr_device" not in conf:
+        setting = _read_device_setting()
+        if setting:
+            conf["asr_device"] = setting
+    return conf
 
 
 def _prepare_hf_env(conf, models_dir):
@@ -307,24 +425,58 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         with open(term_file, encoding="utf-8") as f:
             hotwords = " ".join([hotwords] + [ln.strip() for ln in f if ln.strip()]).strip()
 
-    requested_device = str(conf.get("device") or "cuda").strip().lower()
-    if requested_device not in ("cuda", "cpu", "auto"):
-        requested_device = "cuda"
-    device = requested_device
-    compute = conf.get("compute_type") or (
-        "float16" if device in ("cuda", "auto") else "int8")
+    # asr_device 是用户设置（auto/cpu/cuda），语义严格；device 是 config.json 的
+    # 旧技术键，保留原有“不可用即回退”的兼容行为，避免老配置升级后直接失败。
+    strict = "asr_device" in conf
+    raw_device = conf.get("asr_device") if strict else conf.get("device")
+    requested_device = str(raw_device or "auto").strip().lower()
+    if requested_device not in _DEVICE_CHOICES:
+        requested_device = "auto" if strict else "cuda"
     fallback_from = None
     fallback_reason = None
+    probe = None
 
-    # 无 NVIDIA GPU / CUDA 初始化不可用时，不要让整条任务失败：提前探测并
-    # 自动回退 CPU + int8，同时通过 on_status 告知调用方展示给用户。
-    if requested_device in ("cuda", "auto") and not _cuda_available():
-        # 统一标记为 cuda：即使配置成 auto，也如实说明是 CUDA 路径降级。
-        fallback_from = "cuda"
-        fallback_reason = ("未检测到可用的 NVIDIA CUDA 设备"
-                           if requested_device == "cuda" else "CUDA 不可用")
+    if requested_device == "cpu":
+        # 强制 CPU 时固定 int8：config.json 的技术默认 compute_type 常为 float16，
+        # 直接沿用会在 CPU 上加载失败。
         device, compute = "cpu", "int8"
-        _notify_status(on_status, "未检测到可用的 CUDA 设备，已自动回退到 CPU（int8）")
+    elif not _cuda_available():
+        # GPU 不可用：auto 自动回退 CPU；强制 cuda 则给出可操作错误，绝不悄悄回退。
+        if strict:
+            try:
+                probe = probe_cuda()
+            except Exception:
+                probe = None
+        reason = ((probe or {}).get("reason")
+                  or "CUDA 不可用（未检测到可用的 NVIDIA CUDA 设备）")
+        if strict and requested_device == "cuda":
+            raise ASRConfigError(
+                f"已强制使用 GPU（asr_device=cuda），但 CUDA 不可用：{reason}。"
+                "请更新显卡驱动并安装匹配的 CUDA/cuDNN 运行库，"
+                "或在设置中把「转写设备」改为 auto 或 cpu")
+        fallback_from = "cuda"
+        if strict:
+            fallback_reason = reason
+            _notify_status(on_status,
+                           f"GPU 不可用（{reason}），已自动使用 CPU（int8）")
+        else:
+            fallback_reason = ("未检测到可用的 NVIDIA CUDA 设备"
+                               if requested_device == "cuda" else "CUDA 不可用")
+            _notify_status(on_status,
+                           "未检测到可用的 CUDA 设备，已自动回退到 CPU（int8）")
+        device, compute = "cpu", "int8"
+    elif strict:
+        try:
+            probe = probe_cuda()
+        except Exception:
+            probe = None
+        device = "cuda"
+        compute = conf.get("compute_type") or (
+            (probe or {}).get("compute") or "float16")
+    else:
+        # 旧配置：auto 交给 ctranslate2 自行选择，cuda 直接用 GPU。
+        device = requested_device
+        compute = conf.get("compute_type") or "float16"
 
     model_name = conf.get("model", "large-v3")
 
@@ -343,6 +495,11 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     try:
         model = _load_model(device, compute)
     except Exception as e:
+        if strict and requested_device == "cuda":
+            raise ASRConfigError(
+                f"已强制使用 GPU（asr_device=cuda），但本地模型加载失败：{e}。"
+                "请检查显卡驱动与 CUDA/cuDNN 运行库，"
+                "或在设置中把「转写设备」改为 auto 或 cpu") from e
         if device in ("cuda", "auto"):
             fallback_from = fallback_from or "cuda"
             fallback_reason = f"CUDA 初始化失败：{e}"
@@ -407,9 +564,16 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     except _SegmentCallbackError:
         raise                       # 段落没落库：中止转写并保留原异常链
     except Exception as e:
+        if strict and requested_device == "cuda":
+            raise ASRConfigError(
+                f"已强制使用 GPU（asr_device=cuda），但本地转写失败：{e}。"
+                "该显卡可能不受当前 CUDA/cuDNN 版本支持，"
+                "或在设置中把「转写设备」改为 auto / cpu") from e
         if device != "cpu":
             # 转写阶段（含编码/解码）也可能因 GPU 运行库或新架构失败：
             # 不止模型加载要回退，转写本身同样回退到 CPU 重试，避免任务直接失败。
+            fallback_from = fallback_from or "cuda"
+            fallback_reason = fallback_reason or f"转写失败（{device}/{compute}）：{e}"
             _notify_status(on_status,
                            f"转写失败（{device}/{compute}），已自动回退 CPU（int8）重试")
             device, compute = "cpu", "int8"
@@ -426,7 +590,9 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         else:
             raise ASRRequestError(f"本地字幕转写失败：{e}") from e
 
-    meta = {"device": device, "compute_type": compute, "hotwords": hotwords or None,
+    meta = {"device": device, "compute_type": compute,
+            "requested_device": requested_device,
+            "hotwords": hotwords or None,
             "vad": kwargs["vad_filter"],
             "audio_input": "array" if audio_array is not None else "path",
             "av_bypassed": audio_array is not None,
@@ -722,7 +888,7 @@ def transcribe(audio_path, asr_conf, models_dir, audio_public_url=None, on_segme
 
     def _local():
         with _local_permit():
-            return transcribe_local(audio_path, asr_conf.get("local") or {}, models_dir,
+            return transcribe_local(audio_path, _local_conf(asr_conf), models_dir,
                                     on_segment=on_segment, should_stop=should_stop,
                                     on_status=on_status)
 

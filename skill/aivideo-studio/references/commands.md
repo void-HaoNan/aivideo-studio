@@ -824,6 +824,7 @@ aivideo-cli --timeout 600 videos translate run 0123456789ab --yes-cost
 | `subs_bg_opacity` | 0–100 的整数 | 62 | 悬浮字幕背景不透明度（%） |
 | `auto_summarize_enabled` | 布尔 | `true` | 新任务完成后是否自动生成付费摘要 |
 | `download_quality` | `480p` / `720p` / `1080p` / `1080p60` / `4k` | `720p` | B站下载画质；非法值返回 400 |
+| `asr_device` | `auto` / `cpu` / `cuda` | `auto` | 本地字幕转写设备；非法值返回 400。`auto` 先验证 GPU 与 CUDA 运行库，可用才用 GPU，否则用 CPU/int8 并记录原因；`cpu` 强制 CPU；`cuda` 强制 GPU，不可用或加载/转写失败时直接报错而不是悄悄回退 |
 
 字幕字号按显示模式拆分：预览窗口用 `subs_font_size`（12–28，默认 15），全屏用 `subs_font_size_fullscreen`（12–48，默认 25），两者独立保存、互不影响。位置规则随模式变化：预览窗口字幕下移至播放预览条（贴近进度条，bottom 约 6–8px），全屏保持标准字幕位（bottom 84px），进出全屏时自动重算布局。
 
@@ -835,6 +836,8 @@ aivideo-cli settings set --set download_quality=1080p --yes
 
 悬浮字幕溢出固定为平滑滚动（三段曲线 + 20 字符/秒封顶 + 超速自动分段），没有对应设置项；
 `subs_overflow` 已废止，写入会按未知键返回 400。
+
+`asr_device` 只影响本地 faster-whisper，云端字幕转写不受影响。`auto` 的 GPU 验证包括设备数、cuBLAS/cuDNN DLL 可加载、ctranslate2 可枚举 CUDA 计算类型；验证通过后若模型加载或转写阶段仍失败，会回退 CPU/int8 并记录 `device_fallback_from` / `device_fallback_reason`。`cuda` 是强制选项，失败时直接返回可操作错误，不会自动改 CPU。环境页的 GPU 行会显示当前实际设备与回退原因。
 
 `setup_completed`、`privacy_accepted`、`copyright_accepted` 由首次设置向导或 web 确认页写入；
 通用 `settings set` 拒写这三个键（不要用 CLI 绕过合规确认，确需替用户接受声明请用 `setup-wizard accept`）。

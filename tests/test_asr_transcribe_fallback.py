@@ -47,17 +47,22 @@ class TranscribeStageFallbackTests(unittest.TestCase):
             return model
 
         with tempfile.TemporaryDirectory(prefix="asr-fallback-") as tmp, \
-                mock.patch.object(faster_whisper, "WhisperModel", factory):
+                mock.patch.object(faster_whisper, "WhisperModel", factory), \
+                mock.patch.object(asr_backends, "probe_cuda", return_value={
+                    "available": True, "reason": "", "device": "cuda",
+                    "compute": "float16"}):
             wav = os.path.join(tmp, "a.wav")
             with open(wav, "wb") as file:
                 file.write(b"RIFF" + b"\x00" * 64)
             result = asr_backends.transcribe_local(
-                wav, {"model": "large-v3-turbo", "device": "auto"}, tmp)
+                wav, {"model": "large-v3-turbo", "asr_device": "auto"}, tmp)
 
         self.assertEqual(len(result["segments"]), 1)
         self.assertEqual(result["segments"][0]["text"], "回退成功")
-        self.assertEqual(constructed[-1], ("cpu", "int8"),
-                         "解码失败必须回退到 CPU/int8 重试，而不是直接失败")
+        self.assertEqual(constructed, [("cuda", "float16"), ("cpu", "int8")],
+                         "auto 先在 GPU 上尝试，解码失败必须回退到 CPU/int8 重试")
+        self.assertEqual(result["meta"]["device_fallback_from"], "cuda")
+        self.assertIn("转写失败", result["meta"]["device_fallback_reason"])
 
 
 if __name__ == "__main__":

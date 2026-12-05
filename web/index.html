@@ -229,6 +229,12 @@
       <summary><span class="settings-detail-title">字幕转写模型</span><span class="sub">本地或云端引擎、语言、密钥与自定义热词</span></summary>
       <div class="field"><div class="field-label"><label for="setAsrBackend">引擎</label><button class="hint-icon" type="button" data-tip="本地字幕转写逐段上屏；云端字幕转写为批处理。云端失败时自动回退本地。" aria-label="字幕转写引擎说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
         <select id="setAsrBackend"><option value="local">本地字幕转写</option><option value="doubao">云端字幕转写</option></select></div>
+      <div class="field" id="asrDeviceField"><div class="field-label"><label for="setAsrDevice">转写设备</label><button class="hint-icon" type="button" data-tip="仅影响本地字幕转写。auto 会先验证显卡与 CUDA 运行库，可用时用 GPU，否则用 CPU；cpu 始终用 CPU；cuda 强制用 GPU，不可用时直接报错而不是悄悄回退。" aria-label="转写设备说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+        <select id="setAsrDevice" name="asr_device">
+          <option value="auto" selected>自动（推荐）</option>
+          <option value="cpu">CPU（兼容优先）</option>
+          <option value="cuda">GPU / CUDA（强制）</option>
+        </select></div>
       <div id="asrCloudBox" hidden>
         <div class="field" id="asrLanguageField" hidden><div class="field-label"><label for="setAsrLanguage">语言</label><button class="hint-icon" type="button" data-tip="默认留空支持中文、英文及上海话、闽南语、四川话、陕西话、粤语；其他语种可选或开启自动识别。说话人分离仅在不指定语言或中文（zh-CN）时生效。" aria-label="云端字幕转写语言说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <select id="setAsrLanguage" name="asr_doubao_language" hidden>

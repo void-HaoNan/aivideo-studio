@@ -1799,6 +1799,9 @@ DEFAULT_SETTINGS = {
     "secret_reentry_required": [],
     # ---- 语音转文字（ASR）配置 ----
     "asr_backend": "local",     # local=本地 faster-whisper；doubao=豆包云 ASR（失败自动回退本地）
+    # 本地转写设备：auto=先验证 GPU 可用再决定；cpu=强制 CPU；cuda=强制 GPU
+    # （不可用时报明确错误，不悄悄回退）。仅影响本地 faster-whisper。
+    "asr_device": "auto",
     "diarization_enabled": False,
     # 说话人 AI 自动命名：默认关闭；只有显式开启才会把字幕片段发给 LLM
     "speaker_auto_name_enabled": False,

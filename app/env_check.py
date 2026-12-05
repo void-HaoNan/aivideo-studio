@@ -180,6 +180,9 @@ def _check_tool(name, finder=None):
     return {"ok": bool(path and os.path.isfile(path)), "path": path}
 
 
+ASR_DEVICE_CHOICES = ("auto", "cpu", "cuda")
+
+
 def _cuda_device_count():
     import ctranslate2
     return int(ctranslate2.get_cuda_device_count())
@@ -196,27 +199,84 @@ def _gpu_device_name():
     return names[0][:120] if names else ""
 
 
+def _asr_device_setting():
+    """读取全局转写设备；App 层不可用时按默认 auto 处理。"""
+    try:
+        import db
+        value = db.get_setting("asr_device", "auto")
+    except Exception:
+        return "auto"
+    return value if value in ASR_DEVICE_CHOICES else "auto"
+
+
+def _cuda_libraries_status():
+    """复用转写引擎的 cuBLAS/cuDNN 加载检查，失败时按齐全处理以免误报。"""
+    try:
+        import asr_backends
+        return asr_backends._cuda_libraries_status()
+    except Exception:
+        return True, []
+
+
+def _gpu_report(requested, available, count, name, reason):
+    if requested == "cpu":
+        effective_device, effective_compute = "cpu", "int8"
+        status, usable = "ok", True
+        reason = ""
+    elif available:
+        effective_device, effective_compute = "cuda", "float16"
+        status, usable = "ok", True
+        reason = ""
+    elif requested == "cuda":
+        # 强制 GPU 但验证失败：不伪装成回退，明确告知转写会直接报错。
+        effective_device, effective_compute = "cuda", "float16"
+        status, usable = "error", False
+        reason = ("已强制使用 GPU（asr_device=cuda），但%s；转写会直接报错，"
+                  "请把「转写设备」改回 auto 或 cpu" % reason.rstrip("。"))
+    else:
+        effective_device, effective_compute = "cpu", "int8"
+        status, usable = "warn", True
+        reason = reason or "CUDA 不可用，将使用 CPU/int8。"
+    return {
+        "cuda_available": available,
+        "device_count": count if available else 0,
+        "device_name": name if available else "",
+        "recommended_device": "cuda" if available else "cpu",
+        "recommended_compute": "float16" if available else "int8",
+        "fallback_reason": reason,
+        "requested_device": requested,
+        "effective_device": effective_device,
+        "effective_compute": effective_compute,
+        "usable": usable,
+        "status": status,
+    }
+
+
 def _check_gpu():
+    requested = _asr_device_setting()
     try:
         count = _cuda_device_count()
     except ImportError:
-        return {"cuda_available": False, "device_count": 0, "device_name": "",
-                "recommended_device": "cpu", "recommended_compute": "int8",
-                "fallback_reason": "未安装 ctranslate2，无法使用 GPU 加速，"
-                                   "将回落到 CPU/int8。"}
+        return _gpu_report(
+            requested, False, 0, "",
+            "未安装 ctranslate2，无法使用 GPU 加速，将使用 CPU/int8")
     except Exception as exc:
-        return {"cuda_available": False, "device_count": 0, "device_name": "",
-                "recommended_device": "cpu", "recommended_compute": "int8",
-                "fallback_reason": "CUDA 检测失败（%s），将回落到 CPU/int8。"
-                                   % type(exc).__name__}
-    if count > 0:
-        return {"cuda_available": True, "device_count": count,
-                "device_name": _gpu_device_name(), "recommended_device": "cuda",
-                "recommended_compute": "float16", "fallback_reason": ""}
-    return {"cuda_available": False, "device_count": 0, "device_name": "",
-            "recommended_device": "cpu", "recommended_compute": "int8",
-            "fallback_reason": "未检测到可用的 CUDA 设备（ctranslate2 返回 0），"
-                               "将使用 CPU/int8，速度较慢但更稳定。"}
+        return _gpu_report(
+            requested, False, 0, "",
+            "CUDA 检测失败（%s），将使用 CPU/int8" % type(exc).__name__)
+    if count <= 0:
+        return _gpu_report(
+            requested, False, 0, "",
+            "未检测到可用的 CUDA 设备（ctranslate2 返回 0），"
+            "将使用 CPU/int8，速度较慢但更稳定")
+    libraries_ok, missing = _cuda_libraries_status()
+    name = _gpu_device_name()
+    if not libraries_ok:
+        return _gpu_report(
+            requested, False, count, name,
+            "CUDA 运行库不完整（缺少 %s），将使用 CPU/int8；"
+            "请更新显卡驱动或安装匹配的 CUDA/cuDNN 运行库" % "、".join(missing))
+    return _gpu_report(requested, True, count, name, "")
 
 
 def _models_root(cfg):

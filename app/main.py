@@ -3926,6 +3926,8 @@ def _validate_settings(vals: dict):
         _validate_api_base(vals["vision_api_base"])
     if "asr_backend" in vals and vals["asr_backend"] not in ("local", "doubao"):
         raise HTTPException(400, "asr_backend 只能是 local 或 doubao")
+    if "asr_device" in vals and vals["asr_device"] not in ("auto", "cpu", "cuda"):
+        raise HTTPException(400, "asr_device 只能是 auto、cpu 或 cuda")
     if "asr_doubao_language" in vals:
         import asr_backends
         allowed = ("", asr_backends.DOUBAO_LANGUAGE_AUTO) + asr_backends.DOUBAO_LANGUAGES

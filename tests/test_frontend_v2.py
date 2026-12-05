@@ -536,6 +536,45 @@ globalThis.__v2scenarios = {
     };
   },
 
+  async v2_asr_device_setting() {
+    await v2flush(120);
+    v2q('#settingsBtn').onclick();
+    await v2flush(120);
+    const select = v2q('#setAsrDevice');
+    const before = {
+      value: select ? select.value : null,
+      options: select
+        ? [...select.querySelectorAll('option')].map(o => [o.value, o.textContent])
+        : []
+    };
+    if (select) {
+      select.value = 'cuda';
+      v2fire(select, 'change', { target: select });
+    }
+    const dirty = v2q('#setSave').textContent;
+    await v2q('#setSave').onclick();
+    await v2flush(120);
+    return {
+      before,
+      dirty,
+      putBody: v2body('PUT', '/api/settings'),
+      after: select ? select.value : null
+    };
+  },
+
+  async v2_env_gpu_device() {
+    await v2flush();
+    v2q('#settingsBtn').onclick();
+    await v2flush(120);
+    const row = v2all('#envStatus .env-row')
+      .find(el => el.textContent.indexOf('GPU') >= 0) || null;
+    return {
+      text: v2q('#envStatus').textContent,
+      rowText: row ? row.textContent : '',
+      rowClass: row ? row.querySelector('.v').className : ''
+    };
+  },
+
   async v2_env_verify_failure() {
     await v2flush();
     v2q('#settingsBtn').onclick();
@@ -6230,6 +6269,61 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(r["downloadBody"], {"consent_accepted": True})
         self.assertIn("42.5%", r["progressText"])
         self.assertEqual(r["progressWidth"], "42.5%")
+
+    def test_asr_device_defaults_to_auto_and_saves_selected_value(self):
+        r = self.run_scenario("v2_asr_device_setting", self.config())
+        self.assertEqual(r["before"]["value"], "auto", "默认自动选择设备")
+        self.assertEqual([value for value, _ in r["before"]["options"]],
+                         ["auto", "cpu", "cuda"])
+        self.assertIn("未保存", r["dirty"])
+        self.assertEqual(r["putBody"]["values"]["asr_device"], "cuda",
+                         "保存载荷必须携带 asr_device")
+
+    def test_asr_device_loads_saved_value(self):
+        cfg = self.config(settings=dict(BASE_SETTINGS, asr_device="cpu"))
+        r = self.run_scenario("v2_asr_device_setting", cfg)
+        self.assertEqual(r["before"]["value"], "cpu",
+                         "已保存的转写设备必须在设置页回显")
+
+    def test_env_gpu_row_colors_and_device_copy(self):
+        cases = (
+            ({"cuda_available": True, "device_name": "RTX 4090",
+              "device_count": 1, "requested_device": "auto",
+              "effective_device": "cuda", "effective_compute": "float16",
+              "status": "ok", "usable": True, "fallback_reason": ""},
+             "env-ok", "使用 GPU"),
+            ({"cuda_available": False, "requested_device": "auto",
+              "effective_device": "cpu", "effective_compute": "int8",
+              "status": "warn", "usable": True,
+              "fallback_reason": "CUDA 运行库缺失：cuBLAS"},
+             "env-warn", "使用 CPU"),
+            ({"cuda_available": False, "requested_device": "cuda",
+              "effective_device": "cuda", "effective_compute": "",
+              "status": "error", "usable": False,
+              "fallback_reason": "未检测到可用的 NVIDIA CUDA 设备"},
+             "env-err", "强制"),
+        )
+        for gpu, css_class, text in cases:
+            with self.subTest(gpu=gpu):
+                cfg = self.config(v2Routes=[
+                    {"method": "GET", "url": "/api/system/environment",
+                     "response": {
+                         "ffmpeg": {"ok": True}, "ffprobe": {"ok": True},
+                         "curl": {"ok": True}, "yt_dlp": {"ok": True},
+                         "edge": {"ok": True}, "gpu": gpu,
+                         "whisper_models": [], "diarization_models": [],
+                         "diarization_ready": False, "paths": {},
+                     }},
+                    {"method": "GET", "url": "/api/system/storage",
+                     "response": {"total_bytes": 0, "completed_tasks": 0,
+                                  "reclaimable_bytes": 0}},
+                    {"method": "GET", "url": "/api/models/diarization",
+                     "response": {"models": [], "ready": False}},
+                ])
+                r = self.run_scenario("v2_env_gpu_device", cfg)
+                self.assertIn(css_class, r["rowClass"])
+                self.assertIn(text, r["rowText"])
+                self.assertIn("GPU / CUDA", r["text"])
 
     def test_environment_shows_sha256_verification_failure(self):
         cfg = self.config(v2Routes=[

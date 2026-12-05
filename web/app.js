@@ -1030,12 +1030,17 @@ function normalizeDownloadQuality(value){
   const text=String(value||"").trim().toLowerCase();
   return DOWNLOAD_QUALITY_VALUES.includes(text)?text:"720p";
 }
+const ASR_DEVICE_VALUES=["auto","cpu","cuda"];
+function normalizeAsrDevice(value){
+  const text=String(value||"").trim().toLowerCase();
+  return ASR_DEVICE_VALUES.includes(text)?text:"auto";
+}
 const SETTINGS_DRAFT_FIELDS=[
   "#taskPreset","#taskAsr","#taskOcr","#taskVision","#taskDiarization",
   "#setWeb","#setSearchProvider","#setSearchKey","#setAutoSummary","#setSpeakerAutoName","#setTokenBudget",
   "#setDownloadQuality",
   "#setProvider","#setModel","#setBase","#setKey",
-  "#setAsrBackend","#setAsrLanguage","#setAsrKey","#setVisionBase","#setVisionModel",
+  "#setAsrBackend","#setAsrDevice","#setAsrLanguage","#setAsrKey","#setVisionBase","#setVisionModel",
   "#setVisionKey","#setOcrDedup","#setOcrScene","#setTranslateLang","#setAutoTranslate","#setAutoSubs",
   "#setSubsFontSize","#setSubsFontSizeFullscreen","#setSubsBgOpacity"
 ];
@@ -1547,6 +1552,8 @@ $("#setModelFetch").onclick=()=>withDisabled("#setModelFetch",async()=>{
 });
 function asrDraft(){
   const values={asr_backend:$("#setAsrBackend").value};
+  const device=$("#setAsrDevice");
+  if(device)values.asr_device=normalizeAsrDevice(device.value);
   if(asrLanguageSettingSupported)values.asr_doubao_language=currentAsrLanguage();
   const key=$("#setAsrKey").value.trim(); if(key)values.asr_doubao_key=key;
   return values;
@@ -1709,6 +1716,7 @@ async function loadSettings(){
     // ASR 配置（step44：无云开关/回退开关，引擎选择 + Key + 进阶词表）
     $("#setAsrBackend").value=s.asr_backend||"local";
     lastAsrBackend=String($("#setAsrBackend").value||"local");
+    $("#setAsrDevice").value=normalizeAsrDevice(s.asr_device);
     asrLanguageSettingSupported=Object.prototype.hasOwnProperty.call(s,"asr_doubao_language");
     setAsrLanguage(asrLanguageSettingSupported
       ?s.asr_doubao_language:store.get(ASR_LANGUAGE_STORAGE_KEY));
@@ -7284,11 +7292,33 @@ function renderEnvironment(env){
   const rows=[];
   const FFMPEG_NOTE=" · 音视频处理组件";
   const gpu=env.gpu||{};
-  rows.push(envRow("GPU / CUDA",
-    gpu.cuda_available
-      ? `可用 · ${esc(gpu.device_name||"NVIDIA GPU")}（${Number(gpu.device_count)||1} 个）`
-      : `不可用 · 回退 CPU/${esc(gpu.recommended_compute||"int8")}${gpu.fallback_reason?`（${esc(gpu.fallback_reason)}）`:""}`,
-    gpu.cuda_available?"env-ok":"env-warn"));
+  const gpuRequested=String(gpu.requested_device||"auto");
+  const gpuEffective=String(gpu.effective_device||(gpu.cuda_available?"cuda":"cpu"));
+  const gpuCompute=String(gpu.effective_compute||gpu.recommended_compute||(gpuEffective==="cuda"?"float16":"int8"));
+  const gpuReason=String(gpu.fallback_reason||"");
+  const gpuName=esc(gpu.device_name||"NVIDIA GPU");
+  const gpuCount=Number(gpu.device_count)||1;
+  let gpuValue, gpuCls;
+  if(!gpu.requested_device){
+    gpuValue=gpu.cuda_available
+      ? `可用 · ${gpuName}（${gpuCount} 个）`
+      : `不可用 · 回退 CPU/${esc(gpu.recommended_compute||"int8")}${gpuReason?`（${esc(gpuReason)}）`:""}`;
+    gpuCls=gpu.cuda_available?"env-ok":"env-warn";
+  }else if(gpu.usable===false){
+    gpuValue=`不可用${gpuReason?`（${esc(gpuReason)}）`:""} · 已强制 GPU，转写会报错`;
+    gpuCls="env-err";
+  }else if(gpuEffective==="cuda"){
+    gpuValue=`可用 · ${gpuName}（${gpuCount} 个） · 使用 GPU/${esc(gpuCompute)}`;
+    gpuCls="env-ok";
+  }else if(gpuRequested==="cpu"){
+    gpuValue=(gpu.cuda_available?`可用 · ${gpuName} · `:"不可用 · ")+
+      `已选择 CPU，使用 CPU/${esc(gpuCompute)}`;
+    gpuCls="env-ok";
+  }else{
+    gpuValue=`不可用${gpuReason?`（${esc(gpuReason)}）`:""} · 使用 CPU/${esc(gpuCompute)}`;
+    gpuCls=gpu.status==="error"?"env-err":"env-warn";
+  }
+  rows.push(envRow("GPU / CUDA", gpuValue, gpuCls));
   const ffmpeg=env.ffmpeg||{};
   rows.push(envRow("ffmpeg",
     ffmpeg.ok?`${esc(ffmpeg.version||"已安装")}${FFMPEG_NOTE}`:"未找到",

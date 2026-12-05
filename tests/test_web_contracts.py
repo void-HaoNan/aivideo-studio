@@ -1922,8 +1922,9 @@ class SettingsPageStructureContractTest(unittest.TestCase):
         "models": [
             "setProvider", "setModel", "setBase", "setModelFetch",
             "setKey", "setKeyClear", "setTest",
-            "setAsrBackend", "asrCloudBox", "asrLanguageField", "setAsrLanguage",
-            "asrLanguageHint", "setAsrKey", "setAsrKeyClear", "setAsrTest",
+            "setAsrBackend", "setAsrDevice", "asrCloudBox", "asrLanguageField",
+            "setAsrLanguage", "asrLanguageHint", "setAsrKey", "setAsrKeyClear",
+            "setAsrTest",
             "termsEditor", "termsText", "termsCount", "termsSave",
             "setOcrDedup", "setOcrScene", "visionBox", "visionScopeHint",
             "setVisionBase", "setVisionModel", "setVisionKey", "setVisionKeyClear",
@@ -2996,6 +2997,57 @@ class EnvironmentAndShutdownCopyContractTest(unittest.TestCase):
                          "插件配对本机服务。" + unified)
         self.assertNotIn("AIVideoStudio.exe --stop", self.html)
         self.assertNotIn("官方停止路径", self.html)
+
+
+class AsrDeviceContractTest(unittest.TestCase):
+    """转写设备设置项与环境 GPU 行的前后端契约。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = _read_source()
+        with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_device_select_has_three_choices_and_default_auto(self):
+        match = re.search(r'<select id="setAsrDevice"[^>]*>(.*?)</select>',
+                          self.html, re.S)
+        self.assertIsNotNone(match, "设置页缺少转写设备下拉框")
+        values = re.findall(r'<option value="([^"]+)"', match.group(1))
+        self.assertEqual(values, ["auto", "cpu", "cuda"])
+        self.assertRegex(match.group(1), r'<option value="auto"[^>]*selected',
+                         "默认选中自动")
+
+    def test_device_is_in_draft_signature_and_save_payload(self):
+        self.assertRegex(self.src,
+                         r'SETTINGS_DRAFT_FIELDS=\[[^\]]*"#setAsrDevice"',
+                         "转写设备必须参与未保存修改检测")
+        block = _function_block(self.src, "function asrDraft(){")
+        self.assertIn("asr_device", block,
+                      "保存载荷必须携带 asr_device")
+        self.assertRegex(block, r'#setAsrDevice')
+
+    def test_device_setting_is_restored_from_server(self):
+        block = _function_block(self.src, "async function loadSettings(")
+        self.assertRegex(block, r'#setAsrDevice"\)\.value\s*=')
+
+    def test_env_gpu_row_uses_three_state_status_from_probe(self):
+        block = _function_block(self.src, "function renderEnvironment(env){")
+        self.assertIn("gpu.status", block,
+                      "GPU 行应按探测结果三档着色")
+        self.assertIn("env-err", block)
+        self.assertIn("effective_device", block)
+        self.assertIn("使用 CPU", block,
+                      "回退文案必须说明当前实际使用的设备")
+        self.assertIn("不可用", block)
+        # 旧后端只给 cuda_available 时仍要能展示
+        self.assertIn("cuda_available", block)
+
+    def test_probe_reason_is_surfaced(self):
+        block = _function_block(self.src, "function renderEnvironment(env){")
+        for token in ("fallback_reason", "requested_device"):
+            self.assertIn(token, block)
 
 
 class CenterTabsAndMediaFitContractTest(unittest.TestCase):
