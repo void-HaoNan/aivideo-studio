@@ -543,28 +543,36 @@ main{flex:1;min-height:0;display:grid;gap:0;padding:var(--s3);overflow-x:hidden;
 .scroll::-webkit-scrollbar-thumb{background:var(--glass-thumb);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
 .scroll::-webkit-scrollbar-thumb:hover{background:var(--text-3);background-clip:padding-box}
 .scroll::-webkit-scrollbar-track,.scroll::-webkit-scrollbar-corner{background:transparent}
-/* 任务列表：封面 + 标题两行对齐；右侧文字永不溢出左栏 */
-.job{display:grid;grid-template-columns:68px minmax(0,1fr);gap:var(--s3);
-     padding:var(--s3) var(--s4);border-bottom:1px solid var(--glass-line-2);cursor:pointer;transition:background .15s}
+/* 任务列表方案 A：固定 96px 行高 + 96×72 大封面左置；右侧文字永不溢出左栏 */
+.job{position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s3);
+     height:96px;box-sizing:border-box;padding:var(--s3) var(--s4);
+     border-bottom:1px solid var(--glass-line-2);cursor:pointer;transition:background .15s}
 .job:hover{background:var(--glass-hover)}
 .job.active{background:var(--accent-weak);box-shadow:inset 3px 0 0 var(--accent)}
-.job-cover{width:68px;height:40px;border-radius:8px;overflow:hidden;background:var(--surface-2);
-           border:1px solid var(--line);align-self:start}
+/* 封面与卡片内容区同高，图片继续裁切填充，封面下不留空白 */
+.job-cover{width:96px;height:72px;box-sizing:border-box;border-radius:8px;overflow:hidden;
+           background:var(--surface-2);border:1px solid var(--line);align-self:start}
 .job-cover img{width:100%;height:100%;object-fit:cover;display:block}
 .job-cover img.is-missing{opacity:.2}
-.job-main{min-width:0;overflow:hidden}
-.job .t{font-size:var(--fs-small);font-weight:600;line-height:1.4;margin-bottom:3px;
+.job-main{min-width:0;height:100%;overflow:hidden}
+/* 标题最多两行；元信息与实时状态各占一行，任何文案都不再撑高卡片 */
+.job .t{font-size:var(--fs-small);font-weight:600;line-height:1.3;margin-bottom:2px;
         display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
-.job .m{font-size:var(--fs-aux);color:var(--text-2);display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap;
-        min-width:0;line-height:1.5}
+.job .m{font-size:var(--fs-aux);color:var(--text-2);display:flex;gap:var(--s2);align-items:center;flex-wrap:nowrap;
+        min-width:0;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job .m>*{flex:none}
+.job .m>:last-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* 任务行实时状态：只占一行，完整内容放 title，禁止换行挤压操作区 */
-.job-live{font-size:var(--fs-aux);color:var(--text-2);line-height:1.45;margin-top:2px;
+.job-live{font-size:var(--fs-aux);color:var(--text-2);line-height:1.3;margin-top:1px;
   min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-live:empty{display:none}
 .job.active .job-live{color:var(--accent-ink)}
-/* 任务行操作区：与顶栏 icon-btn 同尺寸，hover 显现但不占额外行高 */
-.job-acts{display:flex;flex-wrap:wrap;gap:var(--s1);margin-top:var(--s2);opacity:.82;transition:opacity .15s}
-.job:hover .job-acts,.job.active .job-acts{opacity:1}
+/* 进度条贴卡片底边，不参与文字行高计算 */
+.job .bar{position:absolute;left:0;right:0;bottom:0;height:3px;margin-top:0;border-radius:0}
+/* 任务行操作区：绝对定位于右下角，hover / 键盘 focus-within 才浮出，不占额外行高 */
+.job-acts{position:absolute;right:8px;bottom:8px;z-index:2;display:flex;flex-wrap:nowrap;gap:var(--s1);
+          opacity:0;transition:opacity .15s}
+.job:hover .job-acts,.job:focus-within .job-acts{opacity:1}
 .job-act{width:26px;height:26px;border-radius:7px;border:1px solid var(--glass-line-strong);background:var(--glass-card);
          color:var(--text-2);display:grid;place-items:center;padding:0;flex:none;box-shadow:inset 0 1px 0 var(--glass-hi-soft);
          transition:color .15s,border-color .15s,background .15s}
@@ -845,6 +853,11 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
   main{grid-template-columns:clamp(180px,22vw,240px) var(--split) minmax(0,1fr) var(--split) clamp(230px,26vw,300px)}
   header h1{font-size:var(--fs-title)}
 }
+/* 窄侧栏：任务卡与封面同步缩小，固定行高仍保持整齐 */
+@media (max-width:1100px){
+  .job{grid-template-columns:80px minmax(0,1fr);height:88px}
+  .job-cover{width:80px;height:60px}
+}
 /* 窄屏单列：任务→播放器→总结；高度用 dvh/clamp，不使用固定 780px */
 @media (max-width:899px){
   main{grid-template-columns:minmax(0,1fr);grid-template-areas:"list" "center" "right";gap:var(--s3);
@@ -861,6 +874,9 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
   .center-stack>.transcript-card{flex:0 0 auto}
   .center-stack>.stack-split{flex:0 0 10px}
   .video-card{height:auto;min-height:min-content;flex:0 0 auto}
+  /* 窄屏简介允许换行并保留展开按钮，任何断点都不得隐藏正文 */
+  .video-description{flex:0 0 auto;min-height:calc(1.6em + 2 * var(--s2));max-width:100%}
+  .video-description-text{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
   /* 单列下卡片高度由内容决定：播放器不能再按 flex:1（基准 0）参与，否则卡片会塌缩到 0 高、播放器消失 */
   .player-wrap,.player-wrap.carousel-active{flex:0 0 auto;min-height:clamp(180px,34dvh,360px);max-height:52dvh;aspect-ratio:16/9;
     height:clamp(180px,56.25vw,52dvh)}
@@ -1036,12 +1052,39 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 .compliance-ack input{margin-top:3px;accent-color:var(--accent);flex:none}
 .app-dialog.wide{width:min(620px,calc(100vw - 32px))}
 .transcript-card{position:relative}
-.frame-preview{position:fixed;right:auto;bottom:auto;top:0;left:0;z-index:6;padding:4px;border-radius:10px;
+.frame-preview{position:fixed;right:auto;bottom:auto;top:0;left:0;z-index:10000;padding:4px;border-radius:10px;
   border:1px solid var(--glass-line);background:var(--glass-pop);box-shadow:var(--glass-shadow-lg);pointer-events:none;
   -webkit-backdrop-filter:blur(var(--blur-pop)) saturate(var(--sat));backdrop-filter:blur(var(--blur-pop)) saturate(var(--sat))}
 .frame-preview[hidden]{display:none}
 .frame-preview img,.frame-preview video{display:block;max-width:240px;max-height:150px;border-radius:6px}
 .frame-preview [hidden]{display:none}
+/* 图片放大查看：大图按 90vw/90vh 适配并保持宽高比；背景变暗，Esc/背景点击关闭 */
+body.lightbox-open{overflow:hidden}
+.media-lightbox{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
+  margin:0;padding:0;border:0;background:rgba(8,12,18,.88);color:#fff;overflow:hidden;
+  overscroll-behavior:contain;z-index:1200;display:none;align-items:center;justify-content:center}
+.media-lightbox[open]{display:flex}
+.media-lightbox::backdrop{background:rgba(8,12,18,.88)}
+.media-lightbox-img{display:block;width:auto;height:auto;max-width:90vw;max-height:90vh;
+  object-fit:contain;border-radius:8px;background:rgba(0,0,0,.24);
+  box-shadow:0 20px 60px rgba(0,0,0,.55)}
+.media-lightbox-btn{position:absolute;z-index:2;width:44px;height:44px;padding:0;
+  border:1px solid rgba(255,255,255,.55);border-radius:999px;background:rgba(20,24,30,.62);
+  color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  touch-action:manipulation;transition:background .15s,border-color .15s,opacity .15s}
+.media-lightbox-btn:hover{background:rgba(20,24,30,.85);border-color:#fff}
+.media-lightbox-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.media-lightbox-btn[disabled]{opacity:.35;cursor:default}
+.media-lightbox-close{top:var(--s3);right:var(--s3)}
+.media-lightbox-prev{left:var(--s3);top:50%;transform:translateY(-50%)}
+.media-lightbox-next{right:var(--s3);top:50%;transform:translateY(-50%)}
+.media-lightbox-counter{position:absolute;left:50%;bottom:var(--s3);transform:translateX(-50%);
+  padding:3px 10px;border:1px solid rgba(255,255,255,.4);border-radius:999px;
+  background:rgba(17,24,32,.72);font-size:var(--fs-aux);font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+@media (prefers-reduced-motion: reduce){
+  .media-lightbox-btn{transition:none}
+}
 /* 图片素材预览：素材只做播放器切换，不绑定视频时间轴；紧凑缩略图不挤占播放器最小高度 */
 .asset-preview{display:flex;flex-direction:column;gap:4px;padding:var(--s1) var(--s4) 6px;
   border-top:1px solid var(--line);flex-shrink:0;max-height:112px;min-height:0}
@@ -1147,10 +1190,15 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 .video-description{padding:var(--s2) var(--s4);border-bottom:1px solid var(--line);flex-shrink:0}
 .video-description[hidden]{display:none}
 .video-description-text{margin:0;color:var(--text-2);font-size:var(--fs-small);line-height:1.6;
-  white-space:pre-wrap;overflow-wrap:anywhere;display:block;max-height:calc(1.6em * 3);overflow:hidden}
-.video-description.expanded .video-description-text{max-height:min(34dvh,320px);overflow-y:auto;overflow-x:hidden}
+  white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;display:block;max-height:calc(1.6em * 3);overflow:hidden}
+/* 折叠且文本超限：末行渐变遮罩提示还有全文，绝不以 display:none 隐藏正文 */
+.video-description.is-clamped .video-description-text{
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 1.6em),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 1.6em),transparent)}
+.video-description.expanded .video-description-text{max-height:min(34dvh,320px);overflow-y:auto;overflow-x:hidden;
+  -webkit-mask-image:none;mask-image:none}
 .video-description-toggle{margin-top:var(--s1);padding:0;border:0;background:transparent;
-  color:var(--accent-ink);font-size:var(--fs-aux);cursor:pointer;flex:none}
+  color:var(--accent-ink);font-size:var(--fs-aux);cursor:pointer;flex:none;position:relative;z-index:1}
 .video-description-toggle[hidden]{display:none}
 .video-description-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .asset-thumb[aria-current="true"]{border-color:var(--accent);background:var(--accent-weak);color:var(--accent-ink)}
@@ -1184,7 +1232,9 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 
 /* 视频简介：折叠时最多 3 行；展开后简介区域自身限高滚动，切换按钮固定在区域底部不被挤出，
    播放器保持最小高度，不被长简介压缩 */
-.video-description{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;overflow:hidden}
+/* 简介不参与压缩：至少保留一行正文与展开按钮，窄宽时正常换行而不是被挤没 */
+.video-description{display:flex;flex-direction:column;flex:0 0 auto;min-height:calc(1.6em + 2 * var(--s2));
+  max-width:100%;min-width:0;overflow:hidden}
 .video-description.expanded{max-height:min(30dvh,280px)}
 .video-description.expanded .video-description-text{max-height:none;flex:1 1 auto;min-height:0;overflow-y:auto;
   scrollbar-gutter:stable;padding-right:var(--s1)}
@@ -1287,7 +1337,7 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 .pb-buf{background:rgba(255,255,255,.16);width:0}
 .pb-fill{background:var(--accent);background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#ffffff));width:0;
   box-shadow:0 0 10px var(--glow)}
-.pb-thumb{position:absolute;top:9px;left:0;width:14px;height:14px;margin-left:-7px;border-radius:50%;pointer-events:none;
+.pb-thumb{position:absolute;top:9px;left:0;width:14px;height:14px;margin-left:-7px;border-radius:50%;pointer-events:none;z-index:2;
   background:radial-gradient(circle at 35% 30%,#fff 0 32%,rgba(255,255,255,.62) 62%,rgba(255,255,255,.28) 100%);
   border:1px solid rgba(255,255,255,.80);box-shadow:0 2px 8px rgba(0,0,0,.35),0 0 0 3px rgba(255,255,255,.0),inset 0 1px 0 #fff;
   opacity:0;transform:scale(.5);transition:opacity .15s,transform .15s,box-shadow .15s}
@@ -1351,7 +1401,7 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 /* ============ 14. 章节标记 / 译文 / 悬浮字幕 ============ */
 /* 章节标记：单条进度条，章节起点用轨道上的小圆点表示（不铺色带、不另起一行）；
    圆点带 14px 的透明点击区，悬停 / 聚焦时放大，悬停浮层与点击跳转的交互不变 */
-.pb-chapters{position:absolute;inset:0;pointer-events:none}
+.pb-chapters{position:absolute;inset:0;pointer-events:none;z-index:1}
 .pb-seg{position:absolute;top:16px;left:var(--left);width:14px;height:14px;margin:-7px 0 0 -7px;padding:0;border:0;border-radius:50%;
   background:transparent;pointer-events:auto;cursor:pointer;transition:transform .15s}
 .pb-seg::before{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff;

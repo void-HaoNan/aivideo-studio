@@ -134,6 +134,7 @@ let carouselState = {active:false, index:0, settledIndex:0, pendingIndex:null,
   count:0, slides:[], signature:"", vid:null, scrollSeq:0, mediaIndex:null,
   programmatic:false, settleTimer:null};
 let descriptionState = {vid:null, text:"", expanded:false};
+let lightboxState = {open:false, index:null, lastFocus:null};
 let modelDownloadNote = "";
 let sumView = "summary", qaSeq = 0, qaMessages = [], qaPending = false;
 // Q&A 独立运行态：status 只描述本次请求，失败不落成一条 AI 消息
@@ -433,6 +434,15 @@ function contentKindOf(value){
   return kind||"video";
 }
 const taskContentKind = () => contentKindOf(data);
+function hasAnimatedImageContent(){
+  // 只有动图（animation）或实况（live/附属视频）才沿用视频逻辑的字幕视图；
+  // 纯静态图片默认打开画面转写。
+  if(taskContentKind()!=="image")return false;
+  return rawAssetList().some(asset=>{
+    const kind=String(asset.kind||asset.type||"").toLowerCase();
+    return kind==="video"||["animation","live"].includes(assetMotionKind(asset));
+  });
+}
 function rawAssetList(value){
   const v=value||data||{};
   if(Array.isArray(v.assets))return v.assets;
@@ -2334,6 +2344,7 @@ async function select(id, opts={}){
   }
   if(seq!==selectSeq||current!==id) return;   // 用户已切走：丢弃过期响应
   data=d;
+  if(taskContentKind()==="image") tab=hasAnimatedImageContent()?"asr":"ocr";
   rememberVid(id);   // 刷新/重启后恢复同一任务；同时同步地址栏 ?vid=
   // 断点位置：已有段的最后 idx；实时流从这里之后补发，不重复
   lastIdx=data.segments.length
@@ -2540,6 +2551,7 @@ function syncCarouselUi(){
   const carousel=$("#playerCarousel");
   if(carousel)carousel.setAttribute("aria-label",
     `图片与实况素材，第 ${settled+1} 张，共 ${carouselState.count} 张`);
+  syncMediaLightbox();
   if(playerControlsSync)playerControlsSync();
 }
 function settleCarouselAt(index,opts={}){
@@ -2625,6 +2637,7 @@ function setCarouselLayout(active){
   });
 }
 function resetPlayerCarousel(){
+  if(lightboxState.open)closeMediaLightbox();
   pauseCarouselMedia();
   const track=$("#playerTrack"), box=$("#playerCarousel");
   const wrap=$(".player-wrap"), player=$("#player");
@@ -2736,6 +2749,7 @@ function renderPlayerCarousel(assets){
         open.type="button";
         open.className="carousel-open";
         open.setAttribute("data-asset-index",String(slide.asset.index));
+        open.setAttribute("aria-haspopup","dialog");
         open.setAttribute("aria-label",`选择素材：${assetName}`);
         const error=document.createElement("span");
         error.className="media-error";
@@ -2782,7 +2796,7 @@ function renderPlayerCarousel(assets){
             }
             return;
           }
-          selectAsset(slide.asset.index);
+          openMediaLightbox(i);
         };
         el.appendChild(open);
       }
@@ -2830,17 +2844,19 @@ function resetDescription(){
   descriptionState={vid:null,text:"",expanded:false};
   const box=$("#videoDescription"), text=$("#videoDescriptionText"), toggle=$("#videoDescriptionToggle");
   if(text){ text.textContent=""; text.style.maxHeight=""; }
-  if(box){ box.hidden=true; box.classList.remove("expanded"); box.dataset.expanded="false"; }
+  if(box){ box.hidden=true; box.classList.remove("expanded","is-clamped"); box.dataset.expanded="false"; }
   if(toggle){ toggle.hidden=true; toggle.setAttribute("aria-expanded","false"); toggle.textContent="展开"; }
 }
 function refreshDescriptionToggle(){
   const box=$("#videoDescription"), text=$("#videoDescriptionText"), toggle=$("#videoDescriptionToggle");
   if(!box||!text||!toggle)return;
   const value=descriptionState.text;
-  if(!value||box.hidden){ toggle.hidden=true; return; }
+  if(!value||box.hidden){ box.classList.remove("is-clamped"); toggle.hidden=true; return; }
   const expanded=descriptionState.expanded;
-  toggle.hidden=!expanded&&value.length<=DESCRIPTION_CLAMP
-    &&!descriptionOverflows(text);
+  const overflow=descriptionOverflows(text);
+  const clamped=!expanded&&(value.length>DESCRIPTION_CLAMP||overflow);
+  box.classList.toggle("is-clamped",clamped);
+  toggle.hidden=!expanded&&value.length<=DESCRIPTION_CLAMP&&!overflow;
   applyDescriptionExpansion();
 }
 function renderDescription(){
@@ -2862,6 +2878,111 @@ function toggleDescription(){
   descriptionState.expanded=!descriptionState.expanded;
   applyDescriptionExpansion();
   refreshDescriptionToggle();
+}
+
+/* ---- 图片放大查看：复用轮播素材列表与当前索引，不引入第三方库 ---- */
+function lightboxImageSlides(){
+  return carouselState.slides.map((slide,i)=>({slide,i}))
+    .filter(item=>item.slide&&item.slide.type!=="video"
+      &&item.slide.asset&&item.slide.asset.url);
+}
+function carouselSlideIndexForAsset(assetIndex){
+  return carouselState.slides.findIndex(slide=>
+    slide.asset&&String(slide.asset.index)===String(assetIndex));
+}
+function renderMediaLightbox(){
+  if(!lightboxState.open)return;
+  const order=lightboxImageSlides();
+  const item=order.find(entry=>entry.i===lightboxState.index)||order[0];
+  if(!item){ closeMediaLightbox(); return; }
+  lightboxState.index=item.i;
+  const asset=item.slide.asset;
+  const box=$("#mediaLightbox"), img=$("#mediaLightboxImg");
+  const counter=$("#mediaLightboxCounter");
+  const prev=$("#mediaLightboxPrev"), next=$("#mediaLightboxNext");
+  if(img){
+    const src=asset.url||"";
+    if(img.getAttribute("src")!==src)img.setAttribute("src",src);
+    img.alt=asset.caption||asset.label||"素材图片";
+  }
+  const total=carouselState.count||order.length;
+  if(counter)counter.textContent=`${item.i+1}/${total}`;
+  const pos=order.findIndex(entry=>entry.i===item.i);
+  if(prev)prev.disabled=pos<=0;
+  if(next)next.disabled=pos<0||pos>=order.length-1;
+  if(box)box.setAttribute("aria-label",
+    `图片放大查看，第 ${item.i+1} 张，共 ${total} 张`);
+}
+function syncMediaLightbox(){
+  if(lightboxState.open)renderMediaLightbox();
+}
+function openMediaLightbox(index){
+  if(!carouselActive())return false;
+  const order=lightboxImageSlides();
+  if(!order.length)return false;
+  const item=order.find(entry=>entry.i===Number(index))||order[0];
+  const target=item.i;
+  const wasOpen=lightboxState.open;
+  lightboxState.open=true;
+  lightboxState.index=target;
+  if(target!==carouselState.index)setCarouselIndex(target,{user:true});
+  else syncCarouselUi();
+  const box=$("#mediaLightbox");
+  if(!box){ lightboxState.open=false; return false; }
+  if(!wasOpen){
+    lightboxState.lastFocus=document.activeElement||null;
+    renderMediaLightbox();
+    if(typeof box.showModal==="function"&&!box.open){
+      try{ box.showModal(); }catch(e){ box.setAttribute("open",""); }
+    }else if(!box.open)box.setAttribute("open","");
+    const close=$("#mediaLightboxClose");
+    if(close&&typeof close.focus==="function")
+      try{ close.focus({preventScroll:true}); }catch(e){}
+  }else renderMediaLightbox();
+  box.classList.add("show");
+  document.body.classList.add("lightbox-open");
+  return true;
+}
+function closeMediaLightbox(){
+  const box=$("#mediaLightbox");
+  if(!lightboxState.open&&(!box||!box.open))return;
+  lightboxState.open=false;
+  lightboxState.index=null;
+  if(box){
+    if(typeof box.close==="function"&&box.open){
+      try{ box.close(); }catch(e){ box.removeAttribute("open"); }
+    }else box.removeAttribute("open");
+    box.classList.remove("show");
+  }
+  document.body.classList.remove("lightbox-open");
+  const last=lightboxState.lastFocus;
+  lightboxState.lastFocus=null;
+  if(last&&typeof last.focus==="function")
+    try{ last.focus({preventScroll:true}); }catch(e){}
+  const img=$("#mediaLightboxImg");
+  if(img){ img.removeAttribute("src"); img.alt=""; }
+}
+function lightboxStep(delta){
+  if(!lightboxState.open)return;
+  const order=lightboxImageSlides();
+  const pos=order.findIndex(entry=>entry.i===lightboxState.index);
+  if(pos<0)return;
+  const next=order[Math.max(0,Math.min(order.length-1,pos+delta))];
+  if(!next||next.i===lightboxState.index)return;
+  lightboxState.index=next.i;
+  setCarouselIndex(next.i,{user:true});
+  renderMediaLightbox();
+}
+function mediaLightboxKeydown(e){
+  if(!e||!lightboxState.open)return;
+  if(e.key==="Escape"){
+    if(e.preventDefault)e.preventDefault();
+    closeMediaLightbox();
+    return;
+  }
+  if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
+  if(e.preventDefault)e.preventDefault();
+  lightboxStep(e.key==="ArrowRight"?1:-1);
 }
 
 function renderAssetPreview(){
@@ -2892,7 +3013,7 @@ function renderAssetPreview(){
       ? `<img src="${esc(asset.url)}" alt="" loading="lazy" />`
       : '<span class="asset-thumb-ph" aria-hidden="true"></span>';
     const caption=asset.caption?` title="${esc(asset.caption)}"`:"";
-    return `<button type="button" class="asset-thumb" data-asset-index="${asset.index}" aria-label="选择素材：${esc(asset.label)}${asset.caption?"，"+esc(asset.caption):""}"${caption}>`+
+    return `<button type="button" class="asset-thumb" data-asset-index="${asset.index}" aria-haspopup="dialog" aria-label="选择素材：${esc(asset.label)}${asset.caption?"，"+esc(asset.caption):""}"${caption}>`+
       `${thumb}<span class="asset-thumb-label">${esc(asset.label)}</span></button>`;
   }).join("");
   strip.querySelectorAll("[data-asset-index]").forEach(button=>{
@@ -2921,7 +3042,9 @@ function renderAssetPreview(){
         if(next){ img.setAttribute("src",next); setFailed(false); }
         return;
       }
-      selectAsset(button.dataset.assetIndex);
+      const assetIndex=button.dataset.assetIndex;
+      const slideIndex=carouselSlideIndexForAsset(assetIndex);
+      if(slideIndex<0||!openMediaLightbox(slideIndex))selectAsset(assetIndex);
     };
   });
   syncCarouselUi();
@@ -5651,18 +5774,25 @@ async function douyinLoadMore(){
   }
 }
 async function douyinOpenCard(){
-  if(!douyinStatus||douyinStatus.checking||!douyinStatus.installed)await loadDouyinStatus(true);
+  // 状态刷新与作品作业并行发起：展开即提交 works 作业，不再先等 status 返回。
+  // 状态已知且确认未安装/不兼容时没有必要起 CLI，跳过作业提交。
+  const known=douyinStatus;
+  const blocked=!!known&&!known.checking&&
+    (!known.installed||known.compatible===false);
+  const statusTask=loadDouyinStatus(true);
+  const cached=douyinCache[douyinSource];
+  const worksTask=(blocked||(cached&&!cached.error&&douyinCacheFresh(cached)))
+    ?Promise.resolve()
+    :douyinPrefetchBoth();
+  await statusTask;
   const st=douyinStatus;
   if(!st||st.checking||!st.installed||st.compatible===false)return;
   if(st.logged_in){
     douyinShowActions(true);
     douyinShowAccount(true,st);
-    const state=douyinCache[douyinSource];
-    if(state&&!state.error&&douyinCacheFresh(state)){
-      douyinRenderCached(douyinSource);
-      return;
-    }
-    await douyinLoadInitial();
+    await worksTask;
+    if(douyinCache[douyinSource])douyinRenderCached(douyinSource);
+    else if(blocked)await douyinLoadInitial();   // 状态刷新期间才转为已登录：补一次首屏读取
     return;
   }
   if(accountAutoTried.douyin)return;   // 首次展开才自动取码，之后由“扫码登录”/“重新获取二维码”触发
@@ -9034,6 +9164,20 @@ if($("#playerTrack")){
   track.addEventListener("scrollsnapchange",settleFromScroll);
 }
 if($("#videoDescriptionToggle"))$("#videoDescriptionToggle").onclick=toggleDescription;
+if($("#mediaLightboxClose"))$("#mediaLightboxClose").onclick=()=>closeMediaLightbox();
+if($("#mediaLightboxPrev"))$("#mediaLightboxPrev").onclick=()=>lightboxStep(-1);
+if($("#mediaLightboxNext"))$("#mediaLightboxNext").onclick=()=>lightboxStep(1);
+if($("#mediaLightbox")){
+  const box=$("#mediaLightbox");
+  box.addEventListener("click",e=>{
+    if(e&&e.target===box)closeMediaLightbox();
+  });
+  box.addEventListener("cancel",e=>{
+    if(e&&e.preventDefault)e.preventDefault();
+    closeMediaLightbox();
+  });
+}
+document.addEventListener("keydown",mediaLightboxKeydown);
 if($("#playerRetry"))$("#playerRetry").onclick=retryMainVideo;
 
 /* ---- 全局退出事件：服务关闭时停止所有轮询/重连，并替换为固定终态页 ---- */

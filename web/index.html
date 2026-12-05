@@ -475,7 +475,7 @@
       </div>
       <div class="video-tags" id="videoTags" hidden></div>
       <div class="asset-preview" id="assetPreview" aria-label="图片素材预览" hidden>
-        <div class="asset-preview-head"><span id="assetPreviewTitle">图片素材</span><span class="hintline">点击缩略图切换到播放器对应图片；图片不占用视频时间轴</span></div>
+        <div class="asset-preview-head"><span id="assetPreviewTitle">图片素材</span><span class="hintline">点击缩略图放大并切换播放器对应图片；图片不占用视频时间轴</span></div>
         <div class="asset-strip" id="assetStrip" role="group" aria-label="图片素材"></div>
       </div>
     </section>
@@ -686,6 +686,15 @@
 
 <!-- 抽帧/素材预览必须挂在 body 顶层：任何 backdrop-filter 祖先都会改写 fixed 包含块 -->
 <div class="frame-preview" id="framePreview" hidden aria-hidden="true"><img id="framePreviewImg" alt="" /><video id="framePreviewVideo" muted loop playsinline hidden aria-hidden="true"></video></div>
+
+<!-- 图片放大查看：复用轮播索引，原生 dialog 自带焦点隔离，不引入第三方库 -->
+<dialog class="media-lightbox" id="mediaLightbox" aria-label="图片放大查看">
+  <button class="media-lightbox-btn media-lightbox-close" id="mediaLightboxClose" type="button" aria-label="关闭大图" autofocus><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+  <button class="media-lightbox-btn media-lightbox-prev" id="mediaLightboxPrev" type="button" aria-label="上一张"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
+  <button class="media-lightbox-btn media-lightbox-next" id="mediaLightboxNext" type="button" aria-label="下一张"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+  <img class="media-lightbox-img" id="mediaLightboxImg" alt="" />
+  <div class="media-lightbox-counter" id="mediaLightboxCounter" role="status" aria-live="polite">1/1</div>
+</dialog>
 
 <script src="/presets.js"></script>
 <script src="app.js"></script>

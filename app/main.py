@@ -69,13 +69,41 @@ ENABLE_DOCS = os.environ.get("AIVIDEO_ENABLE_DOCS") == "1"
 _shutdown_log = logging.getLogger("aivideo.shutdown")
 
 
+def _warm_cli_status(module, data_dir):
+    """预热单个平台的 CLI 状态缓存；失败静默，绝不影响启动。"""
+    try:
+        module.status(data_dir=data_dir)
+    except Exception:
+        pass
+
+
+def _prewarm_cli_status(data_dir=None):
+    """启动后每个平台各预热一次状态探测，daemon 线程执行且不阻塞启动。
+
+    两个 CLI 冷启动都要起子进程（实测约 10 秒），先预热可以让用户展开账号
+    卡片时直接命中状态缓存；预热失败只影响首屏提示文案。
+    """
+    root = _data_dir() if data_dir is None else data_dir
+    threads = []
+    for module, name in ((douyin_official, "douyin"), (bili_tools, "bili")):
+        thread = threading.Thread(
+            target=_warm_cli_status, args=(module, root), daemon=True,
+            name="cli-status-warmup-%s" % name)
+        thread.start()
+        threads.append(thread)
+    return threads
+
+
 @asynccontextmanager
 async def _lifespan(_app):
     """标准 lifespan：保留 ``_startup()`` 供既有测试/脚本直接调用。"""
     _startup()
-    # 版本检查与受控 CLI 版本对齐都放后台，不阻塞启动；停机时取消。
-    version_check = cli_versions.start_check(_data_dir())
-    cli_install.ensure_supported(_data_dir())
+    # 版本检查、受控 CLI 版本对齐与两平台状态预热都放后台，不阻塞启动；
+    # 版本检查在停机时取消，预热线程是 daemon，随进程退出。
+    data_dir = _data_dir()
+    version_check = cli_versions.start_check(data_dir)
+    cli_install.ensure_supported(data_dir)
+    _prewarm_cli_status(data_dir)
     try:
         yield
     finally:

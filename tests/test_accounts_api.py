@@ -8,6 +8,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -17,6 +19,7 @@ for path in (ROOT, os.path.join(ROOT, "app")):
         sys.path.insert(0, path)
 
 import bili_tools
+import cli_install
 import cli_versions
 import db
 import douyin_official
@@ -162,6 +165,7 @@ class LifespanVersionCheckTests(_ApiBase):
         handle = object()
         with mock.patch.object(main, "_startup") as startup, \
                 mock.patch.object(main.worker, "shutdown") as shutdown, \
+                mock.patch.object(main, "_prewarm_cli_status") as warmup, \
                 mock.patch.object(cli_versions, "start_check",
                                   return_value=handle) as start, \
                 mock.patch.object(cli_versions, "stop_check") as stop:
@@ -173,6 +177,59 @@ class LifespanVersionCheckTests(_ApiBase):
         start.assert_called_once_with(main._data_dir())
         stop.assert_called_once_with(handle)
         shutdown.assert_called_once_with()
+        warmup.assert_called_once_with(main._data_dir())
+
+
+class LifespanWarmupTests(_ApiBase):
+    def test_warmup_runs_each_platform_once_without_blocking_startup(self):
+        release = threading.Event()
+        started = threading.Event()
+        both = threading.Event()
+        lock = threading.Lock()
+        seen = []
+
+        def slow_status(data_dir=None):
+            with lock:
+                seen.append(data_dir)
+                if len(seen) >= 2:
+                    both.set()
+            started.set()
+            release.wait(3)
+            return {}
+
+        with mock.patch.object(main, "_startup"), \
+                mock.patch.object(main.worker, "shutdown"), \
+                mock.patch.object(cli_versions, "start_check",
+                                  return_value=object()), \
+                mock.patch.object(cli_versions, "stop_check"), \
+                mock.patch.object(cli_install, "ensure_supported"), \
+                mock.patch.object(douyin_official, "status",
+                                  side_effect=slow_status) as douyin, \
+                mock.patch.object(bili_tools, "status",
+                                  side_effect=slow_status) as bili:
+            began = time.monotonic()
+
+            async def run():
+                async with main._lifespan(main.app):
+                    self.assertTrue(started.wait(5),
+                                    "启动后应调度 CLI 状态预热")
+                    self.assertTrue(both.wait(5),
+                                    "抖音与 B 站应各预热一次")
+
+            asyncio.run(run())
+            elapsed = time.monotonic() - began
+            self.assertLess(elapsed, 2.0, "预热不得阻塞启动")
+            douyin.assert_called_once_with(data_dir=main._data_dir())
+            bili.assert_called_once_with(data_dir=main._data_dir())
+            release.set()
+        self.assertEqual(
+            sorted(seen), sorted([main._data_dir(), main._data_dir()]))
+
+    def test_warmup_swallows_status_errors(self):
+        module = mock.Mock()
+        module.status.side_effect = RuntimeError("boom")
+        self.assertIsNone(main._warm_cli_status(module, "warm-root"))
+        module.status.assert_called_once_with(data_dir="warm-root")
 
 
 class StatusForwardingTests(_ApiBase):

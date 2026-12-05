@@ -968,9 +968,10 @@ class StatusCacheTests(unittest.TestCase):
         self.assertFalse(first["from_cache"])
         self.assertTrue(second["from_cache"])
         self.assertEqual(second["logged_in"], True)
-        self.assertEqual([call["argv"] for call in runner.calls],
+        self.assertEqual(sorted(call["argv"] for call in runner.calls),
                          [["cli-status-cache", "--version"],
-                          ["cli-status-cache", "auth", "status"]])
+                          ["cli-status-cache", "auth", "status"]],
+                         "两次调用并行执行，先后顺序不固定")
 
     def test_logout_invalidates_status_cache(self):
         runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)),
@@ -980,6 +981,63 @@ class StatusCacheTests(unittest.TestCase):
             douyin_official.logout(path="cli-status-logout")
             after = self._status("cli-status-logout")
         self.assertFalse(after["from_cache"])
+
+
+class StatusParallelTests(unittest.TestCase):
+    """status() 的两次 CLI 调用并行：总耗时取最大，而不是相加。"""
+
+    def setUp(self):
+        douyin_official.reset_status_cache()
+        douyin_official.reset_probe_cache()
+        self.addCleanup(douyin_official.reset_status_cache)
+        self.addCleanup(douyin_official.reset_probe_cache)
+
+    def test_probe_and_auth_status_overlap(self):
+        barrier = threading.Barrier(2, timeout=5)
+        lock = threading.Lock()
+        active = [0]
+        peak = [0]
+        delay = 0.2
+
+        def runner(argv, timeout=30):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            try:
+                # 串行时第二个调用永远到不了，Barrier 超时会直接判失败。
+                barrier.wait()
+                time.sleep(delay)
+                if list(argv[1:]) == ["--version"]:
+                    return {"returncode": 0,
+                            "stdout": "douyin-open-cli 1.0.12\n",
+                            "stderr": ""}
+                return _proc(_envelope(AUTH_OK_PAYLOAD))
+            finally:
+                with lock:
+                    active[0] -= 1
+
+        started = time.monotonic()
+        data = douyin_official.status(runner=runner, path="cli-parallel")
+        elapsed = time.monotonic() - started
+
+        self.assertTrue(data["installed"])
+        self.assertTrue(data["logged_in"])
+        self.assertEqual(data["cli_version"], "1.0.12")
+        self.assertEqual(peak[0], 2, "probe 与 auth status 必须同时在途")
+        self.assertLess(elapsed, delay * 1.6,
+                        "并行后总耗时应接近单次调用（实测 %.2f 秒）" % elapsed)
+
+    def test_injected_runner_status_is_never_cached(self):
+        runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        first = douyin_official.status(runner=runner,
+                                       path="cli-parallel-nocache")
+        second = douyin_official.status(runner=runner,
+                                        path="cli-parallel-nocache")
+        self.assertFalse(first["from_cache"])
+        self.assertFalse(second["from_cache"])
+        auth_calls = [call["argv"] for call in runner.calls
+                      if call["argv"][1:] == ["auth", "status"]]
+        self.assertEqual(len(auth_calls), 2, "注入 runner 时不得复用状态缓存")
 
 
 class LoginBeginTests(unittest.TestCase):

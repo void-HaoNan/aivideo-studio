@@ -1230,18 +1230,25 @@ globalThis.__v2scenarios = {
         .map(el => el.getAttribute('data-asset-index')),
       scrollLeft: v2q('#playerTrack').scrollLeft,
       dialogCount: v2all('#imagePreviewDialog').length,
+      lightboxOpen: !!(v2q('#mediaLightbox') && v2q('#mediaLightbox').open),
       time: player.currentTime,
       paused: player.paused
     });
+    const close = () => {
+      const button = v2q('#mediaLightboxClose');
+      if (button && button.onclick) button.onclick({target: button, preventDefault() {}});
+    };
     const initial = state();
     const main = v2q('#playerTrack .carousel-slide.on .carousel-open');
     if (main) main.onclick();
     await v2flush(2);
     const afterMain = state();
+    close();
     const thumbs = v2all('#assetStrip .asset-thumb');
     if (thumbs[2]) thumbs[2].onclick();
     await v2flush(2);
     const afterThumb3 = state();
+    close();
     if (thumbs[0]) thumbs[0].onclick();
     await v2flush(2);
     const afterThumb1 = state();
@@ -3788,7 +3795,8 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       timers: timerSpecs(),
       status: dyText('#douyinStatus'),
       tabsHidden: dyProp('#douyinActions', 'hidden'),
-      bodyHidden: dyProp('#douyinBody', 'hidden')
+      bodyHidden: dyProp('#douyinBody', 'hidden'),
+      worksBefore: v2records().length
     };
     runTimers();
     await v2flush(240);
@@ -3805,7 +3813,8 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       timers: timerSpecs(),
       tabsHidden: dyProp('#douyinActions', 'hidden'),
       bodyHidden: dyProp('#douyinBody', 'hidden'),
-      works: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0),
+      works: v2records().slice(begun.worksBefore)
+        .filter(url => url.indexOf('/api/douyin/official/works') >= 0),
       rows: v2q('#douyinList').querySelectorAll('.douyin-item').length,
       titles: [...v2q('#douyinList').querySelectorAll('.douyin-item-title')]
         .slice(0, 2).map(el => el.textContent),
@@ -5004,13 +5013,241 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
         statusCalls: acCount('/api/douyin/browser/status')
       }
     };
+  },
+
+  async v2_douyin_open_parallel() {
+    await v2flush(160);
+    const statusBefore = dyCount('/api/douyin/official/status');
+    const postsBefore = cjPosts().length;
+    const card = v2q('#douyinCard');
+    card.open = true;
+    v2fire(card, 'toggle', { target: card });
+    await v2flush(160);
+    return {
+      statusBefore,
+      statusAfter: dyCount('/api/douyin/official/status'),
+      postsBefore,
+      posts: cjPosts().length,
+      bodies: cjBodies(),
+      statusText: dyText('#douyinStatus'),
+      tabsHidden: dyProp('#douyinActions', 'hidden'),
+      loginOpen: dyProp('#accountLoginDialog', 'open'),
+      loginBegins: dyCount('/api/douyin/official/login/begin')
+    };
   }
 });
 """
-V2_SCENARIOS_JS = V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS + ACCOUNT_SCENARIOS_JS + CLI_JOB_SCENARIOS_JS
+LIGHTBOX_SCENARIOS_JS = r"""
+const lbQ = selector => v2q(selector);
+const lbState = () => {
+  const box = lbQ('#mediaLightbox');
+  const img = lbQ('#mediaLightboxImg');
+  const counter = lbQ('#mediaLightboxCounter');
+  const prev = lbQ('#mediaLightboxPrev');
+  const next = lbQ('#mediaLightboxNext');
+  return {
+    exists: !!box,
+    open: !!(box && box.open),
+    img: img ? (img.getAttribute('src') || '') : '',
+    alt: img ? img.getAttribute('alt') : '',
+    counter: counter ? counter.textContent : '',
+    prevDisabled: prev ? prev.disabled : null,
+    nextDisabled: next ? next.disabled : null,
+    aria: box ? box.getAttribute('aria-label') : '',
+    bodyLocked: document.body.classList.contains('lightbox-open'),
+    carouselCounter: (lbQ('#carouselCounter') || {}).textContent || '',
+    activeThumb: v2all('#assetStrip .asset-thumb[aria-current="true"]')
+      .map(el => el.getAttribute('data-asset-index')),
+    activeDot: v2all('#carouselDots [data-dot-index]')
+      .filter(el => el.getAttribute('aria-current') === 'true')
+      .map(el => el.getAttribute('data-dot-index'))
+  };
+};
+const lbKey = key => v2fire(document, 'keydown',
+  {key, target: document.body, preventDefault() {}});
+
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+  async v2_media_lightbox() {
+    const assets = [1, 2, 3].map(i => ({
+      index: i, id: 'img-' + i, kind: 'image', label: '图' + i,
+      caption: '说明' + i, name: i + '.webp',
+      url: '/api/videos/v1/assets/' + i
+    }));
+    const data = {
+      content_kind: 'image', assets, manifest: {kind: 'image', assets},
+      video: {id: 'v1', status: 'done', tags: [], ocr_status: 'ok', vision_status: 'ok'},
+      segments: [], speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+    render();
+    await v2flush(5);
+    const initial = lbState();
+    if (!initial.exists) return {missing: true};
+    const main = v2q('#playerTrack .carousel-slide.on .carousel-open');
+    if (main) main.onclick();
+    await v2flush(2);
+    const opened = lbState();
+    lbKey('ArrowRight');
+    await v2flush(2);
+    const afterRight = lbState();
+    lbKey('ArrowRight');
+    await v2flush(2);
+    const atEnd = lbState();
+    lbKey('ArrowRight');
+    await v2flush(2);
+    const clampedEnd = lbState();
+    lbKey('ArrowLeft');
+    await v2flush(2);
+    const afterLeft = lbState();
+    const next = v2q('#mediaLightboxNext');
+    if (next && next.onclick) next.onclick({target: next, preventDefault() {}});
+    await v2flush(2);
+    const afterNextButton = lbState();
+    const box = v2q('#mediaLightbox');
+    v2fire(box, 'click', {target: box});
+    await v2flush(2);
+    const afterBackdrop = lbState();
+    const thumbs = v2all('#assetStrip .asset-thumb');
+    if (thumbs[2]) thumbs[2].onclick();
+    await v2flush(2);
+    const fromThumb = lbState();
+    const close = v2q('#mediaLightboxClose');
+    if (close && close.onclick) close.onclick({target: close, preventDefault() {}});
+    await v2flush(2);
+    const afterCloseButton = lbState();
+    if (thumbs[0]) thumbs[0].onclick();
+    await v2flush(2);
+    const reopenedFirst = lbState();
+    lbKey('Escape');
+    await v2flush(2);
+    const afterEscape = lbState();
+    return {missing: false, initial, opened, afterRight, atEnd, clampedEnd,
+      afterLeft, afterNextButton, afterBackdrop, fromThumb,
+      afterCloseButton, reopenedFirst, afterEscape,
+      slides: v2all('#playerTrack .carousel-slide').length};
+  },
+
+  async v2_description_clamp_state() {
+    const longText = '很长的简介说明。'.repeat(40);
+    const data = {
+      content_kind: 'video',
+      video: {id: 'v1', status: 'done', tags: [], description: longText,
+              ocr_status: 'ok', vision_status: 'ok'},
+      segments: [], speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+    render();
+    await v2flush(5);
+    const box = v2q('#videoDescription');
+    const text = v2q('#videoDescriptionText');
+    const toggle = v2q('#videoDescriptionToggle');
+    if (!box || !text || !toggle) return {missing: true};
+    const snap = () => ({
+      clamped: box.classList.contains('is-clamped'),
+      expanded: toggle.getAttribute('aria-expanded'),
+      toggleHidden: toggle.hidden,
+      toggleText: toggle.textContent
+    });
+    const initial = snap();
+    toggle.onclick();
+    const expanded = snap();
+    toggle.onclick();
+    const collapsed = snap();
+    data.video.description = '短简介';
+    globalThis.__app.set({data});
+    render();
+    await v2flush(2);
+    text.scrollHeight = 420;
+    text.clientHeight = 40;
+    globalThis.__app.fns.refreshDescriptionToggle();
+    const narrowShort = snap();
+    return {missing: false, initial, expanded, collapsed, narrowShort};
+  }
+});
+"""
+JOB_CARD_SCENARIOS_JS = r"""
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+  async v2_job_card_layout() {
+    await v2flush();
+    const css = globalThis.__v2Css || '';
+    const ruleText = selector => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = new RegExp(escaped + '[^{}]*\\{([^}]*)\\}').exec(css);
+      return match ? match[1] : '';
+    };
+    const declarations = selector => {
+      const result = {};
+      ruleText(selector).split(';').forEach(part => {
+        const text = part.trim();
+        if (!text) return;
+        const at = text.indexOf(':');
+        if (at > 0) result[text.slice(0, at).trim()] = text.slice(at + 1).trim();
+      });
+      return result;
+    };
+    const longTitle = '超长标题用于验证两行截断'.repeat(12);
+    await globalThis.__app.fns.loadList();
+    const rows = v2all('#list .job');
+    const snapshot = row => {
+      const main = row.querySelector('.job-main');
+      const title = row.querySelector('.t');
+      const meta = row.querySelector('.m');
+      const live = row.querySelector('.job-live');
+      const acts = row.querySelector('.job-acts');
+      return {
+        mainChildren: main ? [...main.children].map(el => el.className) : [],
+        titleText: title ? title.textContent : '',
+        titleAttr: title ? title.getAttribute('title') : '',
+        metaText: meta ? meta.textContent : '',
+        liveText: live ? live.textContent : '',
+        liveTitle: live ? live.getAttribute('title') : '',
+        actsInsideMain: !!(main && acts && main.contains(acts)),
+        actCount: acts ? [...acts.querySelectorAll('.job-act')].length : 0,
+        actionTags: acts ? [...acts.querySelectorAll('.job-act')].map(el =>
+          el.getAttribute('data-act') ||
+          (el.classList.contains('job-link') ? 'link' : el._tag)) : []
+      };
+    };
+    const stateOpacity = (hover, focusWithin) => {
+      const base = declarations('.job-acts').opacity;
+      const revealed = declarations('.job:hover .job-acts').opacity;
+      return hover || focusWithin ? (revealed || base) : base;
+    };
+    return {
+      rows: rows.length,
+      done: snapshot(rows[0]),
+      running: snapshot(rows[1]),
+      css: {
+        job: declarations('.job'),
+        cover: declarations('.job-cover'),
+        title: declarations('.job .t'),
+        meta: declarations('.job .m'),
+        live: declarations('.job-live'),
+        bar: declarations('.job .bar'),
+        acts: declarations('.job-acts'),
+        reveal: declarations('.job:hover .job-acts')
+      },
+      opacity: {
+        idle: stateOpacity(false, false),
+        hover: stateOpacity(true, false),
+        focusWithin: stateOpacity(false, true)
+      }
+    };
+  }
+});
+"""
+
+V2_SCENARIOS_JS = (V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS + ACCOUNT_SCENARIOS_JS +
+                   CLI_JOB_SCENARIOS_JS + LIGHTBOX_SCENARIOS_JS + JOB_CARD_SCENARIOS_JS)
 
 
 V2_HARNESS = HARNESS_JS
+# 0) 任务卡布局场景需要读取生产 CSS，注入沙箱供场景做状态推演
+V2_HARNESS = V2_HARNESS.replace(
+    "sandbox.window = sandbox;",
+    "sandbox.window = sandbox;\n"
+    "sandbox.__v2Css = fs.readFileSync(path.join(path.dirname(appPath), 'app.css'), 'utf8');")
+assert "sandbox.__v2Css" in V2_HARNESS, "任务卡布局场景缺少 CSS 注入"
 # 0) 补充字幕曲线纯函数到 __app.fns 桥接表（harness 共享夹具未列出的新函数）
 V2_HARNESS = V2_HARNESS.replace(
     "subsBaseFontPx, subsFullscreenFontPx, subsScrollOffset, stopSubsRaf,\n"
@@ -6107,21 +6344,26 @@ class FrontendV2Test(unittest.TestCase):
         self.assertTrue(r["timeJumped"])
         self.assertEqual(r["rowAssets"], 1)
 
-    def test_main_image_and_thumbnails_only_select_carousel_asset(self):
+    def test_main_image_and_thumbnails_open_lightbox_and_sync_carousel(self):
         r = self.run_scenario("v2_asset_click_selects_only", self.config())
         self.assertTrue(r["noDialogDom"], "旧大图弹窗 DOM 应删除")
         self.assertEqual(r["captionOverlays"], 0, "图片上不得再覆盖 caption 文字")
         self.assertTrue(r["hudOutsideTrack"],
                         "页码/圆点应放在轨道外，不覆盖图片主体")
         self.assertEqual(r["initial"]["counter"], "1/3")
-        self.assertEqual(r["afterMain"]["counter"], "1/3",
-                         "点击主图只确认当前素材，不打开弹窗")
-        self.assertEqual(r["afterMain"]["dialogCount"], 0)
+        self.assertFalse(r["initial"]["lightboxOpen"])
+        self.assertEqual(r["afterMain"]["counter"], "1/3")
+        self.assertTrue(r["afterMain"]["lightboxOpen"],
+                        "点击主图应打开新 lightbox")
+        self.assertEqual(r["afterMain"]["dialogCount"], 0,
+                         "不得复活旧 imagePreviewDialog")
         self.assertEqual(r["afterThumb3"]["counter"], "3/3",
                          "点击缩略图应切换到第三张")
         self.assertEqual(r["afterThumb3"]["activeThumb"], ["3"])
         self.assertEqual(r["afterThumb3"]["scrollLeft"], 1600,
                          "切换应横向滚动到对应素材")
+        self.assertTrue(r["afterThumb3"]["lightboxOpen"],
+                        "点击缩略图应打开对应大图")
         self.assertEqual(r["afterThumb3"]["dialogCount"], 0)
         self.assertEqual(r["afterThumb1"]["counter"], "1/3")
         self.assertEqual(r["afterThumb1"]["time"], 0, "图片选择不得伪造时间轴")
@@ -6566,6 +6808,67 @@ class FrontendV2Test(unittest.TestCase):
                          "变窄溢出后应重新显示展开按钮")
         self.assertTrue(r["shrunk"]["hidden"],
                         "变宽不再溢出后应收起展开按钮")
+
+    def test_media_lightbox_opens_navigates_and_closes_without_losing_index(self):
+        r = self.run_scenario("v2_media_lightbox", self.config())
+        self.assertFalse(r.get("missing"), "缺少图片放大 lightbox")
+        self.assertFalse(r["initial"]["open"], "初始不得展开大图")
+        opened = r["opened"]
+        self.assertTrue(opened["open"], "点击轮播主图应打开 lightbox")
+        self.assertEqual(opened["img"], "/api/videos/v1/assets/1")
+        self.assertEqual(opened["counter"], "1/3")
+        self.assertEqual(opened["carouselCounter"], "1/3",
+                         "大图与轮播页码必须同步")
+        self.assertEqual(opened["activeThumb"], ["1"])
+        self.assertTrue(opened["bodyLocked"], "大图打开时必须锁定背景滚动")
+        self.assertEqual(opened["aria"], "图片放大查看，第 1 张，共 3 张")
+        right = r["afterRight"]
+        self.assertEqual(right["img"], "/api/videos/v1/assets/2",
+                         "键盘→应切到下一张并复用轮播索引")
+        self.assertEqual(right["counter"], "2/3")
+        self.assertEqual(right["carouselCounter"], "2/3")
+        self.assertEqual(right["activeThumb"], ["2"])
+        self.assertEqual(right["activeDot"], ["1"])
+        self.assertEqual(r["atEnd"]["img"], "/api/videos/v1/assets/3")
+        self.assertTrue(r["atEnd"]["nextDisabled"], "最后一张应禁用下一张")
+        self.assertEqual(r["clampedEnd"]["img"], "/api/videos/v1/assets/3",
+                         "末张继续按 → 不得越界")
+        self.assertEqual(r["afterLeft"]["img"], "/api/videos/v1/assets/2",
+                         "键盘←应返回上一张")
+        self.assertEqual(r["afterNextButton"]["img"],
+                         "/api/videos/v1/assets/3", "按钮→应切图")
+        self.assertFalse(r["afterBackdrop"]["open"], "点击背景应关闭 lightbox")
+        self.assertFalse(r["afterBackdrop"]["bodyLocked"],
+                         "关闭后必须解除背景滚动锁定")
+        self.assertTrue(r["fromThumb"]["open"], "点击缩略图应打开对应大图")
+        self.assertEqual(r["fromThumb"]["img"], "/api/videos/v1/assets/3")
+        self.assertEqual(r["fromThumb"]["counter"], "3/3")
+        self.assertEqual(r["fromThumb"]["carouselCounter"], "3/3",
+                         "缩略图打开时必须同步轮播索引")
+        self.assertEqual(r["fromThumb"]["activeThumb"], ["3"])
+        self.assertFalse(r["afterCloseButton"]["open"], "关闭按钮应关闭 lightbox")
+        self.assertTrue(r["reopenedFirst"]["open"], "关闭后可再次打开")
+        self.assertEqual(r["reopenedFirst"]["img"], "/api/videos/v1/assets/1")
+        self.assertFalse(r["afterEscape"]["open"], "Esc 应关闭 lightbox")
+        self.assertEqual(r["afterEscape"]["carouselCounter"], "1/3",
+                         "关闭大图不得重置轮播索引")
+
+    def test_description_clamp_keeps_toggle_visible_when_narrow(self):
+        r = self.run_scenario("v2_description_clamp_state", self.config())
+        self.assertFalse(r.get("missing"))
+        self.assertFalse(r["initial"]["toggleHidden"], "长简介必须显示展开按钮")
+        self.assertTrue(r["initial"]["clamped"],
+                        "折叠且超限时必须启用渐变遮罩")
+        self.assertEqual(r["initial"]["toggleText"], "展开")
+        self.assertFalse(r["expanded"]["clamped"],
+                         "展开后必须移除渐变遮罩")
+        self.assertEqual(r["expanded"]["expanded"], "true")
+        self.assertTrue(r["collapsed"]["clamped"],
+                        "再次收起后必须恢复渐变遮罩")
+        self.assertFalse(r["narrowShort"]["toggleHidden"],
+                         "窄宽/小窗口溢出时展开按钮不得被挤掉")
+        self.assertTrue(r["narrowShort"]["clamped"],
+                        "窄宽溢出时必须显示可展开提示")
 
     # ---------------- 本轮修复契约 ----------------
     def test_entity_link_without_valid_url_is_disabled_search_icon_stays_separate(self):
@@ -7345,7 +7648,9 @@ class FrontendV2Test(unittest.TestCase):
     def test_douyin_login_qr_modal_polls_serially_then_loads_works(self):
         cfg = self.config(v2Routes=[
             {"method": "GET", "url": "/api/douyin/official/status",
+             # 首屏一次、展开时并行刷新一次（均为未登录），登录成功后再刷新一次。
              "responses": [self._douyin_status(logged_in=False),
+                           self._douyin_status(logged_in=False),
                            self._douyin_status(logged_in=True)]},
             {"method": "POST", "url": "/api/douyin/official/login/begin",
              "response": self._qr("AAAA", retry=2)},
@@ -7625,6 +7930,64 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(cached["selected"], "true")
         self.assertEqual(cached["fromCache"], "1",
                          "缓存命中必须消费后端 from_cache 并标记当前列表")
+
+    def test_douyin_card_open_starts_status_and_works_in_parallel(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "pending": True},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "states": [
+                {"state": "running", "stage": "设备同步"}]},
+            {"platform": "douyin", "source": "favorites", "states": [
+                {"state": "running", "stage": "设备同步"}]},
+        ])
+        r = self.run_scenario("v2_douyin_open_parallel", cfg)
+        self.assertEqual(r["postsBefore"], 0)
+        self.assertEqual(r["posts"], 2,
+                         "状态请求尚未返回时必须已提交两个作品作业")
+        self.assertEqual(sorted(body.get("source") for body in r["bodies"]),
+                         ["favorites", "own"])
+        self.assertTrue(all(body.get("action") == "works"
+                            for body in r["bodies"]))
+        self.assertEqual(r["statusAfter"], r["statusBefore"],
+                         "状态请求仍在途，不得为等它而推迟作品作业")
+        self.assertIn("正在检查", r["statusText"])
+        self.assertTrue(r["tabsHidden"],
+                        "状态未确认前不得展示作品/收藏 tab")
+
+    def test_douyin_card_open_refreshes_status_with_works_in_parallel(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "states": [
+                {"state": "running"}]},
+            {"platform": "douyin", "source": "favorites", "states": [
+                {"state": "running"}]},
+        ])
+        r = self.run_scenario("v2_douyin_open_parallel", cfg)
+        self.assertEqual(r["postsBefore"], 0)
+        self.assertEqual(r["posts"], 2, "展开即提交两个作品作业")
+        self.assertEqual(r["statusAfter"], r["statusBefore"] + 1,
+                         "展开时必须发起一次状态刷新")
+        self.assertFalse(r["tabsHidden"], "状态确认已登录后展示双 tab")
+
+    def test_douyin_card_open_logged_out_keeps_login_modal_with_parallel_jobs(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status(logged_in=False)},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "response": self._qr("AAAA", retry=2)},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "states": [
+                {"state": "error", "error": "抖音官方 CLI 尚未登录"}]},
+            {"platform": "douyin", "source": "favorites", "states": [
+                {"state": "error", "error": "抖音官方 CLI 尚未登录"}]},
+        ])
+        r = self.run_scenario("v2_douyin_open_parallel", cfg)
+        self.assertEqual(r["posts"], 2, "作品作业与状态请求并行提交")
+        self.assertTrue(r["loginOpen"], "未登录时仍必须弹出扫码登录模态框")
+        self.assertEqual(r["loginBegins"], 1)
 
     def test_douyin_job_error_is_shown_inline_with_actionable_guidance(self):
         cfg = self.config(v2Routes=[
@@ -8009,6 +8372,56 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("安装完成", r["done"]["text"])
         self.assertEqual(r["started"]["activeAction"], "cli_install",
                          "重建按钮后必须把焦点还给同一动作，避免键盘用户丢失位置")
+
+    # ---------------- 任务列表：方案 A 固定行高 + 浮层操作 ----------------
+    def test_job_card_fixed_height_keeps_long_titles_and_overlay_actions(self):
+        long_title = "超长标题用于验证两行截断" * 12
+        items = [
+            {"id": "laydone", "title": long_title, "platform": "local",
+             "status": "done", "progress": 100, "cover_path": "", "ocr_enabled": 1,
+             "duration": 60, "source": "D:\\videos\\laydone.mp4"},
+            {"id": "layrun", "title": long_title, "platform": "bilibili",
+             "status": "processing", "stage": "字幕转写", "progress": 37,
+             "cover_path": "", "ocr_enabled": 1, "duration": 3600,
+             "source": "https://www.bilibili.com/video/BV1xx411c7mD"},
+        ]
+        cfg = self.config(items=items, v2Routes=[
+            {"method": "GET", "url": "/api/videos", "response": {"items": items}},
+        ])
+        r = self.run_scenario("v2_job_card_layout", cfg)
+        self.assertEqual(r["rows"], 2, "长标题不得改变任务行数量")
+        done, running = r["done"], r["running"]
+        self.assertEqual(done["mainChildren"],
+                         ["t", "m", "job-live", "job-acts"],
+                         "已完成任务的固定内容行被撑开")
+        self.assertEqual(running["mainChildren"],
+                         ["t", "m", "job-live", "bar", "job-acts"],
+                         "进行中任务的内容行被撑开")
+        self.assertEqual(done["titleText"], long_title)
+        self.assertEqual(done["titleAttr"], long_title, "完整标题应保留在 title 属性")
+        self.assertEqual(running["liveTitle"], running["liveText"],
+                         "实时状态单行省略后需在 title 中保留全文")
+        self.assertTrue(done["actsInsideMain"])
+        self.assertEqual(done["actCount"], 3,
+                         "本地已完成任务应只有重处理/暂停/删除")
+        self.assertEqual(running["actionTags"], ["pause", "link", "del"],
+                         "进行中任务应保留暂停、原链接、删除")
+        css = r["css"]
+        self.assertEqual(css["job"]["height"], "96px")
+        self.assertEqual(css["job"]["box-sizing"], "border-box")
+        self.assertEqual(css["cover"]["width"], "96px")
+        self.assertEqual(css["cover"]["height"], "72px")
+        self.assertEqual(css["cover"]["align-self"], "start")
+        self.assertIn("-webkit-line-clamp", css["title"])
+        self.assertEqual(css["meta"]["white-space"], "nowrap")
+        self.assertEqual(css["meta"]["text-overflow"], "ellipsis")
+        self.assertEqual(css["live"]["white-space"], "nowrap")
+        self.assertEqual(css["bar"]["position"], "absolute")
+        self.assertEqual(css["acts"]["position"], "absolute")
+        self.assertEqual(css["acts"]["right"], "8px")
+        self.assertEqual(css["acts"]["bottom"], "8px")
+        self.assertEqual(r["opacity"], {"idle": "0", "hover": "1", "focusWithin": "1"},
+                         "操作浮层应仅在 hover 或键盘 focus-within 时可见")
 
     # ---------------- CSP：无内联事件 ----------------
     def test_frontend_has_no_inline_event_handlers(self):

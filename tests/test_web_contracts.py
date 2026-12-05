@@ -1820,6 +1820,46 @@ class AssetCarouselAndDescriptionContractTest(unittest.TestCase):
                          "简介必须使用 textContent 安全渲染，不得拼接 HTML")
         self.assertIn("hidden", block)
 
+    def test_media_lightbox_is_body_level_viewport_fitted_and_keyboard_closable(self):
+        for token in ('id="mediaLightbox"', 'id="mediaLightboxImg"',
+                      'id="mediaLightboxClose"', 'id="mediaLightboxPrev"',
+                      'id="mediaLightboxNext"', 'id="mediaLightboxCounter"'):
+            self.assertIn(token, self.html)
+        self.assertIn('aria-label="图片放大查看"', self.html)
+        self.assertLess(self.html.index('id="framePreview"'),
+                        self.html.index('id="mediaLightbox"'),
+                        "lightbox 必须挂在 body 顶层，避免 backdrop-filter 包含块裁剪")
+        self.assertIn("function openMediaLightbox(", self.src)
+        self.assertIn("function closeMediaLightbox(", self.src)
+        self.assertIn("function lightboxStep(", self.src)
+        self.assertIn("e.target===box", self.src,
+                      "点击背景必须关闭 lightbox")
+        self.assertIn('e.key==="Escape"', self.src)
+        self.assertIn('e.key==="ArrowLeft"', self.src)
+        self.assertIn('e.key==="ArrowRight"', self.src)
+        self.assertIn('lightbox-open', self.src)
+        self.assertRegex(self.css, r"\.media-lightbox-img\{[^}]*max-width:90vw")
+        self.assertRegex(self.css, r"\.media-lightbox-img\{[^}]*max-height:90vh")
+        self.assertRegex(self.css, r"\.media-lightbox-img\{[^}]*object-fit:contain")
+        self.assertRegex(self.css, r"\.media-lightbox\{[^}]*background:rgba\(")
+        self.assertRegex(self.css, r"\.media-lightbox::backdrop\{[^}]*background:rgba\(")
+        self.assertIn("body.lightbox-open", self.css,
+                      "lightbox 打开时必须锁定页面滚动")
+
+    def test_description_clamp_masks_overflow_without_hiding_text(self):
+        self.assertIn('classList.toggle("is-clamped"', self.src)
+        self.assertRegex(
+            self.css,
+            r"\.video-description\.is-clamped \.video-description-text\{[^}]*mask-image:linear-gradient",
+            "折叠超限简介必须使用渐变遮罩而不是隐藏")
+        self.assertRegex(self.css, r"\.video-description-text\{[^}]*overflow-wrap:anywhere")
+        self.assertRegex(self.css, r"\.video-description\{[^}]*flex:0 0 auto")
+        self.assertRegex(self.css, r"\.video-description\{[^}]*min-height:calc\(1\.6em")
+        self.assertNotRegex(
+            self.css,
+            r"\.video-description(?![\w-])(?!\[hidden\])[^{]*\{[^}]*display:none",
+            "任何断点都不得用 display:none 隐藏简介正文")
+
     def test_carousel_active_layout_keeps_player_visible_without_stage_bar(self):
         self.assertRegex(self.css,
                          r"\.player-wrap\.carousel-active\{[^}]*min-height:clamp\(",

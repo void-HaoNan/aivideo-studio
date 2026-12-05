@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import cli_install
 import cli_versions
@@ -615,12 +616,31 @@ def _checking_payload(update_available, installed=False, version=None):
             "update_available": update_available, "hint": CHECKING_HINT}
 
 
+def _auth_status(runner, exe):
+    """并行线程里读取一次 ``auth status``；错误留给调用方统一降级。
+
+    返回 ``(envelope, error)``，二者必有其一；非 CLI 语义的错误照常抛出，
+    避免把代码缺陷静默改写成“未登录”。
+    """
+    try:
+        return run_cli(["auth", "status"], runner=runner, path=exe), None
+    except OfficialCliError as exc:
+        return None, exc
+
+
 def _status_payload(runner, exe, update_available):
     if not exe:
         if _install_pending("douyin"):
             return _checking_payload(update_available)
         return _not_installed_payload(update_available)
-    probe = probe_cli(exe, runner)
+    # --version 探测与 auth status 互不依赖：并行执行后状态耗时取两者最大值，
+    # 而不是相加。probe 判 missing 时 auth 的失败结果直接忽略，语义与串行一致。
+    with ThreadPoolExecutor(max_workers=2,
+                            thread_name_prefix="douyin-status") as pool:
+        probe_future = pool.submit(probe_cli, exe, runner)
+        auth_future = pool.submit(_auth_status, runner, exe)
+        probe = probe_future.result()
+        envelope, auth_error = auth_future.result()
     if probe["state"] == "missing":
         if _install_pending("douyin"):
             return _checking_payload(update_available)
@@ -634,26 +654,24 @@ def _status_payload(runner, exe, update_available):
                                  version=version)
     if version:
         remember_cli_version(version, exe)
-    try:
-        envelope = run_cli(["auth", "status"], runner=runner, path=exe)
-    except NotInstalledError:
-        if _install_pending("douyin"):
-            return _checking_payload(update_available)
-        return _not_installed_payload(update_available)
-    except AuthRequiredError:
-        return {"installed": True, "checking": False, "logged_in": False,
-                "cli_version": version, "account_id": None,
-                "display_account": None, "nickname": None,
-                "compatible": compatible,
-                "update_available": update_available, "hint": LOGIN_HINT}
-    except OfficialCliError as exc:
+    if auth_error is not None:
+        if isinstance(auth_error, NotInstalledError):
+            if _install_pending("douyin"):
+                return _checking_payload(update_available)
+            return _not_installed_payload(update_available)
+        if isinstance(auth_error, AuthRequiredError):
+            return {"installed": True, "checking": False, "logged_in": False,
+                    "cli_version": version, "account_id": None,
+                    "display_account": None, "nickname": None,
+                    "compatible": compatible,
+                    "update_available": update_available, "hint": LOGIN_HINT}
         return {"installed": True, "checking": False, "logged_in": False,
                 "cli_version": version, "account_id": None,
                 "display_account": None, "nickname": None,
                 "compatible": compatible,
                 "update_available": update_available,
                 "hint": "抖音官方 CLI 状态检查失败：%s；%s" % (
-                    _safe_text(exc), FALLBACK_HINT)}
+                    _safe_text(auth_error), FALLBACK_HINT)}
 
     data = envelope.get("data")
     data = data if isinstance(data, dict) else {}
@@ -691,6 +709,7 @@ def status(runner=None, path=None, data_dir=None):
     """官方通道状态；未安装不抛错，返回 installed=False 与中文指引。
 
     同时给出账号标识、CLI 版本、主版本兼容性与缓存里的升级提示。
+    ``--version`` 探测与 ``auth status`` 并行执行，耗时取两者最大值。
     真实 runner 的状态检测按 10 秒 TTL 缓存（注入 runner 时不缓存，保证测试
     确定性）；CLI 正在安装/替换的瞬间返回 ``checking=True`` 而不是未安装。
     """

@@ -186,6 +186,74 @@ class ResponsiveLayoutContractTest(unittest.TestCase):
         self.assertNotIn("min-width:780px", CSS)
 
 
+def _css_rule(selector):
+    # 选择器可能与其他选择器共享同一条规则（如 hover + focus-within）
+    match = re.search(re.escape(selector) + r"[^{}]*\{([^}]*)\}", CSS)
+    return match.group(1) if match else ""
+
+
+def _css_media(condition):
+    start = CSS.find(condition)
+    if start < 0:
+        return ""
+    depth = 0
+    for index in range(start, len(CSS)):
+        if CSS[index] == "{":
+            depth += 1
+        elif CSS[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return CSS[start:index + 1]
+    return ""
+
+
+class JobCardLayoutContractTest(unittest.TestCase):
+    """任务列表方案 A：固定行高、大封面左置、操作按钮 hover 浮层。"""
+
+    def test_job_rows_have_one_fixed_height_and_a_96x72_cover(self):
+        job = _css_rule(".job")
+        self.assertIn("position:relative", job)
+        self.assertIn("height:96px", job)
+        self.assertIn("box-sizing:border-box", job)
+        self.assertIn("grid-template-columns:96px minmax(0,1fr)", job)
+        cover = _css_rule(".job-cover")
+        self.assertIn("width:96px", cover)
+        self.assertIn("height:72px", cover)
+        self.assertIn("box-sizing:border-box", cover)
+        self.assertIn("align-self:start", cover)
+        self.assertIn("object-fit:cover", _css_rule(".job-cover img"))
+
+    def test_title_metadata_and_live_status_never_grow_the_fixed_row(self):
+        title = _css_rule(".job .t")
+        self.assertIn("-webkit-line-clamp:2", title)
+        self.assertIn("overflow:hidden", title)
+        meta = _css_rule(".job .m")
+        for declaration in ("white-space:nowrap", "overflow:hidden",
+                            "text-overflow:ellipsis", "flex-wrap:nowrap"):
+            self.assertIn(declaration, meta)
+        live = _css_rule(".job-live")
+        for declaration in ("white-space:nowrap", "overflow:hidden", "text-overflow:ellipsis"):
+            self.assertIn(declaration, live)
+        self.assertRegex(CSS, r"\.job-main\{[^}]*overflow:hidden")
+
+    def test_job_actions_overlay_reveals_on_hover_and_keyboard_focus(self):
+        acts = _css_rule(".job-acts")
+        for declaration in ("position:absolute", "right:8px", "bottom:8px",
+                            "opacity:0", "flex-wrap:nowrap"):
+            self.assertIn(declaration, acts)
+        self.assertNotIn("margin-top", acts, "浮层操作区不得再占一行高度")
+        self.assertIn("opacity:1", _css_rule(".job:hover .job-acts"))
+        self.assertIn(".job:focus-within .job-acts", CSS)
+        self.assertIn("opacity:1", _css_rule(".job:focus-within .job-acts"))
+
+    def test_narrow_viewport_uses_88px_rows_and_80x60_covers(self):
+        media = _css_media("@media (max-width:1100px)")
+        self.assertTrue(media, "缺少窄侧栏断点")
+        self.assertRegex(media, r"\.job\{[^}]*height:88px")
+        self.assertRegex(media, r"\.job-cover\{[^}]*width:80px")
+        self.assertRegex(media, r"\.job-cover\{[^}]*height:60px")
+
+
 class TaskLiveStatusContractTest(unittest.TestCase):
     def test_processing_status_lives_only_in_the_task_row(self):
         for removed in ('id="stage"', 'id="stageText"', 'id="moduleStatus"'):
@@ -904,9 +972,11 @@ class HeaderAndJobActionsLayoutContractTest(unittest.TestCase):
         self.assertRegex(CSS, r"\.settings \.task-custom\{[^}]*grid-template-columns",
                          "四个处理项应在设置面板内用网格铺开，不挤压顶栏")
 
-    def test_job_actions_wrap_so_all_buttons_stay_reachable(self):
-        self.assertRegex(CSS, r"\.job-acts\{[^}]*flex-wrap:wrap",
-                         "窄栏下操作区不换行，最后一个删除按钮会被裁掉")
+    def test_job_actions_stay_on_one_overlay_row_without_clipping_buttons(self):
+        self.assertRegex(CSS, r"\.job-acts\{[^}]*flex-wrap:nowrap",
+                         "浮层操作区应保持单行，避免向上叠高盖住标题")
+        self.assertRegex(CSS, r"\.job-acts\{[^}]*position:absolute",
+                         "操作区应脱离文档流，不占额外行高")
         self.assertRegex(CSS, r"\.job-act\{[^}]*flex:none",
                          "操作按钮不应被压缩到不可点击")
         self.assertNotRegex(CSS, r"\.job-acts\{[^}]*overflow:hidden",
@@ -1075,6 +1145,36 @@ class DescriptionExpandContractTest(unittest.TestCase):
         self.assertIn('toggle.textContent=expanded?"收起":"展开"', JS)
         self.assertIn('setAttribute("aria-expanded",String(expanded))', JS)
         self.assertIn("descriptionState.expanded=!descriptionState.expanded", JS)
+
+
+class NarrowDescriptionAndLightboxContractTest(unittest.TestCase):
+    def test_description_wraps_and_is_never_display_none_at_narrow_breakpoints(self):
+        self.assertRegex(CSS, r"\.video-description-text\{[^}]*overflow-wrap:anywhere")
+        self.assertRegex(CSS, r"\.video-description\{[^}]*flex:0 0 auto",
+                         "简介不得被播放器压缩到 0 高")
+        self.assertRegex(CSS, r"\.video-description\{[^}]*min-height:calc\(1\.6em")
+        self.assertRegex(CSS, r"\.video-description-toggle\{[^}]*flex:none")
+        self.assertRegex(
+            CSS,
+            r"\.video-description\.is-clamped \.video-description-text\{[^}]*mask-image:linear-gradient")
+        self.assertIn('classList.toggle("is-clamped"', JS)
+        self.assertNotRegex(
+            CSS,
+            r"\.video-description(?![\w-])(?!\[hidden\])[^{]*\{[^}]*display:none",
+            "小断点不得用 display:none 隐藏简介")
+
+    def test_lightbox_fits_viewport_and_keeps_dark_background_without_new_library(self):
+        self.assertRegex(CSS, r"\.media-lightbox-img\{[^}]*max-width:90vw")
+        self.assertRegex(CSS, r"\.media-lightbox-img\{[^}]*max-height:90vh")
+        self.assertRegex(CSS, r"\.media-lightbox-img\{[^}]*object-fit:contain")
+        self.assertRegex(CSS, r"\.media-lightbox\{[^}]*background:rgba\(")
+        self.assertIn("function openMediaLightbox(", JS)
+        self.assertIn("function closeMediaLightbox(", JS)
+        self.assertIn("lightboxStep", JS)
+        self.assertIn("ArrowLeft", JS)
+        self.assertIn("ArrowRight", JS)
+        self.assertNotIn("lightbox.js", JS.lower())
+        self.assertNotIn("lightbox.js", CSS.lower())
 
 
 class DouyinOfficialImportCardLayoutTest(unittest.TestCase):
@@ -1455,6 +1555,8 @@ class AccountPlatformUiTest(unittest.TestCase):
         self.assertIn("motion_url", JS)
         self.assertRegex(CSS, r"\.frame-preview\{[^}]*right:auto")
         self.assertRegex(CSS, r"\.frame-preview video\{[^}]*max-height:150px")
+        self.assertRegex(CSS, r"\.frame-preview\{[^}]*z-index:10000",
+                         "预览必须盖过所有面板，不得再被高层级卡片遮挡")
 
     def test_frame_preview_is_body_level_outside_backdrop_filter_containing_block(self):
         node = _by_id(DOCUMENT, "framePreview")
@@ -1476,3 +1578,12 @@ class AccountPlatformUiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProgressThumbLayeringTest(unittest.TestCase):
+    def test_playhead_thumb_is_above_chapter_dots(self):
+        thumb = re.search(r"\.pb-thumb\{([^}]*)\}", CSS).group(1)
+        chapters = re.search(r"\.pb-chapters\{([^}]*)\}", CSS).group(1)
+        self.assertIn("z-index:2", thumb)
+        self.assertIn("z-index:1", chapters,
+                      "播放圆点必须高于章节圆点，不能被章节层盖住")
