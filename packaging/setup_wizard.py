@@ -14,11 +14,12 @@
 五页结构与可跳过语义（与已确认的预览稿一致）：
 
 1. 欢迎与合规：沿用原有合规文本与双勾选门槛，未勾选不能离开本页。
-2. 组件与下载：真实检测本地转写模型缓存与说话人分离模型；说话人模型走
+2. 组件与下载：真实检测本地转写模型缓存与说话人分离模型；本地转写模型走
+   POST /api/models/local/download + progress 轮询 + cancel（约 1.6 GB，
+   也可跳过、首次转写时自动下载）；说话人模型走
    POST /api/models/diarization/download + progress 轮询 + cancel；
    浏览器插件把随包 extension/ 复制到 %LOCALAPPDATA%\\AIVideoStudio\\extension
-   并打开 Edge（回退 Chrome）扩展页；本地转写模型没有预下载端点，如实提示
-   “首次转写时自动下载”，全部可跳过。
+   并打开 Edge（回退 Chrome）扩展页；全部可跳过。
 3. 处理偏好：引擎、自动总结、说话人分离、OCR 四项暂存在控制器，完成时统一
    PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
 4. 云服务：只读四个 *_set 状态，可跳过。
@@ -56,6 +57,12 @@ DIARIZATION_PATH = "/api/models/diarization"
 DIARIZATION_DOWNLOAD_PATH = "/api/models/diarization/download"
 DIARIZATION_PROGRESS_PATH = "/api/models/diarization/progress"
 DIARIZATION_CANCEL_PATH = "/api/models/diarization/cancel"
+LOCAL_MODEL_DOWNLOAD_PATH = "/api/models/local/download"
+LOCAL_MODEL_PROGRESS_PATH = "/api/models/local/progress"
+LOCAL_MODEL_CANCEL_PATH = "/api/models/local/cancel"
+# 与 app/model_manager.py 的 LOCAL_ASR_MODEL["size_bytes"] 同口径，仅用于
+# 未下载时的体量提示（向导独立打包，不 import app 模块）。
+LOCAL_WHISPER_SIZE_BYTES = 1_620_000_000
 
 STEP_WELCOME = 0
 STEP_COMPONENTS = 1
@@ -91,7 +98,7 @@ LIGHT_THEME = {
     "line": "#e3e7ee", "line_strong": "#d5dae3",
     "text": "#1b1f24", "text_2": "#5b6472", "text_3": "#8a93a0",
     "ok": "#146c43", "ok_bg": "#e8f5ee",
-    "warn": "#b45309", "warn_bg": "#fff7ed",
+    "warn": "#b45309", "warn_bg": "#fff7ed", "warn_text": "#8a6500",
     "err": "#b42318", "err_bg": "#fdecea",
     "accent": "#2563eb", "accent_deep": "#1d4ed8", "accent_fg": "#ffffff",
     "accent_weak": "#eff6ff", "accent_ink": "#1e40af",
@@ -101,7 +108,7 @@ DARK_THEME = {
     "line": "#2a323e", "line_strong": "#3a4352",
     "text": "#e7eaee", "text_2": "#a7b0bc", "text_3": "#7b8492",
     "ok": "#4ade80", "ok_bg": "#16301f",
-    "warn": "#fbbf24", "warn_bg": "#2e2414",
+    "warn": "#fbbf24", "warn_bg": "#2e2414", "warn_text": "#fbbf24",
     "err": "#f87171", "err_bg": "#33201f",
     "accent": "#3b82f6", "accent_deep": "#60a5fa", "accent_fg": "#0b1220",
     "accent_weak": "#14233b", "accent_ink": "#93c5fd",
@@ -337,6 +344,7 @@ class WizardController:
         self.diarization_loaded = False
         self.diarization_error = ""
         self.download_state = dict(IDLE_DOWNLOAD)
+        self.local_download_state = dict(IDLE_DOWNLOAD)
 
         self.settings = {}
         self.settings_loaded = False
@@ -532,7 +540,23 @@ class WizardController:
         """检测组件：环境（含本地转写模型缓存）与说话人模型状态。"""
         environment_ok = self.load_environment()
         diarization_ok = self.load_diarization()
+        self.load_local_progress()
         return bool(environment_ok and diarization_ok)
+
+    def load_local_progress(self):
+        """读取服务端已有的本地转写模型下载（例如 CLI 先启动），失败不影响页面。"""
+        result = self._request("GET", LOCAL_MODEL_PROGRESS_PATH)
+        if not result.ok or not isinstance(result.data, dict):
+            return False
+        incoming = self._normalize_progress(result.data)
+        local = self.local_download_state.get("status")
+        # 终态不被后续 idle 快照覆盖；服务端 running 时重新接管。
+        if incoming["status"] == "running" or local not in (
+                "done", "failed", "cancelled"):
+            if local == "cancelling" and incoming["status"] == "running":
+                incoming["status"] = "cancelling"
+            self.local_download_state = incoming
+        return True
 
     @property
     def diarization_ready(self):
@@ -564,33 +588,81 @@ class WizardController:
             "key": "whisper", "title": "本地转写模型",
             "badge": "检测中", "badge_kind": "muted",
             "detail": "正在检测本地模型…",
-            "action": "自动下载", "action_id": "", "action_kind": "ghost",
-            "action_enabled": False, "action_tip": "首次转写时由后台自动下载",
+            "action": "下载", "action_id": "local_download",
+            "action_kind": "primary", "action_enabled": True,
+            "action_tip": "下载到本机后即可离线转写",
             "progress": None, "progress_detail": "",
         }
         if not self.environment_loaded:
+            item.update(action_enabled=False)
             return item
+
+        state = self.local_download_state
+        status = str(state.get("status") or "idle")
+        if status in ("running", "cancelling"):
+            percent = float(state.get("percent") or 0.0)
+            if status == "cancelling":
+                item.update(badge="正在取消…", badge_kind="muted",
+                            action="取消", action_id="local_cancel",
+                            action_kind="ghost", action_enabled=False)
+            else:
+                item.update(badge="下载中 %d%%" % round(percent),
+                            badge_kind="info",
+                            action="取消", action_id="local_cancel",
+                            action_kind="ghost", action_enabled=True)
+            downloaded = _human_bytes(state.get("downloaded_bytes"))
+            total_text = _human_bytes(state.get("total_bytes")
+                                      or LOCAL_WHISPER_SIZE_BYTES)
+            progress_detail = " / ".join(
+                part for part in (downloaded, total_text) if part)
+            item.update(progress=percent, progress_detail=progress_detail,
+                        detail="faster-whisper large-v3-turbo · 下载后可离线转写")
+            return item
+
+        if status == "failed":
+            item.update(badge="下载失败", badge_kind="warn", action="重试",
+                        action_id="local_download", action_kind="primary",
+                        action_enabled=True)
+            error = str(state.get("error") or "")
+            if error:
+                item["detail"] = error
+            return item
+
+        if status == "cancelled":
+            item.update(badge="已取消", badge_kind="muted", action="下载",
+                        action_id="local_download", action_kind="primary",
+                        action_enabled=True,
+                        detail="已取消下载；可现在下载，或首次转写时自动下载")
+            return item
+
         if self.environment_error:
             item.update(badge="检测失败", badge_kind="warn",
-                        detail=self.environment_error)
+                        detail=self.environment_error, action_enabled=False)
             return item
+
         rows = environment.get("whisper_models")
         rows = rows if isinstance(rows, list) else []
         ready = [_row(entry) for entry in rows if _row(entry).get("complete")]
-        if ready:
-            entry = ready[0]
-            detail = _friendly_repo(entry.get("name")) or "本地转写模型"
+        if ready or (status == "done" and state.get("ready")):
+            entry = ready[0] if ready else {}
+            detail = _friendly_repo(entry.get("name")) or "faster-whisper large-v3-turbo"
             size = _human_bytes(entry.get("size_bytes"))
             if size:
                 detail += " · " + size
             item.update(badge="已就绪", badge_kind="ok", detail=detail,
-                        action="已下载", action_enabled=False,
+                        action="已下载", action_id="", action_kind="ghost",
+                        action_enabled=False,
                         action_tip="模型已缓存在本机，可离线转写")
-        else:
-            item.update(
-                badge="未下载", badge_kind="warn",
-                detail="首次转写时自动下载（需联网）；也可稍后在设置页查看",
-                action="自动下载", action_enabled=False)
+            return item
+
+        size_text = _human_bytes(LOCAL_WHISPER_SIZE_BYTES) or "1.6 GB"
+        item.update(
+            badge="未下载", badge_kind="warn",
+            detail=("faster-whisper large-v3-turbo · 约 %s · "
+                    "可现在下载，或首次转写时自动下载" % size_text),
+            action="下载", action_id="local_download",
+            action_kind="primary", action_enabled=True,
+            action_tip="下载约 %s 的本地模型，之后可断网转写" % size_text)
         return item
 
     def _diarization_item(self):
@@ -666,28 +738,41 @@ class WizardController:
         if not self.environment_loaded:
             return item
         if self.environment_error:
-            item.update(badge="检测失败", badge_kind="warn",
-                        detail=self.environment_error)
+            item.update(badge="检测失败", badge_kind="err",
+                        detail=self.environment_error, detail_kind="err")
             return item
 
         parts = []
+        detail_rows = []
         ffmpeg = _row(environment.get("ffmpeg"))
         if ffmpeg.get("ok"):
             version = str(ffmpeg.get("version") or "").strip()
-            parts.append("√ FFmpeg" + ((" " + version) if version else ""))
+            text = "√ FFmpeg" + ((" " + version) if version else "")
+            state = "ok"
         else:
-            parts.append("× FFmpeg 未找到")
+            text = "× FFmpeg 未找到"
+            state = "warn"
+        parts.append(text)
+        detail_rows.append({"label": "FFmpeg", "text": text, "state": state})
         edge = _row(environment.get("edge"))
-        parts.append("√ Microsoft Edge" if edge.get("ok") else "× Microsoft Edge 未找到")
+        text = "√ Microsoft Edge" if edge.get("ok") else "× Microsoft Edge 未找到"
+        parts.append(text)
+        detail_rows.append({"label": "Microsoft Edge", "text": text,
+                            "state": "ok" if edge.get("ok") else "warn"})
         gpu = _row(environment.get("gpu"))
         if gpu.get("cuda_available"):
             name = str(gpu.get("device_name") or "").strip()
-            parts.append("√ GPU" + ((" " + name) if name else ""))
+            text = "√ GPU" + ((" " + name) if name else "")
+            state = "ok"
         else:
-            parts.append("× GPU 未启用")
-        item.update(detail="   ".join(parts),
-                    badge="已就绪" if ffmpeg.get("ok") else "需处理",
-                    badge_kind="ok" if ffmpeg.get("ok") else "warn")
+            text = "× GPU 未启用"
+            state = "warn"
+        parts.append(text)
+        detail_rows.append({"label": "GPU", "text": text, "state": state})
+        all_ok = all(row["state"] == "ok" for row in detail_rows)
+        item.update(detail="   ".join(parts), detail_rows=detail_rows,
+                    badge="已就绪" if all_ok else "需处理",
+                    badge_kind="ok" if all_ok else "warn")
         return item
 
     def _extension_item(self):
@@ -743,12 +828,19 @@ class WizardController:
             value = payload.get(key)
             if isinstance(value, str):
                 state[key] = value
+        state["ready"] = payload.get("ready") is True
         if state["status"] == "cancelled":
             state["error"] = ""
         return state
 
     def download_active(self):
         return self.download_state.get("status") in ("running", "cancelling")
+
+    def local_download_active(self):
+        return self.local_download_state.get("status") in ("running", "cancelling")
+
+    def any_download_active(self):
+        return self.download_active() or self.local_download_active()
 
     def start_diarization_download(self):
         result = self._request("POST", DIARIZATION_DOWNLOAD_PATH,
@@ -796,6 +888,56 @@ class WizardController:
             return False
         if self.download_state.get("status") == "running":
             self.download_state["status"] = "cancelling"
+        return True
+
+    # ---------------------------------------------------------- 本地转写模型下载
+    def start_local_download(self):
+        result = self._request("POST", LOCAL_MODEL_DOWNLOAD_PATH, {})
+        if not result.ok:
+            if result.status == 409:
+                # 服务端已有下载在跑：接管轮询，不视为失败。
+                self.local_download_state = dict(
+                    IDLE_DOWNLOAD, status="running", ready=False)
+                return True
+            self.local_download_state = dict(
+                IDLE_DOWNLOAD, status="failed", ready=False,
+                error=_status_error(result, "启动下载失败，请重试"))
+            return False
+        state = self._normalize_progress(
+            _row(result.data.get("progress")))
+        if state["status"] == "idle":
+            state["status"] = "running"
+        self.local_download_state = state
+        return True
+
+    def poll_local_download(self):
+        if not self.local_download_active():
+            return self.local_download_state
+        local_cancelling = self.local_download_state.get("status") == "cancelling"
+        result = self._request("GET", LOCAL_MODEL_PROGRESS_PATH)
+        if not result.ok:
+            self.local_download_state["error"] = _status_error(
+                result, "读取下载进度失败")
+            return self.local_download_state
+        state = self._normalize_progress(result.data)
+        if local_cancelling and state["status"] == "running":
+            state["status"] = "cancelling"
+        self.local_download_state = state
+        if state["status"] in ("done", "failed", "cancelled"):
+            # 下载终态后刷新环境检测，让“已就绪”与缓存字节数同步。
+            self.load_environment()
+        return self.local_download_state
+
+    def cancel_local_download(self):
+        if not self.local_download_active():
+            return False
+        result = self._request("POST", LOCAL_MODEL_CANCEL_PATH, {})
+        if not result.ok:
+            self.local_download_state["error"] = _status_error(
+                result, "取消下载失败")
+            return False
+        if self.local_download_state.get("status") == "running":
+            self.local_download_state["status"] = "cancelling"
         return True
 
     # -------------------------------------------------------------- 设置读取
@@ -958,6 +1100,9 @@ class WizardController:
         if self.download_active():
             self.cancel_download()
             self.download_state["status"] = "cancelled"
+        if self.local_download_active():
+            self.cancel_local_download()
+            self.local_download_state["status"] = "cancelled"
         self.cancelled = True
 
     def result(self):
@@ -1079,6 +1224,7 @@ def _build_dialog(controller, parent=None):
         "muted": (p["text_2"], p["surface_2"]),
         "err": (p["err"], p["err_bg"]),
     }
+    detail_colors = {"ok": p["ok"], "warn": p["warn_text"], "err": p["err"]}
 
     def apply_badge(label, text, kind):
         fg, bg = badge_colors.get(kind, badge_colors["muted"])
@@ -1435,8 +1581,13 @@ def _build_dialog(controller, parent=None):
             self.meta_label = make_label(data.get("detail", ""), 11,
                                          p["text_3"], wrap=True)
             self.meta_label.setMinimumHeight(26)
+            self.detail_box = QtWidgets.QWidget()
+            self.detail_layout = QtWidgets.QVBoxLayout(self.detail_box)
+            self.detail_layout.setContentsMargins(0, 0, 0, 0)
+            self.detail_layout.setSpacing(1)
             info.addWidget(self.title_label)
             info.addWidget(self.meta_label)
+            info.addWidget(self.detail_box)
             top.addLayout(info, 1)
 
             self.badge = make_badge()
@@ -1465,7 +1616,25 @@ def _build_dialog(controller, parent=None):
         def update_data(self, data):
             self.data = dict(data)
             self.title_label.setText(data.get("title", ""))
-            self.meta_label.setText(data.get("detail", ""))
+            detail_rows = data.get("detail_rows")
+            detail_rows = detail_rows if isinstance(detail_rows, list) else []
+            clear_layout(self.detail_layout)
+            if detail_rows:
+                self.meta_label.setVisible(False)
+                self.detail_box.setVisible(True)
+                for row in detail_rows:
+                    row = row if isinstance(row, dict) else {}
+                    self.detail_layout.addWidget(make_label(
+                        row.get("text", ""), 11,
+                        detail_colors.get(row.get("state"), p["text_3"]),
+                        wrap=True))
+            else:
+                self.meta_label.setText(data.get("detail", ""))
+                self.meta_label.setStyleSheet(
+                    "color:%s;background:transparent;"
+                    % detail_colors.get(data.get("detail_kind"), p["text_3"]))
+                self.meta_label.setVisible(bool(data.get("detail")))
+                self.detail_box.setVisible(False)
             apply_badge(self.badge, data.get("badge", ""),
                         data.get("badge_kind", "muted"))
             action = data.get("action", "")
@@ -1607,8 +1776,8 @@ def _build_dialog(controller, parent=None):
                              QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addSpacing(2)
             self.default_note = (
-                "模型不随安装包分发；下载后可断网使用，"
-                "也可稍后在「设置 → 本机环境」补下载。")
+                "模型不随安装包分发；可现在下载，或首次转写时自动下载；"
+                "下载后可断网使用。")
             self.note_label = spaced_label(
                 self.default_note, 11, p["text_3"])
             layout.addWidget(self.note_label)
@@ -1617,7 +1786,7 @@ def _build_dialog(controller, parent=None):
         def on_enter(self):
             self._set_note(self.default_note, p["text_3"])
             self.refresh()
-            if self.dialog.controller.download_active():
+            if self.dialog.controller.any_download_active():
                 self.dialog.start_polling()
 
         def _set_note(self, text, color):
@@ -1628,7 +1797,7 @@ def _build_dialog(controller, parent=None):
         def refresh(self):
             self.dialog.controller.load_components()
             self.render()
-            if self.dialog.controller.download_active():
+            if self.dialog.controller.any_download_active():
                 self.dialog.start_polling()
 
         def render(self):
@@ -1656,6 +1825,14 @@ def _build_dialog(controller, parent=None):
                     self.dialog.start_polling()
             elif action == "cancel":
                 self.dialog.controller.cancel_download()
+                self.update_rows()
+            elif action == "local_download":
+                self.dialog.controller.start_local_download()
+                self.update_rows()
+                if self.dialog.controller.local_download_active():
+                    self.dialog.start_polling()
+            elif action == "local_cancel":
+                self.dialog.controller.cancel_local_download()
                 self.update_rows()
             elif action == "recheck":
                 self.refresh()
@@ -1942,12 +2119,15 @@ def _build_dialog(controller, parent=None):
             whisper_ready = by_key["whisper"]["badge"] == "已就绪"
             diar_ready = by_key["diarization"]["badge"] == "已就绪"
             downloaded = int(whisper_ready) + int(diar_ready)
-            diar_badge = by_key["diarization"]["badge"]
-            downloading = diar_badge.startswith("下载中") or diar_badge.startswith("正在取消")
-            skipped = max(0, 2 - downloaded - int(downloading))
+            component_badges = (by_key["whisper"]["badge"],
+                                by_key["diarization"]["badge"])
+            downloading = sum(
+                1 for badge in component_badges
+                if badge.startswith("下载中") or badge.startswith("正在取消"))
+            skipped = max(0, 2 - downloaded - downloading)
             section = "组件 · 已下载 %d / 跳过 %d" % (downloaded, skipped)
             if downloading:
-                section += " / 下载中 1"
+                section += " / 下载中 %d" % downloading
             self.body_layout.addWidget(self._section(section))
             card = self._card()
             layout = card.layout()
@@ -2201,13 +2381,16 @@ def _build_dialog(controller, parent=None):
             self._poll_timer.stop()
 
         def _poll_download(self):
-            if not self.controller.download_active():
+            if not self.controller.any_download_active():
                 self._poll_timer.stop()
                 return
-            self.controller.poll_download()
+            if self.controller.download_active():
+                self.controller.poll_download()
+            if self.controller.local_download_active():
+                self.controller.poll_local_download()
             page = self.pages[STEP_COMPONENTS]
             page.update_rows()
-            if not self.controller.download_active():
+            if not self.controller.any_download_active():
                 self._poll_timer.stop()
 
         # ---------------------------------------------------------- 完成 / 关闭

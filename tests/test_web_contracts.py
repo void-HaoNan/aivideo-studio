@@ -2384,5 +2384,46 @@ class TranslateFeedbackContractTest(unittest.TestCase):
         return self.src[start:end]
 
 
+class EnvironmentAndShutdownCopyContractTest(unittest.TestCase):
+    """环境行三档配色与统一关闭说明的前端静态契约。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = _read_source()
+        with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_environment_rows_have_three_semantic_classes(self):
+        self.assertIn(".env-ok{color:var(--ok)}", self.css)
+        self.assertIn(".env-warn{color:var(--warn-text)}", self.css)
+        self.assertIn(".env-err{color:var(--err)}", self.css)
+        self.assertRegex(self.css, r":root\{[^}]*--warn-text:#8a6500")
+        self.assertRegex(self.css,
+                         r'\[data-theme="dark"\]\{[^}]*--warn-text:#fbbf24')
+
+        block = _function_block(self.src, "function renderEnvironment(env){")
+        self.assertIn("音视频处理组件", block)
+        for forbidden in ("GPL", "LGPL", "is_gpl", "license_hint"):
+            self.assertNotIn(forbidden, block,
+                             "UI 不得展示许可建议：%s" % forbidden)
+
+    def test_both_stop_paths_share_the_same_short_copy(self):
+        unified = ("从右下角托盘退出，或从开始菜单点击「视频信息提取台 停止服务」。"
+                   "关闭浏览器窗口不会停止后台服务。")
+        license_match = re.search(
+            r'id="licenseStopPath"[^>]*>(.*?)</p>', self.html, re.S)
+        extension_match = re.search(
+            r'id="extensionStopPath"[^>]*>(.*?)</p>', self.html, re.S)
+        self.assertIsNotNone(license_match)
+        self.assertIsNotNone(extension_match)
+        self.assertEqual(license_match.group(1).strip(), unified)
+        self.assertEqual(extension_match.group(1).strip(),
+                         "插件配对本机服务。" + unified)
+        self.assertNotIn("AIVideoStudio.exe --stop", self.html)
+        self.assertNotIn("官方停止路径", self.html)
+
+
 if __name__ == "__main__":
     unittest.main()

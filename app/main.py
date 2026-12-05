@@ -204,7 +204,8 @@ def _within_dir(path, root) -> bool:
 
 
 def _is_extension_origin(origin):
-    return bool(re.fullmatch(r"chrome-extension://[a-p]{32}", origin or ""))
+    # Edge 的扩展 Origin 是 extension://，Chrome 是 chrome-extension://，两者都要认。
+    return bool(re.fullmatch(r"(?:chrome-)?extension://[a-p]{32}", origin or ""))
 
 
 def _paired_extension(origin, headers):
@@ -518,8 +519,12 @@ class SecretRedactionMiddleware:
             await self.app(scope, receive, send)
             return
         # /healthz 是启动探测的热路径，正文固定且无密钥；/config.js 必须原样
-        # 把 appToken 交给同源页面。两者都跳过，避免探测时读设置表。
-        if scope.get("path") in ("/healthz", "/config.js"):
+        # 把 appToken 交给同源页面。配对码生成与配对响应是“有意交付的一次性凭据”
+        # （前者只回给持本机令牌的设置页，后者只回给通过一次性码校验的插件），
+        # 通用脱敏会把 token/access_token 字段抹成 ***，导致配对必然失败，故跳过。
+        if scope.get("path") in ("/healthz", "/config.js",
+                                 "/api/settings/extension-token",
+                                 "/api/extension/pair"):
             await self.app(scope, receive, send)
             return
         state = {"mode": "pass", "start": None, "parts": [], "size": 0}
@@ -1077,6 +1082,119 @@ def cancel_diarization_download():
             _DIARIZATION_CANCEL.set()
     return {"ok": True, "cancelled": running,
             "progress": _diarization_progress()}
+
+
+# ------------------------------------------------------------ 本地转写模型下载
+_LOCAL_MODEL_LOCK = threading.Lock()
+# 与说话人模型同一套协作取消：逐文件、逐 1 MB 分片检查，取消后由 model_manager
+# 清理 .incomplete 残留。每次新下载 clear()，避免上次取消影响下一次。
+_LOCAL_MODEL_CANCEL = threading.Event()
+_LOCAL_MODEL_PROGRESS = {
+    "status": "idle",
+    "percent": 0.0,
+    "downloaded_bytes": 0,
+    "total_bytes": 0,
+    "file": "",
+    "files": [],
+    "error": "",
+    # 与说话人模型一致：取消以 failed + cancelled 收尾，兼容只认 done/failed 的
+    # 现有前端；cancelled=true 供新客户端区分“用户取消”和“下载失败”。
+    "cancelled": False,
+    "ready": False,
+    "started_at": "",
+    "finished_at": "",
+}
+
+
+def _local_model_progress():
+    with _LOCAL_MODEL_LOCK:
+        return json.loads(json.dumps(_LOCAL_MODEL_PROGRESS, ensure_ascii=False))
+
+
+def _local_model_ready(models_dir):
+    try:
+        return bool(model_manager.local_transcription_model_status(
+            models_dir)["ready"])
+    except Exception:
+        return False
+
+
+def _run_local_model_download(models_dir):
+    def on_progress(payload):
+        if not isinstance(payload, dict):
+            return
+        with _LOCAL_MODEL_LOCK:
+            _LOCAL_MODEL_PROGRESS["file"] = str(payload.get("file") or "")
+            for key in ("downloaded_bytes", "total_bytes"):
+                value = payload.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    _LOCAL_MODEL_PROGRESS[key] = int(value)
+            percent = payload.get("percent")
+            if isinstance(percent, (int, float)) and not isinstance(percent, bool):
+                _LOCAL_MODEL_PROGRESS["percent"] = round(float(percent), 1)
+
+    try:
+        result = model_manager.download_local_transcription_model(
+            models_dir, on_progress=on_progress,
+            should_stop=_LOCAL_MODEL_CANCEL.is_set)
+    except model_manager.DownloadCancelled:
+        with _LOCAL_MODEL_LOCK:
+            _LOCAL_MODEL_PROGRESS.update(
+                status="failed", error="已取消下载", cancelled=True,
+                ready=_local_model_ready(models_dir), finished_at=db.now())
+        return
+    except Exception as exc:  # noqa: BLE001 - 下载失败写入进度供前端展示
+        with _LOCAL_MODEL_LOCK:
+            _LOCAL_MODEL_PROGRESS.update(
+                status="failed",
+                error=_redact_text(f"{type(exc).__name__}: {str(exc)[:300]}"),
+                ready=_local_model_ready(models_dir), finished_at=db.now())
+        return
+    with _LOCAL_MODEL_LOCK:
+        _LOCAL_MODEL_PROGRESS.update(
+            status="done", percent=100.0,
+            downloaded_bytes=int(result.get("size_bytes")
+                                 or _LOCAL_MODEL_PROGRESS["total_bytes"]),
+            total_bytes=int(result.get("size_bytes")
+                            or _LOCAL_MODEL_PROGRESS["total_bytes"]),
+            files=(result or {}).get("files") or [], error="",
+            ready=_local_model_ready(models_dir), finished_at=db.now())
+
+
+@app.post("/api/models/local/download")
+def download_local_model():
+    """启动本地转写模型（faster-whisper large-v3-turbo）预下载。"""
+    with _LOCAL_MODEL_LOCK:
+        if _LOCAL_MODEL_PROGRESS["status"] == "running":
+            raise HTTPException(409, "本地转写模型正在下载中")
+        _LOCAL_MODEL_CANCEL.clear()
+        _LOCAL_MODEL_PROGRESS.update(
+            status="running", percent=0.0, downloaded_bytes=0,
+            total_bytes=int(model_manager.LOCAL_ASR_MODEL["size_bytes"]),
+            file="", files=[], error="", cancelled=False, ready=False,
+            started_at=db.now(), finished_at="")
+    models_dir = _models_root()
+    thread = threading.Thread(
+        target=_run_local_model_download, args=(models_dir,),
+        name="local-model-download", daemon=True)
+    thread.start()
+    return {"ok": True, "started": True, "progress": _local_model_progress()}
+
+
+@app.get("/api/models/local/progress")
+def local_model_download_progress():
+    return _local_model_progress()
+
+
+@app.post("/api/models/local/cancel")
+def cancel_local_model_download():
+    """协作取消本地转写模型下载；下载线程在下一个分片检查时退出。"""
+    with _LOCAL_MODEL_LOCK:
+        running = _LOCAL_MODEL_PROGRESS["status"] == "running"
+        if running:
+            _LOCAL_MODEL_CANCEL.set()
+    return {"ok": True, "cancelled": running,
+            "progress": _local_model_progress()}
 
 
 # ------------------------------------------------------------------ 热词表 terms.txt

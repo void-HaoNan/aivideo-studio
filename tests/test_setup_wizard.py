@@ -5,6 +5,7 @@
 控制器用例无条件运行。所有下载相关请求都由假 transport 应答，绝不发真实请求。
 """
 import importlib.util
+import inspect
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB_CSS = os.path.join(ROOT, "web", "app.css")
 PACKAGING = os.path.join(ROOT, "packaging")
 for _path in (ROOT, PACKAGING):
     if _path not in sys.path:
@@ -33,6 +35,9 @@ DIARIZATION_PATH = "/api/models/diarization"
 DIARIZATION_DOWNLOAD = "/api/models/diarization/download"
 DIARIZATION_PROGRESS = "/api/models/diarization/progress"
 DIARIZATION_CANCEL = "/api/models/diarization/cancel"
+LOCAL_MODEL_DOWNLOAD = "/api/models/local/download"
+LOCAL_MODEL_PROGRESS = "/api/models/local/progress"
+LOCAL_MODEL_CANCEL = "/api/models/local/cancel"
 
 
 class FakeHttp:
@@ -214,7 +219,64 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertEqual(rows["extension"]["action"], "安装")
         self.assertTrue(rows["extension"]["action_enabled"])
 
-    def test_missing_local_model_is_reported_as_first_use_download(self):
+    def _environment_item(self, environment):
+        http = FakeHttp({("GET", ENVIRONMENT_PATH): [(200, environment)]})
+        controller = self.make(http)
+        self.assertTrue(controller.load_environment())
+        return {row["key"]: row for row in controller.component_items()}["environment"]
+
+    def test_environment_rows_use_three_state_colors(self):
+        ready = self._environment_item(ENV_READY)
+        self.assertEqual({row["label"] for row in ready["detail_rows"]},
+                         {"FFmpeg", "Microsoft Edge", "GPU"})
+        self.assertEqual({row["state"] for row in ready["detail_rows"]}, {"ok"})
+
+        missing = self._environment_item(dict(
+            ENV_READY,
+            ffmpeg={"ok": False, "is_gpl": True,
+                    "license_hint": "GPL 构建（分发需履行 GPL 义务）"},
+            edge={"ok": False},
+            gpu={"cuda_available": False, "recommended_compute": "int8"},
+        ))
+        states = {row["label"]: row["state"] for row in missing["detail_rows"]}
+        self.assertEqual(states,
+                         {"FFmpeg": "warn", "Microsoft Edge": "warn",
+                          "GPU": "warn"},
+                         "未安装/不可用必须是黄色警告，而不是红色错误")
+        joined = missing["detail"] + "".join(
+            row["text"] for row in missing["detail_rows"])
+        for forbidden in ("GPL", "LGPL", "license_hint", "is_gpl"):
+            self.assertNotIn(forbidden, joined,
+                             "向导环境行不得展示 GPL/LGPL 许可建议")
+
+    def test_environment_detection_failure_is_red(self):
+        http = FakeHttp({("GET", ENVIRONMENT_PATH): [(500, {"detail": "boom"})]})
+        controller = self.make(http)
+        self.assertFalse(controller.load_environment())
+        item = {row["key"]: row for row in controller.component_items()}["environment"]
+        self.assertEqual(item["badge_kind"], "err")
+        self.assertEqual(item["detail_kind"], "err")
+        self.assertNotIn("detail_rows", item)
+
+    def test_wizard_warning_color_matches_web_tokens(self):
+        with open(WEB_CSS, encoding="utf-8") as file:
+            css = file.read()
+        self.assertIn("--warn-text:#8a6500", css)
+        self.assertIn("--warn-text:#fbbf24", css)
+        self.assertEqual(setup_wizard.LIGHT_THEME["warn_text"], "#8a6500")
+        self.assertEqual(setup_wizard.DARK_THEME["warn_text"], "#fbbf24")
+        source = inspect.getsource(setup_wizard)
+        self.assertIn('"warn": p["warn_text"]', source,
+                      "向导环境行必须使用与 web 相同的黄色令牌")
+        self.assertIn('data.get("detail_rows")', source,
+                      "向导组件行必须按行渲染环境状态色")
+        block = inspect.getsource(
+            setup_wizard.WizardController._environment_component_item)
+        for forbidden in ("license_hint", "is_gpl", "GPL", "LGPL"):
+            self.assertNotIn(forbidden, block,
+                             "向导环境行不得读取许可建议字段：%s" % forbidden)
+
+    def test_missing_local_model_offers_manual_download(self):
         http = FakeHttp({
             ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS)],
             ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
@@ -223,8 +285,12 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         controller.load_components()
         whisper = {row["key"]: row for row in controller.component_items()}["whisper"]
         self.assertEqual(whisper["badge"], "未下载")
-        self.assertFalse(whisper["action_enabled"])
-        self.assertIn("自动下载", whisper["detail"])
+        self.assertTrue(whisper["action_enabled"])
+        self.assertEqual(whisper["action"], "下载")
+        self.assertEqual(whisper["action_id"], "local_download")
+        self.assertIn("可现在下载", whisper["detail"])
+        self.assertIn("首次转写时自动下载", whisper["detail"])
+        self.assertNotIn("首次转写时自动下载（需联网）", whisper["detail"])
 
     def test_component_items_survive_detection_failure(self):
         controller = self.make(FakeHttp({
@@ -507,6 +573,133 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         controller = self.make(http)
         self.assertFalse(controller.cancel_download())
         self.assertEqual(controller.download_state["status"], "idle")
+
+    # ---------------------------------------------------------------- 本地转写模型
+    def test_local_model_download_state_machine(self):
+        http = FakeHttp({
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS), (200, ENV_READY)],
+            ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(200, {
+                "ok": True, "started": True,
+                "progress": {"status": "running", "percent": 0.0}})],
+            ("GET", LOCAL_MODEL_PROGRESS): [
+                (200, {"status": "idle"}),
+                (200, {"status": "running", "percent": 45.0,
+                       "downloaded_bytes": 729_000_000,
+                       "total_bytes": 1_620_000_000,
+                       "file": "model.bin"}),
+                (200, {"status": "done", "percent": 100.0, "ready": True}),
+            ],
+        })
+        controller = self.make(http)
+        controller.load_components()
+        self.assertTrue(controller.start_local_download())
+        self.assertTrue(controller.local_download_active())
+        self.assertTrue(controller.any_download_active())
+        post = http.calls[-1]
+        self.assertEqual(post["method"], "POST")
+        self.assertEqual(post["url"], BASE + LOCAL_MODEL_DOWNLOAD)
+        self.assertEqual(post["payload"], {})
+
+        state = controller.poll_local_download()
+        self.assertEqual(state["status"], "running")
+        whisper = {row["key"]: row for row in controller.component_items()}["whisper"]
+        self.assertEqual(whisper["badge"], "下载中 45%")
+        self.assertEqual(whisper["action"], "取消")
+        self.assertEqual(whisper["action_id"], "local_cancel")
+        self.assertAlmostEqual(whisper["progress"], 45.0)
+        self.assertIn("/", whisper["progress_detail"])
+
+        state = controller.poll_local_download()
+        self.assertEqual(state["status"], "done")
+        self.assertFalse(controller.local_download_active())
+        whisper = {row["key"]: row for row in controller.component_items()}["whisper"]
+        self.assertEqual(whisper["badge"], "已就绪")
+        self.assertEqual(whisper["action"], "已下载")
+        self.assertFalse(whisper["action_enabled"])
+
+    def test_local_model_download_failure_is_retryable(self):
+        http = FakeHttp({
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS)],
+            ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
+            ("POST", LOCAL_MODEL_DOWNLOAD): [
+                (500, {"detail": "hf down"}),
+                (200, {"ok": True, "progress": {"status": "running"}}),
+            ],
+        })
+        controller = self.make(http)
+        controller.load_components()
+        self.assertFalse(controller.start_local_download())
+        self.assertEqual(controller.local_download_state["status"], "failed")
+        whisper = {row["key"]: row for row in controller.component_items()}["whisper"]
+        self.assertEqual(whisper["badge"], "下载失败")
+        self.assertEqual(whisper["action"], "重试")
+        self.assertTrue(whisper["action_enabled"])
+        self.assertIn("500", controller.local_download_state["error"])
+        self.assertTrue(controller.start_local_download())
+        self.assertTrue(controller.local_download_active())
+
+    def test_cancel_local_download_marks_cancelling_then_cancelled(self):
+        http = FakeHttp({
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(200, {
+                "ok": True, "progress": {"status": "running"}})],
+            ("POST", LOCAL_MODEL_CANCEL): [(200, {
+                "ok": True, "cancelled": True,
+                "progress": {"status": "running", "percent": 20.0}})],
+            ("GET", LOCAL_MODEL_PROGRESS): [(200, {
+                "status": "failed", "cancelled": True,
+                "percent": 20.0, "error": "已取消下载"})],
+        })
+        controller = self.make(http)
+        controller.start_local_download()
+        self.assertTrue(controller.cancel_local_download())
+        self.assertEqual(controller.local_download_state["status"], "cancelling")
+        self.assertEqual(http.calls[-1]["url"], BASE + LOCAL_MODEL_CANCEL)
+        state = controller.poll_local_download()
+        self.assertEqual(state["status"], "cancelled")
+        self.assertFalse(controller.local_download_active())
+        whisper = {row["key"]: row for row in controller.component_items()}["whisper"]
+        self.assertEqual(whisper["badge"], "已取消")
+        self.assertEqual(whisper["action"], "下载")
+
+    def test_local_progress_409_takes_over_running_download(self):
+        http = FakeHttp({
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(409, {"detail": "正在下载中"})],
+        })
+        controller = self.make(http)
+        self.assertTrue(controller.start_local_download())
+        self.assertEqual(controller.local_download_state["status"], "running")
+        self.assertTrue(controller.local_download_active())
+
+    def test_load_components_adopts_running_local_download(self):
+        http = FakeHttp({
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS)],
+            ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
+            ("GET", LOCAL_MODEL_PROGRESS): [(200, {
+                "status": "running", "percent": 30.0,
+                "downloaded_bytes": 486_000_000,
+                "total_bytes": 1_620_000_000})],
+        })
+        controller = self.make(http)
+        controller.load_components()
+        self.assertTrue(controller.local_download_active())
+        whisper = {row["key"]: row for row in controller.component_items()}["whisper"]
+        self.assertEqual(whisper["badge"], "下载中 30%")
+        self.assertEqual(whisper["action"], "取消")
+
+    def test_diarization_and_local_download_track_separately(self):
+        http = FakeHttp({
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(200, {
+                "ok": True, "progress": {"status": "running"}})],
+            ("POST", LOCAL_MODEL_CANCEL): [(200, {"ok": True, "cancelled": True})],
+        })
+        controller = self.make(http)
+        controller.start_local_download()
+        self.assertTrue(controller.local_download_active())
+        self.assertFalse(controller.download_active())
+        self.assertTrue(controller.any_download_active())
+        self.assertTrue(controller.cancel_local_download())
+        self.assertTrue(controller.local_download_active())   # 等待轮询收尾
 
     # ---------------------------------------------------------------- 偏好暂存
     def test_preferences_default_to_settings_and_skip_writes_nothing(self):
@@ -1139,6 +1332,110 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
             label.text() for label in page.findChildren(self.QtWidgets.QLabel))
         self.assertIn("浏览器插件", summary)
         self.assertIn("已安装", summary)
+
+    def test_local_model_row_downloads_with_progress_and_cancels(self):
+        http = FakeHttp(self.base_responses({
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS), (200, ENV_READY)],
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(200, {
+                "ok": True, "progress": {"status": "running"}})],
+            ("POST", LOCAL_MODEL_CANCEL): [(200, {"ok": True, "cancelled": True})],
+            ("GET", LOCAL_MODEL_PROGRESS): [
+                (200, {"status": "idle"}),
+                (200, {"status": "failed", "cancelled": True, "percent": 20.0,
+                       "error": "已取消下载"}),
+            ],
+        }))
+        controller = setup_wizard.WizardController(BASE, TOKEN, http=http)
+        controller.load_settings()
+        dialog = setup_wizard._build_dialog(controller)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = page.rows[0]
+        self.assertEqual(row.data["key"], "whisper")
+        self.assertEqual(row.badge_text(), "未下载")
+        self.assertEqual(row.action_button.text(), "下载")
+        self.assertTrue(row.action_button.isEnabled())
+        self.assertEqual((row.action_button.width(),
+                          row.action_button.height()), (96, 32))
+
+        row.action_button.click()
+        self.assertTrue(controller.local_download_active())
+        self.app.processEvents()
+        self.assertEqual(row.badge_text(), "下载中 0%")
+        self.assertEqual(row.action_button.text(), "取消")
+        self.assertTrue(row.progress.isVisible())
+
+        dialog._poll_download()
+        self.assertEqual(row.badge_text(), "已取消")
+        self.assertEqual(row.action_button.text(), "下载")
+        self.assertFalse(controller.local_download_active())
+
+    def test_local_model_row_shows_ready_after_download(self):
+        http = FakeHttp(self.base_responses({
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS), (200, ENV_READY)],
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(200, {
+                "ok": True, "progress": {"status": "running"}})],
+            ("GET", LOCAL_MODEL_PROGRESS): [
+                (200, {"status": "idle"}),
+                (200, {"status": "running", "percent": 45.0,
+                       "downloaded_bytes": 729_000_000,
+                       "total_bytes": 1_620_000_000}),
+                (200, {"status": "done", "percent": 100.0, "ready": True}),
+            ],
+        }))
+        controller = setup_wizard.WizardController(BASE, TOKEN, http=http)
+        controller.load_settings()
+        dialog = setup_wizard._build_dialog(controller)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = page.rows[0]
+        row.action_button.click()
+        dialog._poll_download()
+        self.assertEqual(row.badge_text(), "下载中 45%")
+        self.assertAlmostEqual(row.progress._percent, 45.0, places=1)
+        dialog._poll_download()
+        self.assertEqual(row.badge_text(), "已就绪")
+        self.assertEqual(row.action_button.text(), "已下载")
+        self.assertFalse(row.action_button.isEnabled())
+        self.assertFalse(row.progress.isVisible())
+
+    def test_finish_summary_counts_local_model_download(self):
+        http = FakeHttp(self.base_responses({
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS), (200, ENV_READY)],
+            ("POST", LOCAL_MODEL_DOWNLOAD): [(200, {
+                "ok": True, "progress": {"status": "running"}})],
+            ("GET", LOCAL_MODEL_PROGRESS): [
+                (200, {"status": "idle"}),
+                (200, {"status": "done", "percent": 100.0, "ready": True}),
+            ],
+            ("PUT", SETTINGS_PATH): [(200, {"ok": True})],
+            ("POST", SETUP_PATH): [(200, {"ok": True})],
+        }))
+        controller = setup_wizard.WizardController(BASE, TOKEN, http=http)
+        controller.load_settings()
+        dialog = setup_wizard._build_dialog(controller)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        page.rows[0].action_button.click()
+        dialog._poll_download()
+        dialog.next()
+        dialog.next()
+        dialog.next()
+        page = dialog.currentPage()
+        self.assertEqual(dialog.currentId(), setup_wizard.STEP_FINISH)
+        summary = " ".join(
+            label.text() for label in page.findChildren(self.QtWidgets.QLabel))
+        self.assertIn("已下载 1 / 跳过 1", summary)
+        self.assertIn("本地转写模型", summary)
 
     def test_cancel_download_updates_row_to_cancelled(self):
         http = FakeHttp(self.base_responses({

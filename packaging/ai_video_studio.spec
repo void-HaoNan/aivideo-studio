@@ -90,6 +90,14 @@ for source, destination in DATA_SPECS:
     if source_path.exists():
         datas.append((str(source_path), destination))
 
+# faster-whisper 随包 VAD 模型（silero_vad_v6.onnx）是包数据而非代码：
+# hiddenimports 只收 .py，缺它时本地转写必然 ONNX NO_SUCHFILE 失败。
+_fw_spec = importlib.util.find_spec("faster_whisper")
+if _fw_spec and _fw_spec.submodule_search_locations:
+    _fw_assets = Path(list(_fw_spec.submodule_search_locations)[0]) / "assets"
+    if _fw_assets.is_dir():
+        datas.append((str(_fw_assets), os.path.join("faster_whisper", "assets")))
+
 # GPL/LGPL 源码获取说明是发布物的一部分：默认缺失即终止构建（发布门禁同样
 # 默认要求）；仅本地开发构建可显式设置 AIVIDEO_REQUIRE_SOURCE_OFFER=0 跳过，
 # 并会打印“非发布构建”警告。

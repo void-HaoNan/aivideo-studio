@@ -525,7 +525,7 @@ def _add_terms(sub):
 
 
 def _add_models(sub):
-    models = _group(sub, "models", "说话人分离模型")
+    models = _group(sub, "models", "本地模型（转写 / 说话人分离）")
     msub = models.add_subparsers(dest="models_command", metavar="ACTION")
     msub.required = True
     _leaf(msub, "status", "模型状态 GET /api/models/diarization",
@@ -539,6 +539,16 @@ def _add_models(sub):
                           help="确认已阅读模型许可证")
     _add_yes_flag(download, help_text=(
         "确认下载大模型文件并消耗带宽；缺少时退出码 5"))
+    local_download = _leaf(
+        msub, "local-download",
+        "预下载本地转写模型（约 1.6 GB，必须 --yes）",
+        cmd_models_local_download)
+    _add_yes_flag(local_download, help_text=(
+        "确认下载约 1.6 GB 的本地转写模型并消耗带宽；缺少时退出码 5"))
+    _leaf(msub, "local-progress", "本地转写模型下载进度 "
+          "GET /api/models/local/progress", cmd_models_local_progress)
+    _leaf(msub, "local-cancel", "取消本地转写模型下载 "
+          "POST /api/models/local/cancel", cmd_models_local_cancel)
 
 
 def _add_setup_wizard(sub):
@@ -1406,6 +1416,20 @@ def cmd_models_download(args, ctx):
     return ctx.client().json(
         "POST", "/api/models/diarization/download",
         body={"consent_accepted": True})
+
+
+def cmd_models_local_download(args, ctx):
+    _require_yes(args, "models local-download",
+                 "会下载约 1.6 GB 的本地转写模型并消耗带宽与磁盘空间。")
+    return ctx.client().json("POST", "/api/models/local/download", body={})
+
+
+def cmd_models_local_progress(args, ctx):
+    return ctx.client().json("GET", "/api/models/local/progress")
+
+
+def cmd_models_local_cancel(args, ctx):
+    return ctx.client().json("POST", "/api/models/local/cancel", body={})
 
 
 def cmd_wizard_status(args, ctx):

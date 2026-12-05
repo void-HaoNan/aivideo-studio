@@ -142,12 +142,18 @@ REVIEW_HARNESS = V2_HARNESS.replace(
 assert "Object.assign(globalThis.__v2scenarios" in REVIEW_HARNESS
 
 
+UNIFIED_STOP_TEXT = (
+    "从右下角托盘退出，或从开始菜单点击「视频信息提取台 停止服务」。"
+    "关闭浏览器窗口不会停止后台服务。"
+)
+
+
 class StopPathContractTest(unittest.TestCase):
     def _paragraph(self, element_id):
         match = re.search(
             r'<p[^>]*id="%s"[^>]*>(.*?)</p>' % element_id, HTML, re.S)
         self.assertIsNotNone(match, "缺少停止路径说明：#%s" % element_id)
-        return match.group(0), re.sub(r"<[^>]+>", "", match.group(1))
+        return match.group(0), re.sub(r"<[^>]+>", "", match.group(1)).strip()
 
     def test_license_and_extension_sections_state_official_stop_paths(self):
         start = HTML.index('id="settingsSection-account"')
@@ -159,14 +165,12 @@ class StopPathContractTest(unittest.TestCase):
 
         license_block, license_text = self._paragraph("licenseStopPath")
         extension_block, extension_text = self._paragraph("extensionStopPath")
-        for block, text, label in (
-                (license_block, license_text, "授权/赞助区"),
-                (extension_block, extension_text, "插件配对区")):
-            self.assertIn("开始菜单", text, "%s应说明开始菜单停止入口" % label)
-            self.assertIn("视频信息提取台 停止服务", text,
-                          "%s应给出开始菜单中的正式名称" % label)
-            self.assertIn("AIVideoStudio.exe --stop", text,
-                          "%s应给出命令行正式停止方式" % label)
+        self.assertEqual(license_text, UNIFIED_STOP_TEXT,
+                         "授权/赞助区必须使用统一停止说明")
+        self.assertEqual(extension_text, "插件配对本机服务。" + UNIFIED_STOP_TEXT,
+                         "插件配对区保留配对说明并复用统一停止说明")
+        for block, label in ((license_block, "授权/赞助区"),
+                             (extension_block, "插件配对区")):
             self.assertNotIn("<button", block,
                              "%s不得放置无法执行的停止按钮" % label)
         self.assertLess(account.index('id="licenseStopPath"'),
@@ -189,6 +193,61 @@ class StopPathContractTest(unittest.TestCase):
             "商业授权说明与停止路径应合并进可折叠区")
         self.assertIn("具体条款以授权合同为准", before_gate)
         self.assertNotIn("价格单独沟通", before_gate)
+
+    def test_unified_copy_replaces_cli_and_duplicate_stop_hints(self):
+        self.assertEqual(HTML.count("关闭浏览器窗口不会停止后台服务。"), 2,
+                         "两个停止说明都应只包含一次关闭浏览器提示")
+        for source, name in ((HTML, "index.html"), (JS, "app.js")):
+            self.assertNotIn("官方停止路径", source,
+                             "%s 不应再出现旧停止标题" % name)
+            self.assertNotIn("AIVideoStudio.exe --stop", source,
+                             "%s 的界面文案不应再给出命令行停止方式" % name)
+            self.assertNotIn("界面不提供网页内停止按钮", source,
+                             "%s 不应再出现旧停止入口说明" % name)
+
+
+class EnvironmentReadabilityContractTest(unittest.TestCase):
+    """环境行用绿/黄/红三档着色，且 UI 不再出现 GPL 许可建议。"""
+
+    @classmethod
+    def setUpClass(cls):
+        start = JS.index("function renderEnvironment(env){")
+        end = JS.index("\n}\nfunction renderStorage", start) + 3
+        cls.render_block = JS[start:end]
+
+    @staticmethod
+    def _rule_body(css, selector):
+        match = re.search(
+            r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+        if not match:
+            raise AssertionError("缺少规则 %s" % selector)
+        return match.group(1)
+
+    def test_environment_classes_map_to_three_semantic_colors(self):
+        self.assertIn(".env-ok{color:var(--ok)}", CSS)
+        self.assertIn(".env-warn{color:var(--warn-text)}", CSS)
+        self.assertIn(".env-err{color:var(--err)}", CSS)
+        root = self._rule_body(CSS, ":root")
+        dark = self._rule_body(CSS, '[data-theme="dark"]')
+        self.assertIn("--warn-text:#8a6500", root,
+                      "浅色主题的警告文字必须使用可读的黄色令牌")
+        self.assertIn("--warn-text:#fbbf24", dark,
+                      "深色主题的警告文字必须使用可读的黄色令牌")
+
+    def test_ffmpeg_row_keeps_only_a_neutral_component_note(self):
+        self.assertIn('" · 音视频处理组件"', self.render_block,
+                      "ffmpeg 行应统一显示中性的组件说明")
+        for forbidden in ("GPL", "LGPL", "is_gpl", "license_hint"):
+            self.assertNotIn(forbidden, self.render_block,
+                             "环境行不应再展示 GPL/LGPL 许可建议：%s" % forbidden)
+
+    def test_missing_components_are_warnings_not_errors(self):
+        self.assertIn('item.ok?"env-ok":"env-warn"', self.render_block,
+                      "未安装的可选组件应显示黄色警告而非红色错误")
+        self.assertIn('ffmpeg.ok?"env-ok":"env-warn"', self.render_block,
+                      "缺少 ffmpeg 属于未安装警告，不应标红")
+        self.assertIn('diaCorrupt?"env-err":"env-warn"', self.render_block,
+                      "只有校验失败等真实错误才标红")
 
 
 @unittest.skipUnless(NODE, "需要本机 Node.js 才能执行前端行为测试")

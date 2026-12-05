@@ -4,7 +4,7 @@ description: >-
   操作本机「视频信息提取台」(AIVideoStudio, FastAPI + 原生 web 前端 + Windows 桌面壳) 的唯一受支持入口。
   当用户要导入/解析视频链接或本地媒体、查看任务与时间线、提取字幕/画面文字/画面语义/说话人、
   生成或读取摘要、字幕翻译、视频追问、全文搜索、导出 Markdown/SRT/VTT/TXT、修改设置、
-  管理说话人分离模型、检查服务/环境/存储状态时使用。
+  管理说话人分离模型、预下载本地转写模型、检查服务/环境/存储状态时使用。
   触发词：视频信息提取台、AIVideoStudio、aivideo-cli、视频提取、字幕提取、视频总结、导出字幕、OCR 视频、说话人分离。
 ---
 
@@ -53,7 +53,7 @@ cd <仓库根>
 
 ## 硬规则（违反即失败）
 
-1. **破坏性或写入型操作先征得同意**：`videos delete`、`videos reprocess`、`videos continue`、`videos qa clear`（别名 `videos clear`）、`videos speaker clear`、`storage cleanup`、`settings set`、`terms set`、`terms add`、`models download`。先向用户复述影响（会删除/重建/覆盖/清空哪些数据、写入哪些设置或文件），得到明确同意后才加 `--yes`。
+1. **破坏性或写入型操作先征得同意**：`videos delete`、`videos reprocess`、`videos continue`、`videos qa clear`（别名 `videos clear`）、`videos speaker clear`、`storage cleanup`、`settings set`、`terms set`、`terms add`、`models download`、`models local-download`。先向用户复述影响（会删除/重建/覆盖/清空哪些数据、写入哪些设置或文件），得到明确同意后才加 `--yes`。
 2. **付费或联网操作先告知计费**：`videos summarize`、`videos qa ask`（别名 `videos ask`）、`videos translate run`、`videos entity-links refresh`、`settings test`、`settings test-search`、`settings test-asr`、`settings test-vision`。先说明会调用云端大模型或搜索服务、可能产生费用，得到明确同意后才加 `--yes-cost`。只读命令（`videos summary`、`videos translate get`、`videos entity-links get`）不需要。
 3. **提交默认 dry-run**：`videos add` / `videos batch` 缺 `--yes` 时只调用 `POST /api/parse` 预览并输出 `dry_run: true`，退出码 0，不创建任务；`upload` 缺 `--yes` 只在本地校验文件，不发请求。真正执行需 `--yes`，并须提前告知：全局 `auto_summarize_enabled` 默认开启，add/batch 完成后会自动调用付费摘要。
 4. **退出码 4 = 超长视频待确认**：`videos add` / `videos continue` / `videos batch` 命中 `awaiting_confirm` 时，stderr 含 `task_id` / `task_ids` 和提示「视频超长，需人工确认后执行 videos continue <id> --yes」。这是用户的决定，把任务与影响转交用户；**绝不**自动执行 continue。长视频也可能在异步下载后才进入该状态，需用 `videos watch` / `videos get` 观察。
@@ -119,9 +119,11 @@ aivideo-cli info
 aivideo-cli environment
 aivideo-cli storage show
 aivideo-cli models status
+aivideo-cli models local-progress
 ```
 
 `environment` 检查 ffmpeg / ffprobe / curl / yt-dlp / Edge / GPU / Whisper 模型 / 说话人模型 / 路径，全部离线。
+本地转写模型（faster-whisper large-v3-turbo，约 1.6 GB）可提前下载避免首个任务等待：征得用户同意后执行 `aivideo-cli models local-download --yes`，用 `models local-progress` 查看进度；`models local-cancel` 可协作取消。
 `storage show` 给出各类占用与 `reclaimable_bytes`；清理前先展示给用户并征得同意，再 `storage cleanup --yes`。
 
 ### 5. 停止服务（需用户确认）

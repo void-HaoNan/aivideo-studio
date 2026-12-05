@@ -614,6 +614,16 @@ class PyInstallerSpecTest(unittest.TestCase):
         icons = os.path.join(extension, "icons")
         self.assertTrue(os.path.isfile(os.path.join(icons, "brand-16.png")))
 
+    def test_spec_bundles_faster_whisper_vad_assets(self):
+        """VAD 模型是包数据：缺它冻结版本地转写必然 ONNX NO_SUCHFILE。"""
+        self.assertIn('find_spec("faster_whisper")', self.source)
+        self.assertIn('os.path.join("faster_whisper", "assets")', self.source)
+        spec = importlib.util.find_spec("faster_whisper")
+        if spec and spec.submodule_search_locations:
+            assets = Path(list(spec.submodule_search_locations)[0]) / "assets"
+            self.assertTrue((assets / "silero_vad_v6.onnx").is_file(),
+                            "venv 内 faster_whisper/assets 缺失")
+
     def test_spec_uses_compliance_hook_and_cpu_only_switch(self):
         for token in ("cf.compliance_excludes", "cf.filter_binaries",
                       "cf.filter_datas", "cf.cpu_only_enabled",

@@ -7,6 +7,7 @@
   --bg:#eef1f6; --surface:#ffffff; --surface-2:#f4f6f9; --line:#e3e7ee;
   --text:#1b1f24; --text-2:#5b6472; --text-3:#8a93a0;
   --ok:#146c43; --ok-bg:#e8f5ee; --warn:#b45309; --warn-bg:#fff7ed; --err:#b42318; --err-bg:#fdecea;
+  --warn-text:#8a6500;                 /* 警告文字：偏黄的琥珀色，与橙色 --warn 区分，白底对比度 ≥ 4.5:1 */
   /* 玻璃拟态分层令牌（仅主程序使用，不与插件弹窗共享）：
      L0 彩色光斑背景 → L1 导航 glass-nav（最透）→ L2 面板 glass-panel → L3 卡片/控件 glass-card（面板内叠层，不二次模糊）
      → L4 弹层 glass-pop（最实、最强模糊）。--glass-solid 保留给输入、按钮与常驻操作条等旧引用。
@@ -43,6 +44,7 @@
   --bg:#0d1117; --surface:#161b22; --surface-2:#1c232d; --line:#2a323e;
   --text:#e7eaee; --text-2:#a7b0bc; --text-3:#7b8492;
   --ok:#4ade80; --ok-bg:#16301f; --warn:#fbbf24; --warn-bg:#2e2414; --err:#f87171; --err-bg:#33201f;
+  --warn-text:#fbbf24;
   color-scheme:dark;                    /* 原生控件（下拉面板、滚动条、复选框）跟随暗色 */
   --glass-nav:rgba(22,27,34,.50); --glass-panel:rgba(22,27,34,.60);
   --glass-card:rgba(255,255,255,.06); --glass-card-2:rgba(255,255,255,.035);
@@ -865,7 +867,7 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 .env-row .k{color:var(--text-3);flex:none;min-width:76px}
 .env-row .v{min-width:0;overflow-wrap:anywhere}
 .env-ok{color:var(--ok)}
-.env-warn{color:var(--warn)}
+.env-warn{color:var(--warn-text)}
 .env-err{color:var(--err)}
 .dia-box{display:flex;flex-direction:column;gap:var(--s2);padding-top:var(--s2);border-top:1px dashed var(--line)}
 .dia-box[hidden]{display:none}

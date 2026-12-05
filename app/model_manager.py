@@ -9,8 +9,9 @@
   下载与使用已有文件前都校验，未通过校验的文件绝不落到最终路径或被使用；
 - 流式写入 ``.part``，校验/取消/失败都不会留下半截成品。
 
-本模块不做任何隐式联网：只有显式调用 ``download_diarization_models`` 才会
-发起下载。``WhisperDownloadTracker`` 只读取本地缓存目录的字节数。
+本模块不做任何隐式联网：只有显式调用 ``download_diarization_models`` 或
+``download_local_transcription_model`` 才会发起下载。``WhisperDownloadTracker``
+与 ``local_transcription_model_status`` 只读取本地缓存目录。
 """
 import hashlib
 import os
@@ -63,6 +64,28 @@ DIARIZATION_CATALOG = {
         "sha256": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
         "size_bytes": 28_300_000,
     },
+}
+
+# 本地字幕转写模型：faster-whisper 的 HF 缓存布局，供首次向导主动预下载。
+# 文件清单来自仓库 mobiuslabsgmbh/faster-whisper-large-v3-turbo 的
+# commit 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf（逐文件累计 1.62 GB）。
+# 只做缓存填充，不做 SHA 校验：下载后仍由 faster-whisper/HF 缓存本身校验 etag。
+LOCAL_ASR_MODEL_FILES = (
+    ("config.json", 2_263),
+    ("model.bin", 1_617_884_929),
+    ("preprocessor_config.json", 340),
+    ("tokenizer.json", 2_710_337),
+    ("vocabulary.json", 1_068_114),
+)
+LOCAL_ASR_MODEL = {
+    "key": "large-v3-turbo",
+    "repo_id": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+    "source": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "license": "MIT",
+    "license_url": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "files": LOCAL_ASR_MODEL_FILES,
+    "size_bytes": sum(size for _name, size in LOCAL_ASR_MODEL_FILES),
 }
 
 # faster-whisper 首次运行从 HF 缓存下载时的近似成品大小，仅用于百分比展示。
@@ -326,6 +349,158 @@ def download_diarization_models(models_dir, on_progress=None, should_stop=None,
         raise
     _write_license_notice(target_dir, catalog)
     return results
+
+
+def _dir_bytes(path):
+    total = 0
+    for dirpath, _dirs, files in os.walk(path):
+        for filename in files:
+            try:
+                total += os.path.getsize(os.path.join(dirpath, filename))
+            except OSError:
+                pass
+    return total
+
+
+def local_model_cache_dir(models_dir, repo_id=None):
+    """HF 缓存里该仓库的目录：``models--<org>--<name>``。"""
+    repo_id = str(repo_id or LOCAL_ASR_MODEL["repo_id"])
+    return os.path.join(os.fspath(models_dir),
+                        "models--" + repo_id.replace("/", "--"))
+
+
+def local_transcription_model_status(models_dir, repo_id=None):
+    """只读 HF 缓存判定本地转写模型是否就绪（不联网）。
+
+    就绪口径与 ``env_check._whisper_models`` 一致：任一 snapshot 下存在
+    ``model.bin`` 即视为完整缓存。``path`` 指向该 snapshot；未就绪时为空。
+    """
+    cache_dir = local_model_cache_dir(models_dir, repo_id)
+    snapshots = os.path.join(cache_dir, "snapshots")
+    try:
+        names = sorted(os.listdir(snapshots))
+    except OSError:
+        names = []
+    ready_path = ""
+    for name in names:
+        candidate = os.path.join(snapshots, name)
+        try:
+            if os.path.isfile(os.path.join(candidate, "model.bin")):
+                ready_path = candidate
+                break
+        except OSError:
+            continue
+    return {
+        "repo_id": str(repo_id or LOCAL_ASR_MODEL["repo_id"]),
+        "cache_dir": cache_dir,
+        "ready": bool(ready_path),
+        "path": ready_path,
+        "size_bytes": _dir_bytes(cache_dir),
+    }
+
+
+def _cleanup_incomplete(cache_dir):
+    """删除取消/失败后残留的 ``*.incomplete``，下次下载从头续传不混入半截文件。"""
+    if not os.path.isdir(cache_dir):
+        return []
+    removed = []
+    for dirpath, _dirs, files in os.walk(cache_dir):
+        for filename in files:
+            if not filename.endswith(".incomplete"):
+                continue
+            path = os.path.join(dirpath, filename)
+            try:
+                os.remove(path)
+                removed.append(path)
+            except OSError:
+                pass
+    return removed
+
+
+def _byte_progress_tqdm(filename, on_bytes, should_stop):
+    """给 hf_hub_download 的自定义 tqdm：按字节累计并在分片间检查取消。"""
+    try:
+        from tqdm import tqdm as _tqdm
+    except Exception:      # tqdm 随 huggingface_hub 安装；缺失时退化为文件级进度
+        return None
+
+    class _ByteProgressTqdm(_tqdm):
+        def update(self, n=1):
+            if callable(should_stop) and should_stop():
+                raise DownloadCancelled(f"已取消下载 {filename}")
+            result = super().update(n)
+            try:
+                on_bytes(int(getattr(self, "n", 0) or 0))
+            except Exception:
+                pass
+            return result
+
+    return _ByteProgressTqdm
+
+
+def download_local_transcription_model(models_dir, on_progress=None,
+                                       should_stop=None, timeout=60,
+                                       repo_id=None, revision=None):
+    """把本地转写模型逐文件下载进 HF 缓存（``<models_dir>`` 根目录）。
+
+    进度按字节累积：``{file, downloaded_bytes, total_bytes, percent}``。
+    每个分片前检查 ``should_stop``，取消时抛 ``DownloadCancelled``；取消或
+    失败都会清理 ``*.incomplete`` 残留，已完成的缓存文件保留可复用。
+    返回 ``{repo_id, revision, cache_dir, size_bytes, files}``。
+    """
+    try:
+        import huggingface_hub
+    except Exception as exc:      # 打包环境缺依赖时给出可读错误
+        raise ModelDownloadError(f"缺少 huggingface_hub，无法下载本地转写模型：{exc}")
+    repo_id = str(repo_id or LOCAL_ASR_MODEL["repo_id"])
+    revision = str(revision or LOCAL_ASR_MODEL["revision"])
+    files = tuple(LOCAL_ASR_MODEL["files"])
+    total = sum(int(size) for _name, size in files)
+    cache_dir = local_model_cache_dir(models_dir, repo_id)
+    os.makedirs(models_dir, exist_ok=True)
+    state = {"completed": 0}
+    results = []
+
+    def _stop_check():
+        if callable(should_stop) and should_stop():
+            raise DownloadCancelled("已取消下载本地转写模型")
+
+    def _report(filename, current=0):
+        downloaded = min(total, state["completed"] + max(0, int(current)))
+        percent = round(downloaded * 100.0 / total, 1) if total > 0 else 0.0
+        _emit(on_progress, {"file": filename,
+                            "downloaded_bytes": downloaded,
+                            "total_bytes": total,
+                            "percent": min(100.0, percent)})
+
+    try:
+        _stop_check()
+        for name, expected in files:
+            _stop_check()
+            tqdm_class = _byte_progress_tqdm(
+                name, lambda value, name=name: _report(name, value), should_stop)
+            kwargs = {"repo_id": repo_id, "filename": name,
+                      "revision": revision, "cache_dir": os.fspath(models_dir),
+                      "etag_timeout": max(1.0, float(timeout or 60))}
+            if tqdm_class is not None:
+                kwargs["tqdm_class"] = tqdm_class
+            path = huggingface_hub.hf_hub_download(**kwargs)
+            _stop_check()
+            state["completed"] += int(expected)
+            _report(name, 0)
+            try:
+                actual = os.path.getsize(path)
+            except OSError:
+                actual = int(expected)
+            results.append({"file": name, "path": os.fspath(path),
+                            "bytes": actual})
+    except BaseException:
+        # 取消/失败/中断都不留半截文件；已完整的文件仍在缓存中可复用。
+        _cleanup_incomplete(cache_dir)
+        raise
+    _report(files[-1][0] if files else "", 0)
+    return {"repo_id": repo_id, "revision": revision, "cache_dir": cache_dir,
+            "size_bytes": total, "files": results}
 
 
 def _scan_cache_bytes(models_dir):

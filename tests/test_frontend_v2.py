@@ -482,6 +482,10 @@ globalThis.__v2scenarios = {
     await v2flush();
     return {
       envText,
+      envRows: Object.fromEntries(v2all('#envStatus .env-row').map(row => [
+        row.querySelector('.k').textContent,
+        row.querySelector('.v').className
+      ])),
       storageText,
       diaVisible,
       diaHint,
@@ -490,6 +494,19 @@ globalThis.__v2scenarios = {
       downloadBody: v2body('POST', '/api/models/diarization/download'),
       progressText: v2q('#diaProgressText').textContent,
       progressWidth: v2q('#diaProgressBar').style.width
+    };
+  },
+
+  async v2_env_row_states() {
+    await v2flush();
+    v2q('#settingsBtn').onclick();
+    await v2flush(120);
+    return {
+      text: v2q('#envStatus').textContent,
+      rows: Object.fromEntries(v2all('#envStatus .env-row').map(row => [
+        row.querySelector('.k').textContent,
+        row.querySelector('.v').className
+      ]))
     };
   },
 
@@ -4179,7 +4196,18 @@ class FrontendV2Test(unittest.TestCase):
         r = self.run_scenario("v2_env_storage", cfg)
         self.assertIn("GPU / CUDA", r["envText"])
         self.assertIn("CPU/int8", r["envText"])
-        self.assertIn("GPL 构建", r["envText"])
+        self.assertIn("音视频处理组件", r["envText"],
+                      "ffmpeg 行应显示统一组件说明")
+        self.assertNotIn("GPL", r["envText"],
+                         "环境行不得再展示 GPL 许可建议")
+        self.assertNotIn("LGPL", r["envText"],
+                         "环境行不得再展示 LGPL 许可建议")
+        self.assertIn("env-warn", r["envRows"]["GPU / CUDA"],
+                      "GPU 不可用应显示黄色警告")
+        self.assertIn("env-warn", r["envRows"]["curl"],
+                      "未安装的 curl 应显示黄色警告")
+        self.assertIn("env-ok", r["envRows"]["ffmpeg"],
+                      "已安装 ffmpeg 应显示绿色正常状态")
         self.assertIn("yt-dlp", r["envText"])
         self.assertIn("base", r["envText"])
         self.assertIn("原视频", r["storageText"])
@@ -4219,6 +4247,35 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("校验通过", r["rowText"])
         self.assertIn("env-err", r["rowClass"],
                       "存在但校验失败的模型应标红，而不是普通警告")
+        self.assertNotIn("LGPL", r["text"],
+                         "环境行不得再展示 LGPL 许可建议")
+
+    def test_environment_missing_components_are_yellow_and_corruption_red(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/environment", "response": {
+                "ffmpeg": {"ok": False, "is_gpl": True,
+                           "license_hint": "GPL 构建（分发需履行 GPL 义务）"},
+                "ffprobe": {"ok": False}, "curl": {"ok": False},
+                "yt_dlp": {"ok": False}, "edge": {"ok": False},
+                "gpu": {"cuda_available": False, "recommended_compute": "int8"},
+                "whisper_models": [{"name": "base", "complete": False}],
+                "diarization_models": [
+                    {"name": "segmentation", "exists": True,
+                     "sha256_ok": False}],
+                "diarization_ready": False,
+                "paths": {},
+            }},
+        ])
+        r = self.run_scenario("v2_env_row_states", cfg)
+        for key in ("ffmpeg", "ffprobe", "curl", "yt-dlp", "Edge",
+                    "GPU / CUDA", "本地 Whisper"):
+            self.assertIn("env-warn", r["rows"][key],
+                          "%s 未安装/不可用时应为黄色警告" % key)
+        self.assertIn("env-err", r["rows"]["说话人模型"],
+                      "模型校验失败属于错误，应为红色")
+        self.assertNotIn("GPL", r["text"])
+        self.assertNotIn("LGPL", r["text"])
+        self.assertNotIn("license_hint", r["text"])
 
     # ---------------- 热词表 ----------------
     def test_terms_editor_and_entity_batch_add(self):

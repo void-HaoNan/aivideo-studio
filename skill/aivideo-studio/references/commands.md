@@ -37,13 +37,14 @@ aivideo-cli --version
 
 | 旗标 / 退出码 | 适用命令 | 语义 |
 | --- | --- | --- |
-| `--yes` | `videos add`、`videos batch`、`upload`、`videos delete`、`videos reprocess`、`videos continue`、`videos qa clear`（别名 `videos clear`）、`videos speaker clear`、`storage cleanup`、`settings set`、`terms set`、`terms add`、`models download`、`stop`、`skill-install`（仅覆盖内容不同的目标时） | 确认执行破坏性或写入型操作；`add`/`batch`/`upload` 不加时走 dry-run（退出码 0），其余不加时退出码 5 |
+| `--yes` | `videos add`、`videos batch`、`upload`、`videos delete`、`videos reprocess`、`videos continue`、`videos qa clear`（别名 `videos clear`）、`videos speaker clear`、`storage cleanup`、`settings set`、`terms set`、`terms add`、`models download`、`models local-download`、`stop`、`skill-install`（仅覆盖内容不同的目标时） | 确认执行破坏性或写入型操作；`add`/`batch`/`upload` 不加时走 dry-run（退出码 0），其余不加时退出码 5 |
 | `--yes-cost` | `videos summarize`、`videos qa ask`（别名 `videos ask`）、`videos translate run`、`videos entity-links refresh`、`settings test`、`settings test-search`、`settings test-asr`、`settings test-vision` | 确认会真实调用云端/搜索服务、可能计费；缺少时退出码 5 |
 | 退出码 `4` | `videos add`、`videos continue`、`videos batch` | 命中 `awaiting_confirm`（超长视频）；stderr 带 `task_id`/`task_ids`，人工确认后执行 `videos continue <vid> --yes` |
 | 退出码 `5` | 非 dry-run 的 `--yes`/`--yes-cost` 命令 | 缺少 `--yes` 或 `--yes-cost`；仅这些破坏性/付费门禁零请求 |
 | 退出码 `130` | 所有命令 | 被 Ctrl+C 中断；stderr 的 `exit_code` 同为 130 |
 
 - `models download` 同时需要 `--yes` 与 `--consent`：先检查 `--yes`（缺则退出码 5），再检查 `--consent`（缺则退出码 2）。
+- `models local-download` 只下载约 1.6 GB 的本地转写模型（faster-whisper large-v3-turbo），只需 `--yes`（带宽/磁盘门禁，缺则退出码 5）；`models local-progress` 与 `models local-cancel` 不在门禁内。
 - `videos translate run` 提交的是异步作业：CLI 每 2 秒轮询 `videos translate get` 直到终态，进度写 stderr；总等待上限由 `--timeout` 控制（未显式设置时 300 秒）。超时退出码 1，但作业可能仍在后台运行，可稍后用 `videos translate get` 复查。
 - 退出码 4 的复查：`videos add` / `videos continue` 在响应状态不明确时会再查 timeline；`videos batch` 同步模式会再查任务列表。长视频也可能在异步下载后才进入 `awaiting_confirm`，需 `watch` / `get` 观察。
 - `settings models`、`videos ocr`、`setup-wizard accept` 不在门禁内：`settings models` 只列上游模型，`videos ocr` 改全局 OCR 开关，`setup-wizard accept` 是用户声明动作。
@@ -73,7 +74,7 @@ aivideo-cli
 ├── settings get|set|providers|search-providers|templates|
 │            test|test-search|test-asr|test-vision|models|extension-token
 ├── terms get|set|add
-├── models status|diarization|progress|download
+├── models status|diarization|progress|download|local-download|local-progress|local-cancel
 ├── setup-wizard status|accept|reopen
 ├── entity-overview
 ├── events [--max-events N]
@@ -748,6 +749,34 @@ aivideo-cli settings set --set ui_theme=dark --set auto_summarize_enabled=false 
 
 ```json
 {"ok": true, "added": ["新词"], "added_count": 1, "terms": ["视频信息提取台", "新词"], "count": 2}
+```
+
+## 本地转写模型
+
+本地字幕转写使用 faster-whisper large-v3-turbo（HF 仓库 `mobiuslabsgmbh/faster-whisper-large-v3-turbo`，约 1.6 GB）。首次转写时由后台自动下载，也可提前下载，避免首个任务等待。
+
+### `models local-progress`
+
+`GET /api/models/local/progress`，只读，不联网下载。返回 `status`（`idle`/`running`/`done`/`failed`）、`percent`、`downloaded_bytes`、`total_bytes`、`file`、`error`、`cancelled`、`ready`。
+
+```json
+{"status": "running", "percent": 45.0, "downloaded_bytes": 729000000, "total_bytes": 1621665983, "file": "model.bin", "files": [], "error": "", "cancelled": false, "ready": false, "started_at": "...", "finished_at": ""}
+```
+
+### `models local-download --yes`
+
+`POST /api/models/local/download`，后台逐文件下载到本机 HF 缓存（网络下载）。必须加 `--yes`，缺则退出码 5 且零请求；正在下载时 409。取消以 `status=failed` + `cancelled:true` + `error=已取消下载` 收尾。
+
+```json
+{"ok": true, "started": true, "progress": {"status": "running", "percent": 0.0}}
+```
+
+### `models local-cancel`
+
+`POST /api/models/local/cancel`，协作取消进行中的下载（逐文件分片检查，清理 `.incomplete` 残留）；没有下载时返回 `cancelled:false`，不算错误。
+
+```json
+{"ok": true, "cancelled": true, "progress": {"status": "running", "percent": 45.0}}
 ```
 
 ## 说话人模型

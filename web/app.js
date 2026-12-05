@@ -4949,10 +4949,11 @@ function envRow(key,value,cls){
 function renderEnvironment(env){
   const box=$("#envStatus"); if(!box)return;
   if(!env||!Object.keys(env).length){
-    box.innerHTML='<span class="env-warn">环境检测结果不可用</span>';
+    box.innerHTML='<span class="env-err">环境检测结果不可用</span>';
     return;
   }
   const rows=[];
+  const FFMPEG_NOTE=" · 音视频处理组件";
   const gpu=env.gpu||{};
   rows.push(envRow("GPU / CUDA",
     gpu.cuda_available
@@ -4961,18 +4962,17 @@ function renderEnvironment(env){
     gpu.cuda_available?"env-ok":"env-warn"));
   const ffmpeg=env.ffmpeg||{};
   rows.push(envRow("ffmpeg",
-    ffmpeg.ok
-      ? `${esc(ffmpeg.version||"已安装")}${ffmpeg.is_gpl?" · GPL 构建（分发需履行 GPL 义务，建议 LGPL）":" · 按 LGPL 构建处理"}`
-      : esc(ffmpeg.license_hint||"未找到"),
-    ffmpeg.ok?(ffmpeg.is_gpl?"env-warn":"env-ok"):"env-err"));
+    ffmpeg.ok?`${esc(ffmpeg.version||"已安装")}${FFMPEG_NOTE}`:"未找到",
+    ffmpeg.ok?"env-ok":"env-warn"));
   [["ffprobe","ffprobe"],["curl","curl"],["yt_dlp","yt-dlp"],["edge","Edge"]].forEach(([key,name])=>{
     const item=env[key]||{};
-    rows.push(envRow(name,item.ok?"可用":"未找到",item.ok?"env-ok":"env-err"));
+    rows.push(envRow(name,item.ok?"可用":"未找到",item.ok?"env-ok":"env-warn"));
   });
   const whisper=Array.isArray(env.whisper_models)?env.whisper_models:[];
+  const whisperReady=whisper.length>0&&whisper.every(m=>m.complete);
   rows.push(envRow("本地 Whisper",
     whisper.length?whisper.map(m=>`${esc(m.name||"")}${m.complete?"":"（不完整）"}`).join(" · "):"未检测到已下载模型",
-    whisper.length?"":"env-warn"));
+    whisperReady?"env-ok":"env-warn"));
   const diarization=Array.isArray(env.diarization_models)?env.diarization_models:[];
   const diaState=m=>{
     if(!m.exists)return "（缺失）";
@@ -5015,7 +5015,7 @@ function renderStorage(storage){
 async function loadEnvironment(){
   envLoaded=false;
   try{ renderEnvironment(await api("/api/system/environment")); }
-  catch(e){ const box=$("#envStatus"); if(box)box.innerHTML='<span class="env-warn">环境检测失败</span>'; }
+  catch(e){ const box=$("#envStatus"); if(box)box.innerHTML='<span class="env-err">环境检测失败</span>'; }
 }
 async function loadStorage(){
   storageLoaded=false;

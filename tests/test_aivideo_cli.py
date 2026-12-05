@@ -956,6 +956,35 @@ class CliTests(ServerCase):
         self.assertEqual(json.loads(self.last_request()["body"].decode("utf-8")),
                          {"consent_accepted": True})
 
+    def test_models_local_download_progress_and_cancel(self):
+        self.route({
+            ("GET", "/api/models/local/progress"): self.json_response(
+                {"status": "running", "percent": 45.0,
+                 "downloaded_bytes": 729_000_000,
+                 "total_bytes": 1_620_000_000}),
+            ("POST", "/api/models/local/download"): self.json_response(
+                {"ok": True, "started": True}),
+            ("POST", "/api/models/local/cancel"): self.json_response(
+                {"ok": True, "cancelled": True}),
+        })
+        payload, _, _ = self.run_json(["models", "local-progress"])
+        self.assertEqual(payload["data"]["percent"], 45.0)
+        payload, _, _ = self.run_json(["models", "local-cancel"])
+        self.assertTrue(payload["data"]["cancelled"])
+
+        self.requests.clear()
+        code, out, err = self.run_cli(["models", "local-download"])
+        self.assertEqual(code, 5, err)
+        self.assertEqual(out, "")
+        self.assertEqual(self.requests, [], "缺 --yes 时不得发出任何请求")
+        self.assertIn("--yes", json.loads(err)["error"])
+
+        payload, _, _ = self.run_json(["models", "local-download", "--yes"])
+        self.assertTrue(payload["data"]["started"])
+        request = self.last_request()
+        self.assertEqual((request["method"], request["path"]),
+                         ("POST", "/api/models/local/download"))
+
     def test_wizard_status_and_reopen(self):
         self.route({
             ("GET", "/api/system/setup-wizard"): self.json_response(
