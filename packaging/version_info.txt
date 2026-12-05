@@ -2,8 +2,8 @@
 # PyInstaller Windows 版本资源；由 packaging/ai_video_studio.spec 的 version= 使用。
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 0, 0, 0),
-    prodvers=(2, 0, 0, 0),
+    filevers=(2, 0, 1, 0),
+    prodvers=(2, 0, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,

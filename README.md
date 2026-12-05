@@ -63,6 +63,10 @@
   </tr>
 </table>
 
+**关键实体与检索**
+
+<img src="docs/screenshots/09-entity-overview.png" width="760" alt="实体总览：按类型归类去重的实体清单与来源任务" />
+
 **设置页**
 
 <img src="docs/screenshots/06-settings.png" width="340" alt="设置：处理方式、自动总结、下载画质、字幕与翻译" />
