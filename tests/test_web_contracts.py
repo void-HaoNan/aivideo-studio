@@ -2461,6 +2461,39 @@ class DouyinOfficialImportContractTest(unittest.TestCase):
                       "启动时必须拉一次版本检查")
         self.assertIn("loadBiliStatus();", startup)
 
+    def test_download_browser_session_has_its_own_status_and_login_flow(self):
+        block = _function_block(
+            self.src, "async function loadDouyinBrowserStatus(force=false){")
+        self.assertIn("/api/douyin/browser/status", block)
+        self.assertIn("douyinBrowserStatus", block)
+        self.assertIn("logged_in", block)
+        label = _function_block(
+            self.src, "function douyinBrowserStateText(status){")
+        self.assertIn("下载浏览器：已登录", label)
+        self.assertIn("下载浏览器：未登录", label)
+        self.assertIn("下载浏览器：检测中", label)
+        render = _function_block(
+            self.src, "function renderDouyinBrowserStatus(){")
+        self.assertIn('"#douyinBrowserState"', render)
+        self.assertIn('"#accountBrowserState-douyin"', render)
+        self.assertIn('"#douyinBrowserLogin"', render)
+        self.assertIn('"#accountBrowserLogin-douyin"', render)
+        login = _function_block(
+            self.src, "async function douyinBrowserLogin(){")
+        self.assertIn("/api/douyin/browser/login", login)
+        self.assertIn('method:"POST"', login)
+        self.assertIn("已在浏览器打开抖音", login)
+        self.assertIn("登录态保存在本机，无需重复登录", login)
+        self.assertIn("douyinBrowserLogin", self.src)
+        self.assertIn("accountBrowserRefresh-douyin", self.src)
+        self.assertIn("loadDouyinBrowserStatus(true)", self.src)
+        startup = self.src[self.src.index("loadList(); loadSettings();"):]
+        self.assertIn("loadDouyinBrowserStatus();", startup,
+                      "启动时必须读取下载浏览器登录态")
+        # 两套会话必须在代码层保持独立：浏览器登录不得调用官方 CLI 的 logout/begin。
+        self.assertNotIn("douyin/official/logout", login)
+        self.assertNotIn("douyin/official/login/begin", login)
+
 
 class AppTokenContractTest(unittest.TestCase):
     @classmethod

@@ -154,6 +154,19 @@ MV3，版本 2.0.0，`extension/` 可解压加载。主程序侧提供“生成�
 - `works` 在未安装时返回 503 并提示官方安装方式，未登录或授权失效同样返回 503 并提示重新 `auth login`，CLI 执行失败返回 502；`status` 始终返回 200，用 `hint` 说明状态。任何情况下都可以继续手动粘贴作品链接导入，不影响原有 Edge 路径。
 - 官方接口可能调整或下线；软件只做只读调用，异常时降级为提示，不阻塞导入。
 
+**两套会话互不通用**：官方 CLI 的 OpenAPI Access Token **不能**转换成 `douyin.com`
+网页 Cookie，因此不能用 CLI 授权自动登录下载浏览器，官方 CLI 本身也没有媒体下载能力。
+媒体通道使用数据目录下独立的 `browser_profile`：首次在“从抖音账号导入”卡片或“平台账号”
+卡点击“登录浏览器”，在弹出的 Edge 中完成一次登录；登录态保存在本机，长期有效，无需重复
+登录。“官方 CLI 授权”和“下载浏览器：未登录/已登录”是两行独立状态，互不影响；行尾刷新按钮
+可重新检测，已登录时也允许再次打开浏览器换号。
+
+下载浏览器状态只读 profile 的 `Default/Network/Cookies`（缺失时回退 `Default/Cookies`），
+只查询 `sessionid` / `sessionid_ss` 的 host/name 是否存在，**不读取 Cookie 值**；查询前把
+数据库复制到临时文件，避免与正在运行的 Edge 争锁。相关端点：`GET /api/douyin/browser/status`
+返回 `profile_exists`、`logged_in`、`cookie_count` 与中文 `hint`；`POST /api/douyin/browser/login`
+用持久化 profile 可见窗口打开 `https://www.douyin.com/`，非阻塞，Edge 不存在时返回 503。
+
 ### 2.13 平台账号与外部 CLI 更新
 
 抖音与B站的账号通道都依赖**外部 CLI**：抖音官方 `douyin-open-cli` 与B站社区
@@ -457,6 +470,8 @@ POST /api/settings/{test,test-asr,test-vision,test-search,models}
 POST /api/settings/extension-token · POST /api/extension/pair     一次性配对码、插件配对（免令牌）
 GET  /api/douyin/official/status                         抖音官方 CLI 安装/登录状态（只读）
 GET  /api/douyin/official/works?source=own|favorites&count=N    官方发现自有作品/收藏（只读，不建任务）
+GET  /api/douyin/browser/status                          下载浏览器 profile/登录态（只读 Cookie host/name）
+POST /api/douyin/browser/login                           可见窗口打开抖音登录页（复用 browser_profile）
 POST /api/douyin/official/logout · /api/bili/logout      退出平台账号（清除外部 CLI 本机凭据）
 POST /api/douyin/official/install · /api/bili/install    一键安装/更新受控 CLI 副本（锁定支持版本，进行中 409）
 GET  /api/douyin/official/install/progress · /api/bili/install/progress  安装进度（downloading/installing/done/error）

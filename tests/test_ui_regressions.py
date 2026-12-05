@@ -1125,6 +1125,29 @@ class DouyinOfficialImportCardLayoutTest(unittest.TestCase):
         self.assertRegex(CSS, r"\.douyin-item-import")
         self.assertNotRegex(HTML, r'id="douyinCard"[^>]*\sstyle=')
 
+    def test_card_has_independent_download_browser_status_row(self):
+        state = _by_id(self.card, "douyinBrowserState")
+        self.assertIsNotNone(state, "抖音卡片缺少下载浏览器登录态行")
+        self.assertIn("下载浏览器", _normalized_text(state))
+        login = _by_id(self.card, "douyinBrowserLogin")
+        self.assertIsNotNone(login, "下载浏览器缺少“登录浏览器”按钮")
+        self.assertIn("登录浏览器", _normalized_text(login))
+        self.assertIn("hidden", login.attrs, "已登录时按钮初始应隐藏")
+        refresh = _by_id(self.card, "douyinBrowserRefresh")
+        self.assertIsNotNone(refresh, "下载浏览器状态行缺少刷新按钮")
+        self.assertIn("刷新", refresh.attrs.get("aria-label", ""))
+        self.assertRegex(
+            CSS, r"\.douyin-browser-state(?:,\.account-browser-state)?\{")
+        self.assertRegex(
+            CSS, r"\.douyin-browser-state\.ok,\.account-browser-state\.ok"
+                 r"\{[^}]*var\(--ok\)")
+        self.assertRegex(
+            CSS, r"\.douyin-browser-state\.warn,\.account-browser-state\.warn"
+                 r"\{[^}]*var\(--warn\)")
+        # 官方 CLI 授权行仍独立存在，不能被下载浏览器行替代。
+        self.assertIsNotNone(self.status)
+        self.assertIn("CLI", _normalized_text(self.status))
+
 
 class DouyinScanLoginAndBatchLayoutTest(unittest.TestCase):
     @classmethod
@@ -1368,6 +1391,24 @@ class AccountPlatformUiTest(unittest.TestCase):
         self.assertIsNotNone(_by_id(DOCUMENT, "douyinAccountId"))
         switch = _by_id(DOCUMENT, "douyinAccountSwitch")
         self.assertIn("切换账号", _normalized_text(switch))
+
+    def test_douyin_account_row_has_separate_download_browser_controls(self):
+        row = _by_id(DOCUMENT, "accountRow-douyin")
+        self.assertIsNotNone(row)
+        state = _by_id(row, "accountBrowserState-douyin")
+        self.assertIsNotNone(state, "抖音账号卡缺少下载浏览器登录态行")
+        self.assertIn("下载浏览器", _normalized_text(state))
+        login = _by_id(row, "accountBrowserLogin-douyin")
+        self.assertIsNotNone(login, "抖音账号卡缺少“登录浏览器”按钮")
+        self.assertIn("登录浏览器", _normalized_text(login))
+        self.assertIn("hidden", login.attrs)
+        refresh = _by_id(row, "accountBrowserRefresh-douyin")
+        self.assertIsNotNone(refresh, "抖音账号卡缺少下载浏览器刷新按钮")
+        self.assertIn("刷新", refresh.attrs.get("aria-label", ""))
+        self.assertRegex(CSS, r"\.account-browser\{")
+        self.assertRegex(CSS, r"\.account-browser-state\{")
+        self.assertIsNone(_by_id(row, "accountBrowserState-bili"),
+                          "B站账号卡不应出现下载浏览器登录态行")
 
     def test_account_styles_cover_badges_update_and_incompatible_notice(self):
         self.assertRegex(CSS, r"\.account-row\{")

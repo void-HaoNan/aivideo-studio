@@ -4965,6 +4965,45 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       rows: cjRows('#biliList').length
     };
     return { first, pending, appended, imported, switched, back };
+  },
+
+  async v2_douyin_browser_status_login() {
+    await v2flush(240);
+    const initial = {
+      cliStatus: dyText('#douyinStatus'),
+      cardState: dyText('#douyinBrowserState'),
+      accountState: acText('#accountBrowserState-douyin'),
+      cardLoginHidden: dyProp('#douyinBrowserLogin', 'hidden'),
+      accountLoginHidden: dyProp('#accountBrowserLogin-douyin', 'hidden'),
+      statusCalls: acCount('/api/douyin/browser/status')
+    };
+    await dyOpenCard();
+    const opened = {
+      cardState: dyText('#douyinBrowserState'),
+      cardLoginHidden: dyProp('#douyinBrowserLogin', 'hidden'),
+      statusCalls: acCount('/api/douyin/browser/status')
+    };
+    dyClick('#douyinBrowserLogin');
+    await v2flush(180);
+    const afterLogin = {
+      posts: acCount('/api/douyin/browser/login'),
+      toast: dyText('#toast'),
+      cardState: dyText('#douyinBrowserState')
+    };
+    dyClick('#accountBrowserRefresh-douyin');
+    await v2flush(180);
+    return {
+      initial,
+      opened,
+      afterLogin,
+      refreshed: {
+        cardState: dyText('#douyinBrowserState'),
+        accountState: acText('#accountBrowserState-douyin'),
+        cardLoginHidden: dyProp('#douyinBrowserLogin', 'hidden'),
+        accountLoginHidden: dyProp('#accountBrowserLogin-douyin', 'hidden'),
+        statusCalls: acCount('/api/douyin/browser/status')
+      }
+    };
   }
 });
 """
@@ -8517,6 +8556,54 @@ class AccountPlatformFrontendTest(FrontendV2Test):
         self.assertEqual(r["switched"]["selected"], "true")
         self.assertEqual(len(r["switched"]["urls"]), 2,
                          "预取完成后再切 tab 不得重复请求")
+
+    def test_douyin_browser_session_is_separate_from_cli_login(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.12", "account_id": "open-1",
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+            {"method": "GET", "url": "/api/douyin/browser/status",
+             "responses": [
+                 {"profile_exists": True, "logged_in": False,
+                  "cookie_count": 0,
+                  "hint": "下载浏览器未登录，请完成一次登录"},
+                 {"profile_exists": True, "logged_in": True,
+                  "cookie_count": 2,
+                  "hint": "下载浏览器已登录，登录一次长期有效"},
+             ]},
+            {"method": "POST", "url": "/api/douyin/browser/login",
+             "response": {"opened": True,
+                          "profile": "D:/data/browser_profile"}},
+        ])
+        r = self.run_scenario("v2_douyin_browser_status_login", cfg)
+        self.assertIn("官方 CLI", r["initial"]["cliStatus"])
+        self.assertEqual(r["initial"]["cardState"], "下载浏览器：未登录")
+        self.assertEqual(r["initial"]["accountState"], "下载浏览器：未登录")
+        self.assertFalse(r["initial"]["cardLoginHidden"],
+                         "未登录时卡片应显示“登录浏览器”按钮")
+        self.assertFalse(r["initial"]["accountLoginHidden"],
+                         "未登录时账号卡应显示“登录浏览器”按钮")
+        self.assertGreaterEqual(r["initial"]["statusCalls"], 1)
+        self.assertEqual(r["opened"]["statusCalls"],
+                         r["initial"]["statusCalls"],
+                         "展开卡片不应清空或重复覆盖已有登录态")
+        self.assertEqual(r["opened"]["cardState"], "下载浏览器：未登录")
+        self.assertEqual(r["afterLogin"]["posts"], 1)
+        self.assertIn("已在浏览器打开抖音", r["afterLogin"]["toast"])
+        self.assertIn("登录态保存在本机，无需重复登录",
+                      r["afterLogin"]["toast"])
+        self.assertEqual(r["refreshed"]["cardState"], "下载浏览器：已登录")
+        self.assertEqual(r["refreshed"]["accountState"], "下载浏览器：已登录")
+        self.assertTrue(r["refreshed"]["cardLoginHidden"],
+                        "已登录后应隐藏“登录浏览器”按钮")
+        self.assertTrue(r["refreshed"]["accountLoginHidden"])
+        self.assertEqual(r["refreshed"]["statusCalls"],
+                         r["initial"]["statusCalls"] + 1,
+                         "行尾刷新必须重新读取浏览器登录态")
 
     def test_douyin_items_render_original_links_and_images_badge(self):
         cfg = self.config(v2Routes=[

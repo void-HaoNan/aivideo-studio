@@ -1838,3 +1838,31 @@ class RealEnvelopeRegressionTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["url"],
                          "https://www.bilibili.com/video/BV1XdHT6eEg6")
         self.assertEqual(result["items"][0]["author"], "P1nkDog")
+
+
+class OwnVideosTopLevelEnvelopeTests(unittest.TestCase):
+    """bit user videos 顶层无 data 信封时仍能取到作品与分页。"""
+
+    def test_top_level_list_vlist_is_parsed(self):
+        payload = {
+            "episodic_button": {},
+            "gaia_data": None,
+            "gaia_res_type": 0,
+            "is_risk": False,
+            "list": {"slist": [], "tlist": {},
+                     "vlist": [{"aid": 117155165114096,
+                                "author": "皓南电子", "bvid": "BV1FChG6nEvo",
+                                "created": 1787646226, "length": "00:59",
+                                "pic": "http://i2.hdslb.com/p.jpg",
+                                "title": "光剑plus肩键微动改装教程"}]},
+            "page": {"count": 6, "pn": 1, "ps": 2},
+        }
+        runner = FakeRunner(business=_proc(payload))
+        result = bili_tools.own_videos(page_size=2, runner=runner)
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["total"], 6)
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["next_page"], 2)
+        self.assertEqual(result["items"][0]["author"], "皓南电子")
+        self.assertEqual(result["items"][0]["url"],
+                         "https://www.bilibili.com/video/BV1FChG6nEvo")

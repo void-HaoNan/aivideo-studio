@@ -79,6 +79,33 @@ aivideo-cli douyin logout --yes
 `compatible`、`update_available` 与中文 `hint`；未安装/未登录也返回 200。`douyin logout`
 清除 CLI 本机凭据，属破坏会话操作，缺少 `--yes` 时退出码 5 且零请求。
 
+### 1.1 下载浏览器（与官方 CLI 授权独立）
+
+抖音的**媒体下载**不走官方 CLI，而由 `app/pipeline.py` 用数据目录下的
+`browser_profile` 启动本机 Edge 抓取。官方 CLI 的 OpenAPI Access Token 是开放平台
+凭据，**不能**转换成 `douyin.com` 网页 Cookie；官方 CLI 也没有媒体直链或下载能力。
+因此“官方 CLI 授权”和“下载浏览器登录”是两套独立会话，前者不能自动登录后者。
+
+- **一次性登录并持久化**：用户在“从抖音账号导入”卡片或“平台账号”卡点击
+  “登录浏览器”，软件用持久化 profile 可见窗口打开 `https://www.douyin.com/`，由用户
+  本人完成登录；登录态留在本机 `browser_profile`，长期有效，无需重复登录。已登录时
+  也允许再次打开以换号。
+- **只读检测**：`GET /api/douyin/browser/status` 返回
+  `{"profile_exists":bool,"logged_in":bool,"cookie_count":int,"hint":str}`。检测只读
+  `Default/Network/Cookies`（缺失时回退 `Default/Cookies`），查询 `sessionid` /
+  `sessionid_ss` 的 host/name 是否存在；**不读取 Cookie 值**。查询前把数据库复制到
+  临时目录，避免与正在运行的 Edge 争锁；`cookie_count` 为命中的登录 Cookie 名称数
+  （0–2）。文件缺失、损坏或无法读取都降级为未登录，不影响手动粘贴链接导入。
+- **打开登录页**：`POST /api/douyin/browser/login` 返回
+  `{"opened":true,"profile":"…/browser_profile"}`；启动浏览器是非阻塞的。未检测到
+  Microsoft Edge 返回 503，启动失败返回 502。已登录时同样允许调用。
+- **前端状态**：账号卡与导入卡片各显示一行“下载浏览器：未登录/已登录”，未登录时
+  出现“登录浏览器”按钮；行尾刷新按钮重新读取状态。该状态行与“官方 CLI 授权”状态
+  分开显示，互不覆盖。
+- **agent 边界**：agent 可以读取上述状态、点击“登录浏览器”由用户完成登录，但不得
+  代登录、代扫码，也不得读取 Cookie 值或 profile 数据库内容。CLI 授权失效时，浏览器
+  登录态仍然有效；反之亦然。
+
 ## 2. B站社区 CLI（bit / bili-tools）
 
 - **维护方**：社区项目 qwerprog，不是 B站官方工具。本软件只检测并只读调用。

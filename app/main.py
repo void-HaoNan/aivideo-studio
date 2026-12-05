@@ -33,6 +33,7 @@ for _p in (BASE, os.path.dirname(os.path.abspath(__file__))):
 import control
 import content_assets
 import db
+import douyin_browser
 import douyin_official
 import env_check
 import events
@@ -976,6 +977,26 @@ def douyin_official_logout():
     except douyin_official.NotInstalledError as exc:
         raise HTTPException(503, str(exc))
     except douyin_official.OfficialCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+# ------------------------------------------------------------------ 抖音下载浏览器
+# 下载媒体用的 browser_profile 与官方 CLI 是两套独立会话：CLI 令牌无法转换成
+# 网页 Cookie，浏览器需用户本人登录一次并持久化。
+@app.get("/api/douyin/browser/status")
+def douyin_browser_status():
+    """下载浏览器 profile 与登录态；只读 Cookie 的 host/name，不读值。"""
+    return douyin_browser.browser_session_state(_data_dir())
+
+
+@app.post("/api/douyin/browser/login")
+def douyin_browser_login():
+    """可见窗口打开抖音首页，让用户完成一次性登录；已登录也允许换号。"""
+    try:
+        return douyin_browser.open_browser_login(_data_dir())
+    except douyin_browser.EdgeNotFoundError as exc:
+        raise HTTPException(503, str(exc))
+    except douyin_browser.BrowserOpenError as exc:
         raise HTTPException(502, str(exc))
 
 

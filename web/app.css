@@ -233,6 +233,18 @@ header h1 .brand-text{min-width:0;overflow-wrap:anywhere}
 .douyin-status{margin:0;font-size:var(--fs-small);line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
 .douyin-status.error{color:var(--err)}
 .douyin-status.ready{color:var(--ok)}
+/* 下载浏览器是独立于官方 CLI 的第二套会话；状态行与“登录浏览器”按钮并列 */
+.douyin-browser,.account-browser{display:flex;align-items:center;gap:var(--s2);
+  justify-content:space-between;flex-wrap:wrap}
+.douyin-browser-state,.account-browser-state{font-size:var(--fs-small);line-height:1.5;
+  color:var(--text-2);overflow-wrap:anywhere}
+.douyin-browser-state.ok,.account-browser-state.ok{color:var(--ok)}
+.douyin-browser-state.warn,.account-browser-state.warn{color:var(--warn)}
+.douyin-browser-actions,.account-browser-actions{display:inline-flex;align-items:center;
+  gap:var(--s1);flex:none;margin-left:auto}
+.douyin-browser-login,.account-browser-login{padding:4px var(--s2)}
+.douyin-browser-refresh,.account-browser-refresh{display:inline-flex;align-items:center;
+  justify-content:center;width:28px;height:28px;padding:0}
 .douyin-tabs{display:flex;gap:var(--s1);padding:2px;border:1px solid var(--glass-line-2);
   border-radius:12px;background:var(--glass-card-2)}
 .douyin-panel .douyin-tabs .douyin-tab{flex:1 1 0;display:inline-flex;align-items:center;

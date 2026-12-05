@@ -513,6 +513,10 @@ def _payload_data(envelope):
         # bit auth status 直接在顶层给 is_login/mid/level 等字段，没有 data 信封。
         if any(key in envelope for key in ("is_login", "uid", "mid", "user", "level")):
             return envelope
+        # bit user videos 等命令顶层直接给 list/page 等业务字段，同样没有 data 信封；
+        # 只要不像错误信封，就按业务载荷处理，不能丢成空对象。
+        if "error" not in envelope and envelope.get("ok") is not False:
+            return envelope
     return {}
 
 

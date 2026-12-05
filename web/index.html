@@ -58,6 +58,13 @@
     <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从抖音账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
     <div class="douyin-panel glass-panel" role="group" aria-label="从抖音账号导入">
       <p class="douyin-status" id="douyinStatus" role="status" aria-live="polite">正在检查抖音官方 CLI…</p>
+      <div class="douyin-browser" id="douyinBrowserRow">
+        <span class="douyin-browser-state" id="douyinBrowserState" role="status" aria-live="polite">下载浏览器：检测中…</span>
+        <span class="douyin-browser-actions">
+          <button class="btn ghost douyin-browser-login" id="douyinBrowserLogin" type="button" hidden>登录浏览器</button>
+          <button class="btn ghost douyin-browser-refresh" id="douyinBrowserRefresh" type="button" title="刷新下载浏览器登录状态" aria-label="刷新下载浏览器登录状态"><svg class="ico sm" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        </span>
+      </div>
       <div class="douyin-account" id="douyinAccountBar" hidden>
         <span class="douyin-account-id" id="douyinAccountId"></span>
         <button class="btn ghost douyin-account-switch" id="douyinAccountSwitch" type="button">切换账号</button>
@@ -336,6 +343,13 @@
           <span class="account-update" id="accountUpdate-douyin" hidden></span>
         </div>
         <div class="account-meta" id="accountMeta-douyin"></div>
+        <div class="account-browser" id="accountBrowser-douyin">
+          <span class="account-browser-state" id="accountBrowserState-douyin" role="status" aria-live="polite">下载浏览器：检测中…</span>
+          <span class="account-browser-actions">
+            <button class="btn ghost account-browser-login" id="accountBrowserLogin-douyin" type="button" hidden>登录浏览器</button>
+            <button class="btn ghost account-browser-refresh" id="accountBrowserRefresh-douyin" type="button" title="刷新下载浏览器登录状态" aria-label="刷新下载浏览器登录状态"><svg class="ico sm" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+          </span>
+        </div>
         <p class="account-incompat" id="accountIncompat-douyin" role="alert" hidden></p>
         <div class="account-actions" id="accountActions-douyin"></div>
         <p class="account-install-note" id="accountInstallNote-douyin" hidden></p>

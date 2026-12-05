@@ -4225,6 +4225,8 @@ $("#url").addEventListener("keydown",e=>{if(isImeEnter(e))return;if(e.key==="Ent
 /* ---- 抖音官方 CLI：扫码登录 + 作品/收藏双 tab（只读发现，导入仍走上面的单条创建流程） ---- */
 let douyinItems=[], douyinWorksSeq=0;
 let douyinStatus=null, douyinStatusTask=null;
+/* 下载浏览器（browser_profile）与官方 CLI 是两套独立会话，状态单独读取 */
+let douyinBrowserStatus=null, douyinBrowserStatusTask=null;
 let douyinSource="own", douyinNextMaxTime=null, douyinHasMore=false;
 let douyinLoadingMore=false, douyinImporting=false, douyinSelected=new Set();
 let douyinImportSeq=0;
@@ -4457,6 +4459,63 @@ function douyinCreatedAt(value){
   const pad=v=>String(v).padStart(2,"0");
   return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} `+
     `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+/* 下载浏览器登录态：与官方 CLI 授权分开显示，未登录时提供一次性登录入口 */
+function douyinBrowserStateText(status){
+  if(!status)return "下载浏览器：检测中…";
+  if(status.error)return "下载浏览器：状态读取失败";
+  return status.logged_in?"下载浏览器：已登录":"下载浏览器：未登录";
+}
+function renderDouyinBrowserStatus(){
+  const status=douyinBrowserStatus;
+  const text=douyinBrowserStateText(status);
+  const stateClass=status&&status.logged_in?"ok":"warn";
+  const hint=String(status&&status.hint||"").trim();
+  [["#douyinBrowserState","douyin-browser-state"],
+   ["#accountBrowserState-douyin","account-browser-state"]].forEach(([selector,base])=>{
+    const el=$(selector);
+    if(!el)return;
+    el.textContent=text;
+    el.className=`${base} ${stateClass}`;
+    el.title=hint;
+  });
+  const showLogin=!(status&&status.logged_in);
+  ["#douyinBrowserLogin","#accountBrowserLogin-douyin"].forEach(selector=>{
+    const el=$(selector);
+    if(el)el.hidden=!showLogin;
+  });
+}
+async function loadDouyinBrowserStatus(force=false){
+  if(!force&&douyinBrowserStatus)return douyinBrowserStatus;
+  if(douyinBrowserStatusTask)return douyinBrowserStatusTask;
+  douyinBrowserStatusTask=(async()=>{
+    let r=null, failure="";
+    try{ r=await api("/api/douyin/browser/status"); }
+    catch(e){ failure=String(e&&e.message||"未知错误"); }
+    if(r&&typeof r==="object"){
+      douyinBrowserStatus=r;
+    }else{
+      douyinBrowserStatus={profile_exists:false,logged_in:false,cookie_count:0,
+        error:true,hint:`读取下载浏览器登录状态失败：${failure||"未知错误"}`};
+    }
+    renderDouyinBrowserStatus();
+    return douyinBrowserStatus;
+  })();
+  try{ return await douyinBrowserStatusTask; }
+  finally{ douyinBrowserStatusTask=null; }
+}
+async function douyinBrowserLogin(){
+  const buttons=["#douyinBrowserLogin","#accountBrowserLogin-douyin"]
+    .map(selector=>$(selector)).filter(Boolean);
+  buttons.forEach(button=>{ button.disabled=true; });
+  try{
+    await api("/api/douyin/browser/login",{method:"POST"});
+    toast("已在浏览器打开抖音，请完成登录；登录态保存在本机，无需重复登录","ok");
+  }catch(e){
+    toast(`打开下载浏览器失败：${String(e&&e.message||"未知错误")}`,"warn");
+  }finally{
+    buttons.forEach(button=>{ button.disabled=false; });
+  }
 }
 async function loadDouyinStatus(force=false){
   const statusEl=$("#douyinStatus");
@@ -5624,6 +5683,10 @@ if($("#douyinMore"))$("#douyinMore").onclick=douyinLoadMore;
 if($("#douyinSelectAll"))$("#douyinSelectAll").onclick=douyinSelectAll;
 if($("#douyinImportSelected"))$("#douyinImportSelected").onclick=douyinImportSelected;
 if($("#douyinLogin"))$("#douyinLogin").onclick=()=>accountLoginBegin("douyin");
+if($("#douyinBrowserLogin"))$("#douyinBrowserLogin").onclick=douyinBrowserLogin;
+if($("#accountBrowserLogin-douyin"))$("#accountBrowserLogin-douyin").onclick=douyinBrowserLogin;
+if($("#douyinBrowserRefresh"))$("#douyinBrowserRefresh").onclick=()=>loadDouyinBrowserStatus(true);
+if($("#accountBrowserRefresh-douyin"))$("#accountBrowserRefresh-douyin").onclick=()=>loadDouyinBrowserStatus(true);
 if($("#douyinAccountSwitch"))$("#douyinAccountSwitch").onclick=()=>accountSwitch("douyin");
 if($("#accountLoginCancel"))$("#accountLoginCancel").onclick=accountLoginCancel;
 if($("#accountLoginRetry"))$("#accountLoginRetry").onclick=()=>accountLoginBegin(accountLogin.platform||"douyin");
@@ -8782,7 +8845,8 @@ $("#setSearchKeyClear").onclick=async()=>{
 };
 $("#envRefresh").onclick=()=>{
   loadEnvironment(); loadStorage(); loadDiarizationStatus();
-  loadDouyinStatus(true); loadBiliStatus(true); loadCliUpdates(true);
+  loadDouyinStatus(true); loadDouyinBrowserStatus(true);
+  loadBiliStatus(true); loadCliUpdates(true);
   toast("正在重新检测运行环境…");
 };
 $("#storageCleanup").onclick=cleanupStorage;
@@ -9048,4 +9112,5 @@ syncExportControls();
 renderSearchProviderOptions();
 setSumView("summary");
 loadSetupWizardState();
-loadList(); loadSettings(); loadDouyinStatus(); loadBiliStatus(); loadCliUpdates();
+loadList(); loadSettings(); loadDouyinStatus(); loadDouyinBrowserStatus();
+loadBiliStatus(); loadCliUpdates();
