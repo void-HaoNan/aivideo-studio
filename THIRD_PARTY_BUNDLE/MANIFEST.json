@@ -1,0 +1,1149 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-05T08:18:35.925570+00:00",
+  "package_count": 59,
+  "missing_license": [
+    {
+      "name": "ctranslate2",
+      "version": "4.9.1"
+    },
+    {
+      "name": "flatbuffers",
+      "version": "25.12.19"
+    },
+    {
+      "name": "PySide6",
+      "version": "6.8.3"
+    },
+    {
+      "name": "PySide6_Addons",
+      "version": "6.8.3"
+    },
+    {
+      "name": "PySide6_Essentials",
+      "version": "6.8.3"
+    },
+    {
+      "name": "rapidocr-onnxruntime",
+      "version": "1.4.4"
+    },
+    {
+      "name": "sherpa-onnx-core",
+      "version": "2.0.3"
+    },
+    {
+      "name": "shiboken6",
+      "version": "6.8.3"
+    },
+    {
+      "name": "tokenizers",
+      "version": "0.23.3"
+    }
+  ],
+  "packages": [
+    {
+      "name": "altgraph",
+      "version": "0.17.5",
+      "license": "MIT",
+      "package_dir": "altgraph-0.17.5",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "altgraph-0.17.5/LICENSE",
+          "bytes": 1002,
+          "sha256": "6c194d6db0c64d45535d10c95142b9b0cda7b7dcc7f1ddee302b3d536f3dbe46"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "annotated-doc",
+      "version": "0.0.7",
+      "license": "MIT",
+      "package_dir": "annotated-doc-0.0.7",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "annotated-doc-0.0.7/licenses/LICENSE",
+          "bytes": 1086,
+          "sha256": "fff170779a6acbf65abdb405c087f1cee1786691e4a96a4034517e4a504a0cdf"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "license": "MIT",
+      "package_dir": "annotated-types-0.8.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "annotated-types-0.8.0/licenses/LICENSE",
+          "bytes": 1083,
+          "sha256": "fe1049884b1a0d9342901e88e07f32925d24b3121d9972b6a6805fb9824b095d"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "anyio",
+      "version": "4.16.0",
+      "license": "MIT",
+      "package_dir": "anyio-4.16.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "anyio-4.16.0/licenses/LICENSE",
+          "bytes": 1081,
+          "sha256": "5361ac9dc58f2ef5fd2e9b09c68297c17f04950909bbc8023bdb82eacf22c2b0"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "av",
+      "version": "16.1.0",
+      "license": "BSD-3-Clause",
+      "package_dir": "av-16.1.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "av-16.1.0/licenses/LICENSE.txt",
+          "bytes": 1528,
+          "sha256": "f32ebcb6007dcc05eea369b3820e6391b0a7ef1ed763f30f1aca15dfdbacbe96"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "click",
+      "version": "8.5.1",
+      "license": "BSD-3-Clause",
+      "package_dir": "click-8.5.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "click-8.5.1/licenses/LICENSE.txt",
+          "bytes": 1475,
+          "sha256": "9a8ad106a394e853bfe21f42f4e72d592819a22805d991b5f3275029292b658d"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "license": "",
+      "package_dir": "colorama-0.4.6",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "colorama-0.4.6/licenses/LICENSE.txt",
+          "bytes": 1491,
+          "sha256": "cac35c02686e5d04a5a7140bfb3b36e73aed496656e891102e428886d7930318"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "ctranslate2",
+      "version": "4.9.1",
+      "license": "MIT",
+      "package_dir": "ctranslate2-4.9.1",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "fastapi",
+      "version": "0.165.0",
+      "license": "MIT",
+      "package_dir": "fastapi-0.165.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "fastapi-0.165.0/licenses/LICENSE",
+          "bytes": 1086,
+          "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "faster-whisper",
+      "version": "1.2.1",
+      "license": "MIT",
+      "package_dir": "faster-whisper-1.2.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "faster-whisper-1.2.1/LICENSE",
+          "bytes": 1064,
+          "sha256": "af6798135e729f8aa6c853936d037dfdea449734d26b8ea6a89805fca758c0d5"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "filelock",
+      "version": "4.3.1",
+      "license": "MIT",
+      "package_dir": "filelock-4.3.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "filelock-4.3.1/licenses/LICENSE",
+          "bytes": 1088,
+          "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "flatbuffers",
+      "version": "25.12.19",
+      "license": "Apache 2.0",
+      "package_dir": "flatbuffers-25.12.19",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "fsspec",
+      "version": "2026.9.0",
+      "license": "BSD-3-Clause",
+      "package_dir": "fsspec-2026.9.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "fsspec-2026.9.0/licenses/LICENSE",
+          "bytes": 1513,
+          "sha256": "2dc35496ce53a7307915c008a844aad53e772b49b34cdd00445067691407ec94"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "greenlet",
+      "version": "3.5.6",
+      "license": "MIT AND PSF-2.0",
+      "package_dir": "greenlet-3.5.6",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "greenlet-3.5.6/licenses/LICENSE",
+          "bytes": 1464,
+          "sha256": "ab977b654605670319509481ece49198f405a129372ac38c96f51cd96c2f452e"
+        },
+        {
+          "source": "python-environment",
+          "dest": "greenlet-3.5.6/licenses/LICENSE.PSF",
+          "bytes": 2471,
+          "sha256": "69efa689cc7aec7736236d3039c1d665e4b0c734a5bfea5abf633023abb2fff4"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "license": "MIT",
+      "package_dir": "h11-0.16.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "h11-0.16.0/licenses/LICENSE.txt",
+          "bytes": 1124,
+          "sha256": "37db5bb85926db28a427a25867f10b1232003aea1be69ccb851138adb8e6f361"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "hf-xet",
+      "version": "1.8.0",
+      "license": "Apache-2.0",
+      "package_dir": "hf-xet-1.8.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "hf-xet-1.8.0/licenses/LICENSE",
+          "bytes": 11558,
+          "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "httpcore2",
+      "version": "2.16.2",
+      "license": "BSD-3-Clause",
+      "package_dir": "httpcore2-2.16.2",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "httpcore2-2.16.2/licenses/LICENSE.md",
+          "bytes": 1599,
+          "sha256": "c4df125c807b0613501e943a5c92496dd11d2c16604ce396097a8dde396304d9"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "httpx2",
+      "version": "2.16.2",
+      "license": "BSD-3-Clause",
+      "package_dir": "httpx2-2.16.2",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "httpx2-2.16.2/licenses/LICENSE.md",
+          "bytes": 1589,
+          "sha256": "7e7d6dbaf7fe160d39fd6e84fd02c33cab96bcbea34d36998d545bceb4a19c30"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "huggingface_hub",
+      "version": "2.4.0",
+      "license": "Apache-2.0",
+      "package_dir": "huggingface-hub-2.4.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "huggingface-hub-2.4.0/licenses/LICENSE",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "idna",
+      "version": "3.20",
+      "license": "BSD-3-Clause",
+      "package_dir": "idna-3.20",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "idna-3.20/licenses/LICENSE.md",
+          "bytes": 1541,
+          "sha256": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5",
+      "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "package_dir": "numpy-2.5.5",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/LICENSE.txt",
+          "bytes": 45831,
+          "sha256": "a804dff0ead9fadc5293456410bcbfc32bf024be9c4513459663fb7b442d2341"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/_core/include/numpy/libdivide/LICENSE.txt",
+          "bytes": 1039,
+          "sha256": "d544761558b510866c21f7e8a2d5716fca76e0b98117e3b6b86314db7244d150"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/_core/src/common/pythoncapi-compat/COPYING",
+          "bytes": 704,
+          "sha256": "aea41976c720f91bd19725c16916a1ace40eb1ea42620d340e587a5de4bbcea0"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/_core/src/highway/LICENSE",
+          "bytes": 21155,
+          "sha256": "d208152e2777ffd0126eacc1bd21c0320d69e4e6b622d21a2a12a47e8ef73763"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/_core/src/npysort/x86-simd-sort/LICENSE.md",
+          "bytes": 1542,
+          "sha256": "a732977853530066790c42817087f4829b518dd98d340c916acbfd227e39d3cb"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/_core/src/umath/svml/LICENSE",
+          "bytes": 1573,
+          "sha256": "585483905b13d4b42f800c55ba99e89d6e2e33ccd5f503e201c07531d148ff41"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/fft/pocketfft/LICENSE.md",
+          "bytes": 1523,
+          "sha256": "8db000e158c162e7249787852d8c69764706502ccee725c06641b31c1e95c8af"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/linalg/lapack_lite/LICENSE.txt",
+          "bytes": 2314,
+          "sha256": "19060ef465e1797d682ee0fc3081bd25ab1395e995e43d25c9d13c95d9a3cd6b"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/ma/LICENSE",
+          "bytes": 1616,
+          "sha256": "d78dbb208b80d92b4d333e41a4baae50d12444f46e53199fa7726a91de6e2da7"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/LICENSE.md",
+          "bytes": 3582,
+          "sha256": "b4bc2f4fa1c95778f1ed3dd8f14706bece399475b978f9f34b5d3cd72521b48a"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/src/distributions/LICENSE.md",
+          "bytes": 2805,
+          "sha256": "cf5619f25b112d5ce7c896efffc8e610bcb345dfadcc19f2c1460aa48fff2c9e"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/src/mt19937/LICENSE.md",
+          "bytes": 2986,
+          "sha256": "92c10699884321f1c2947fe2a70ab23b0fbf1507f756d89dd08f38c61fc3d4fa"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/src/pcg64/LICENSE.md",
+          "bytes": 1176,
+          "sha256": "41190663b77bee5302386495a07b7eabfbfa571aa0ae2f11da6764162062fc4f"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/src/philox/LICENSE.md",
+          "bytes": 1540,
+          "sha256": "322ac46d870c8aeead6c53adcccc839296fb3c8e456eae155081297daf7f8013"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/src/sfc64/LICENSE.md",
+          "bytes": 1253,
+          "sha256": "28cad82ce1379dc529df30da78ec012d7d0d1d576b03ddcb93388aee53659f59"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/licenses/numpy/random/src/splitmix64/LICENSE.md",
+          "bytes": 340,
+          "sha256": "454ec7350e478e037061850b67395753b425b1cb0a34bbc26290b020bf89d763"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/numpy/_core/include/numpy/random/LICENSE.txt",
+          "bytes": 1039,
+          "sha256": "d544761558b510866c21f7e8a2d5716fca76e0b98117e3b6b86314db7244d150"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/numpy/ma/LICENSE",
+          "bytes": 1616,
+          "sha256": "d78dbb208b80d92b4d333e41a4baae50d12444f46e53199fa7726a91de6e2da7"
+        },
+        {
+          "source": "python-environment",
+          "dest": "numpy-2.5.5/numpy/random/LICENSE.md",
+          "bytes": 3582,
+          "sha256": "b4bc2f4fa1c95778f1ed3dd8f14706bece399475b978f9f34b5d3cd72521b48a"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "nvidia-cublas-cu12",
+      "version": "12.9.2.10",
+      "license": "LicenseRef-NVIDIA-Proprietary",
+      "package_dir": "nvidia-cublas-cu12-12.9.2.10",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "nvidia-cublas-cu12-12.9.2.10/licenses/License.txt",
+          "bytes": 59262,
+          "sha256": "ad6f5853fba0ca0d159d0f58d49ae49830c2f8c93f7a92648b9ce90adb4c6ccd"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "nvidia-cuda-nvrtc-cu12",
+      "version": "12.9.86",
+      "license": "LicenseRef-NVIDIA-Proprietary",
+      "package_dir": "nvidia-cuda-nvrtc-cu12-12.9.86",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "nvidia-cuda-nvrtc-cu12-12.9.86/licenses/License.txt",
+          "bytes": 59262,
+          "sha256": "ad6f5853fba0ca0d159d0f58d49ae49830c2f8c93f7a92648b9ce90adb4c6ccd"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "nvidia-cuda-runtime-cu12",
+      "version": "12.9.79",
+      "license": "LicenseRef-NVIDIA-Proprietary",
+      "package_dir": "nvidia-cuda-runtime-cu12-12.9.79",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "nvidia-cuda-runtime-cu12-12.9.79/licenses/License.txt",
+          "bytes": 59262,
+          "sha256": "ad6f5853fba0ca0d159d0f58d49ae49830c2f8c93f7a92648b9ce90adb4c6ccd"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "nvidia-cudnn-cu12",
+      "version": "9.28.1.4",
+      "license": "LicenseRef-NVIDIA-Proprietary",
+      "package_dir": "nvidia-cudnn-cu12-9.28.1.4",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "nvidia-cudnn-cu12-9.28.1.4/licenses/LICENSE",
+          "bytes": 29574,
+          "sha256": "295a1b7118d3417f5d6a943e5f87b59e2a0631fb277129c3b15dee6248adc7cf"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "onnxruntime",
+      "version": "1.32.0",
+      "license": "MIT License",
+      "package_dir": "onnxruntime-1.32.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "onnxruntime-1.32.0/onnxruntime/LICENSE",
+          "bytes": 1094,
+          "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+        },
+        {
+          "source": "python-environment",
+          "dest": "onnxruntime-1.32.0/onnxruntime/ThirdPartyNotices.txt",
+          "bytes": 341120,
+          "sha256": "bf8073fd6a112ac2a656bb60799652127e881689e51d37ad20df446cd5188b2d"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "opencv-python",
+      "version": "5.1.0.95",
+      "license": "Apache 2.0",
+      "package_dir": "opencv-python-5.1.0.95",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "opencv-python-5.1.0.95/cv2/LICENSE-3RD-PARTY.txt",
+          "bytes": 184750,
+          "sha256": "161002b0db58605237b44519c36b693520c43a531bb3a35c2ef0eea1842694ba"
+        },
+        {
+          "source": "python-environment",
+          "dest": "opencv-python-5.1.0.95/cv2/LICENSE.txt",
+          "bytes": 1090,
+          "sha256": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107"
+        },
+        {
+          "source": "python-environment",
+          "dest": "opencv-python-5.1.0.95/LICENSE-3RD-PARTY.txt",
+          "bytes": 184750,
+          "sha256": "161002b0db58605237b44519c36b693520c43a531bb3a35c2ef0eea1842694ba"
+        },
+        {
+          "source": "python-environment",
+          "dest": "opencv-python-5.1.0.95/LICENSE.txt",
+          "bytes": 1090,
+          "sha256": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.45.3",
+      "license": "Apache-2.0",
+      "package_dir": "opentelemetry-api-1.45.3",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "opentelemetry-api-1.45.3/licenses/LICENSE",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "packaging",
+      "version": "26.4",
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "package_dir": "packaging-26.4",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "packaging-26.4/licenses/LICENSE",
+          "bytes": 197,
+          "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48"
+        },
+        {
+          "source": "python-environment",
+          "dest": "packaging-26.4/licenses/LICENSE.APACHE",
+          "bytes": 10174,
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        },
+        {
+          "source": "python-environment",
+          "dest": "packaging-26.4/licenses/LICENSE.BSD",
+          "bytes": 1344,
+          "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pefile",
+      "version": "2024.8.26",
+      "license": "MIT",
+      "package_dir": "pefile-2024.8.26",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pefile-2024.8.26/LICENSE",
+          "bytes": 1083,
+          "sha256": "b44409c067c6da52bfb54bb6624fb11a7b52157c3a13ae1400232f8196e86ad3"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pillow",
+      "version": "13.0.0",
+      "license": "MIT-CMU",
+      "package_dir": "pillow-13.0.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pillow-13.0.0/licenses/LICENSE",
+          "bytes": 78481,
+          "sha256": "988ffe8ab3480b0f4e9a0ab2702bffd73d9fb6b47198043fb3ba101a62fac236"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pip",
+      "version": "25.0.1",
+      "license": "MIT",
+      "package_dir": "pip-25.0.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pip-25.0.1/LICENSE.txt",
+          "bytes": 1093,
+          "sha256": "634300a669d49aeae65b12c6c48c924c51a4cdf3d1ff086dc3456dc8bcaa2104"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "playwright",
+      "version": "1.65.2",
+      "license": "Apache-2.0",
+      "package_dir": "playwright-1.65.2",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "playwright-1.65.2/licenses/LICENSE",
+          "bytes": 11399,
+          "sha256": "7fab1461b41970ff376f1c9303a637076bfaaeb71cd12dd3a1c44aaf59a1a2b9"
+        },
+        {
+          "source": "python-environment",
+          "dest": "playwright-1.65.2/playwright/driver/LICENSE",
+          "bytes": 159309,
+          "sha256": "cbc91dba25c546898544155e1c0fce897f00e3f1df0afc795b8da891d38f92d9"
+        },
+        {
+          "source": "python-environment",
+          "dest": "playwright-1.65.2/playwright/driver/package/LICENSE",
+          "bytes": 11601,
+          "sha256": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb"
+        },
+        {
+          "source": "python-environment",
+          "dest": "playwright-1.65.2/playwright/driver/package/NOTICE",
+          "bytes": 254,
+          "sha256": "6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d"
+        },
+        {
+          "source": "python-environment",
+          "dest": "playwright-1.65.2/playwright/driver/package/ThirdPartyNotices.txt",
+          "bytes": 676,
+          "sha256": "a549d329bad8806fe279f0ecae0fc0270dec7e7c2dc8ec10f90e394f7c32b144"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "protobuf",
+      "version": "7.36.2",
+      "license": "3-Clause BSD License",
+      "package_dir": "protobuf-7.36.2",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "protobuf-7.36.2/LICENSE",
+          "bytes": 1732,
+          "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pyclipper",
+      "version": "1.4.0",
+      "license": "MIT",
+      "package_dir": "pyclipper-1.4.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pyclipper-1.4.0/licenses/LICENSE",
+          "bytes": 1131,
+          "sha256": "73c25539e7fb486b834c33747d579e0bc56c0f984294c88f3cb2329420ba300f"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.4",
+      "license": "MIT",
+      "package_dir": "pydantic-2.14.4",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pydantic-2.14.4/licenses/LICENSE",
+          "bytes": 1129,
+          "sha256": "a9e186f3ca16b5eef84318e7a701721351a00cb7b8ae3a4394b67b49e3529ef3"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pydantic_core",
+      "version": "2.50.5",
+      "license": "MIT",
+      "package_dir": "pydantic-core-2.50.5",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pydantic-core-2.50.5/licenses/LICENSE",
+          "bytes": 1101,
+          "sha256": "fbe7f615f18d135c07000e5a86325db27f42c7729699ef166ac1f7a3f4586bf4"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pyinstaller",
+      "version": "6.22.3",
+      "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "package_dir": "pyinstaller-6.22.3",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pyinstaller-6.22.3/licenses/COPYING.txt",
+          "bytes": 32604,
+          "sha256": "0598064c7d2718e38d7914a7d08343b2fa008e3bea9ebba2aa7a6ffa5900dd64"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "pyinstaller-hooks-contrib",
+      "version": "2026.10",
+      "license": "",
+      "package_dir": "pyinstaller-hooks-contrib-2026.10",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pyinstaller-hooks-contrib-2026.10/licenses/LICENSE",
+          "bytes": 27666,
+          "sha256": "91d0baaff00773038e72c0a1fc9d5d2d38706b7a2b9c04f34296608f931b9cd0"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "PySide6",
+      "version": "6.8.3",
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "package_dir": "pyside6-6.8.3",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "PySide6_Addons",
+      "version": "6.8.3",
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "package_dir": "pyside6-addons-6.8.3",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "PySide6_Essentials",
+      "version": "6.8.3",
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "package_dir": "pyside6-essentials-6.8.3",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "pywin32-ctypes",
+      "version": "0.2.3",
+      "license": "BSD-3-Clause",
+      "package_dir": "pywin32-ctypes-0.2.3",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pywin32-ctypes-0.2.3/LICENSE.txt",
+          "bytes": 1644,
+          "sha256": "dfa83b3e2709adfcdb838d9ad55823ca674abb780e60563d9dd9544ccbf785e9"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.4",
+      "license": "MIT",
+      "package_dir": "pyyaml-6.0.4",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "pyyaml-6.0.4/licenses/LICENSE",
+          "bytes": 1101,
+          "sha256": "8d3928f9dc4490fd635707cb88eb26bd764102a7282954307d3e5167a577e8a4"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "rapidocr-onnxruntime",
+      "version": "1.4.4",
+      "license": "Apache-2.0",
+      "package_dir": "rapidocr-onnxruntime-1.4.4",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "setuptools",
+      "version": "84.2.1",
+      "license": "MIT",
+      "package_dir": "setuptools-84.2.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/licenses/LICENSE",
+          "bytes": 1023,
+          "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE",
+          "bytes": 7634,
+          "sha256": "ade78d04982d69972d444a8e14a94f87a2334dd3855cc80348ea8e240aa0df2d"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/backports.tarfile-1.2.0.dist-info/LICENSE",
+          "bytes": 1023,
+          "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/importlib_metadata-8.7.1.dist-info/licenses/LICENSE",
+          "bytes": 10278,
+          "sha256": "458502e12d97bbf64438606a20044aa85eb05fb0a8a807bb35dbec253fd1fc04"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/jaraco.text-4.0.0.dist-info/LICENSE",
+          "bytes": 1023,
+          "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/jaraco_context-6.1.0.dist-info/licenses/LICENSE",
+          "bytes": 1076,
+          "sha256": "9755a18519666e5f0f4cae3daad3d7012bcae48a600b31237d75e9fe134e6683"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/jaraco_functools-4.4.0.dist-info/licenses/LICENSE",
+          "bytes": 1076,
+          "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/more_itertools-10.8.0.dist-info/licenses/LICENSE",
+          "bytes": 1053,
+          "sha256": "09f1c8c9e941af3e584d59641ea9b87d83c0cb0fd007eb5ef391a7e2643c1a46"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE",
+          "bytes": 197,
+          "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE.APACHE",
+          "bytes": 10174,
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE.BSD",
+          "bytes": 1344,
+          "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/platformdirs-4.4.0.dist-info/licenses/LICENSE",
+          "bytes": 1089,
+          "sha256": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/tomli-2.4.0.dist-info/licenses/LICENSE",
+          "bytes": 1072,
+          "sha256": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt",
+          "bytes": 1107,
+          "sha256": "30c23618679108f3e8ea1d2a658c7ca417bdfc891c98ef1a89fa4ff0c9828654"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/_vendor/zipp-3.23.0.dist-info/licenses/LICENSE",
+          "bytes": 1076,
+          "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/config/NOTICE",
+          "bytes": 493,
+          "sha256": "2dddf08818297a3b89d43d95ff659d8da85741108c9136dfa3a4d856c0623bd8"
+        },
+        {
+          "source": "python-environment",
+          "dest": "setuptools-84.2.1/setuptools/config/_validate_pyproject/NOTICE",
+          "bytes": 18737,
+          "sha256": "09c9bcea95ca086f8bc5bed174e40bc835b297d40fb5f86bbbb570fe0a5581a7"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "shapely",
+      "version": "2.2.0",
+      "license": "BSD-3-Clause",
+      "package_dir": "shapely-2.2.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "shapely-2.2.0/licenses/LICENSE.txt",
+          "bytes": 1612,
+          "sha256": "e8cd7d34604d2758ff589f0f34d6ed79c3f7fb14aaf5e12fb09221421391a3bf"
+        },
+        {
+          "source": "python-environment",
+          "dest": "shapely-2.2.0/licenses/LICENSE_GEOS",
+          "bytes": 27296,
+          "sha256": "7233baa9a7d4a17257b357706b7dbdc4b675e5ca45425b3418673b16990cf239"
+        },
+        {
+          "source": "python-environment",
+          "dest": "shapely-2.2.0/licenses/LICENSE_win32",
+          "bytes": 1180,
+          "sha256": "fdbb2abb8c598c8888755b52340bddcee38668a2def23e51e7d9e3f187bb8d51"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "sherpa_onnx",
+      "version": "2.0.3",
+      "license": "Apache licensed, as found in the LICENSE file",
+      "package_dir": "sherpa-onnx-2.0.3",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "sherpa-onnx-2.0.3/licenses/LICENSE",
+          "bytes": 11560,
+          "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "sherpa-onnx-core",
+      "version": "2.0.3",
+      "license": "Apache-2.0",
+      "package_dir": "sherpa-onnx-core-2.0.3",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "shiboken6",
+      "version": "6.8.3",
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "package_dir": "shiboken6-6.8.3",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
+      "license": "MIT",
+      "package_dir": "six-1.17.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "six-1.17.0/LICENSE",
+          "bytes": 1066,
+          "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "starlette",
+      "version": "1.10.0",
+      "license": "BSD-3-Clause",
+      "package_dir": "starlette-1.10.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "starlette-1.10.0/licenses/LICENSE.md",
+          "bytes": 1518,
+          "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "tokenizers",
+      "version": "0.23.3",
+      "license": "",
+      "package_dir": "tokenizers-0.23.3",
+      "files": [],
+      "missing": true
+    },
+    {
+      "name": "tqdm",
+      "version": "4.70.1",
+      "license": "MPL-2.0 AND MIT",
+      "package_dir": "tqdm-4.70.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "tqdm-4.70.1/licenses/LICENCE",
+          "bytes": 1985,
+          "sha256": "fcff87c3a47ce8028a8512aa182d4fcf0ad1c90544ee75cf9b343684cac194de"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "truststore",
+      "version": "0.10.5",
+      "license": "MIT",
+      "package_dir": "truststore-0.10.5",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "truststore-0.10.5/licenses/LICENSE",
+          "bytes": 1086,
+          "sha256": "33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "license": "PSF-2.0",
+      "package_dir": "typing-extensions-4.16.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "typing-extensions-4.16.0/licenses/LICENSE",
+          "bytes": 13936,
+          "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.5",
+      "license": "MIT",
+      "package_dir": "typing-inspection-0.4.5",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "typing-inspection-0.4.5/licenses/LICENSE",
+          "bytes": 1090,
+          "sha256": "804b59b25f2c31bd278f9202a19ae49a3945aa2664387e2d0a128c7cacc61ec3"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.54.0",
+      "license": "BSD-3-Clause",
+      "package_dir": "uvicorn-0.54.0",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "uvicorn-0.54.0/licenses/LICENSE.md",
+          "bytes": 1526,
+          "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "yt-dlp",
+      "version": "2026.11.23",
+      "license": "Unlicense",
+      "package_dir": "yt-dlp-2026.11.23",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "yt-dlp-2026.11.23/licenses/LICENSE",
+          "bytes": 1211,
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+        }
+      ],
+      "missing": false
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <title>视频信息提取台插件</title>
+</head>
+<body>
+  <header class="card head">
+    <h1><img class="brand-mark" src="icons/brand-32.png" alt="" width="32" height="32" /><span>视频信息提取台插件</span></h1>
+    <div id="video" class="video">正在读取当前视频…</div>
+    <div class="head-foot">
+      <div id="platforms" class="platforms">支持 B站 / 抖音 / YouTube</div>
+      <button id="openConsole" class="secondary head-link" type="button" title="打开视频信息提取台">打开视频信息提取台</button>
+    </div>
+  </header>
+  <section class="card">
+    <label class="field-label" for="preset">处理方式</label>
+    <select id="preset" title="处理方式会随本次保存为全局默认设置；重新处理只对当前视频生效。"></select>
+    <div id="summary" class="summary" role="status"></div>
+    <div id="custom" class="custom" hidden>
+      <label><input type="checkbox" id="asr" checked><span>字幕转写</span></label>
+      <label><input type="checkbox" id="ocr"><span>画面文字转写</span></label>
+      <label><input type="checkbox" id="vision"><span>画面语义转写</span></label>
+      <label><input type="checkbox" id="diarization"><span>说话人分离</span></label>
+    </div>
+    <div id="cloud" class="cloud" hidden>
+      <p class="cloud-text">画面语义转写会上传抽帧，并产生云端费用。</p>
+      <label class="consent" for="visionConsent">
+        <input type="checkbox" id="visionConsent">
+        <span>我已知晓本次会上传抽帧并产生云端费用，本次处理方式将保存为全局默认设置</span>
+      </label>
+    </div>
+  </section>
+  <div class="actions">
+    <button id="process" class="primary" type="button">处理当前视频</button>
+    <button id="reprocess" class="secondary" type="button" hidden>按新配置重新处理</button>
+    <button id="retrySettings" class="secondary retry" type="button" hidden>重试读取设置</button>
+  </div>
+  <div id="status" class="status" role="status"></div>
+  <section id="recent" class="card recent" aria-labelledby="recentTitle">
+    <div class="recent-head">
+      <h2 id="recentTitle" class="recent-title">最近任务 <span id="recentMore" class="recent-more" hidden></span></h2>
+      <button id="refreshRecent" class="secondary recent-refresh" type="button">刷新</button>
+    </div>
+    <ul id="recentList" class="recent-list" aria-label="最近任务，可滚动"></ul>
+    <p id="recentEmpty" class="recent-empty" role="status">正在读取最近任务…</p>
+  </section>
+  <details id="pairing" class="pairing card">
+    <summary>插件配对</summary>
+    <p id="pairStatus" class="pair-hint" role="alert" hidden></p>
+    <p class="hint">配对码由视频信息提取台生成；已配对后无需重复输入。</p>
+    <label class="field-label" for="pairToken">配对码</label>
+    <input id="pairToken" type="password" autocomplete="off">
+    <div class="pairing-actions">
+      <button id="pair" class="secondary" type="button">配对</button>
+      <button id="openConsolePair" class="secondary" type="button">打开视频信息提取台</button>
+    </div>
+    <div class="server">
+      <label class="field-label" for="serverUrl">本机服务地址</label>
+      <input id="serverUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+             placeholder="http://127.0.0.1:8000">
+      <p class="hint">仅用于连接本机视频信息提取台；端口被占用时可直接修改并保存，或自动检测可用端口。</p>
+      <div class="pairing-actions">
+        <button id="saveServer" class="secondary" type="button">保存地址</button>
+        <button id="detectServer" class="secondary" type="button">自动检测</button>
+      </div>
+      <p id="serverHint" class="hint server-hint" role="status"></p>
+    </div>
+    <p class="privacy">隐私说明：点击插件图标并授予 activeTab 时，仅读取当前活动标签页的网址与标题，并向本机服务查询该网址是否已处理；内容脚本只在受支持页面的顶层文档运行，不读取 iframe。插件仅与本机视频信息提取台通信（默认 8000，自动检测 8000–8020 及 8080/8081/8888/9000 备用端口）。浏览器本地仅保存服务地址、配对令牌、最近打开的任务编号与主题偏好，最近任务列表每次打开时从本机服务读取；不上传浏览历史，不遍历或读取其他标签页。</p>
+  </details>
+  <script src="presets.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-04T00:00:00+00:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "tools": [
+    {
+      "name": "ffmpeg",
+      "version": "9.0.2-full_build-www.gyan.dev",
+      "source_kind": "PATH",
+      "bundled_path": "ffmpeg.EXE",
+      "bytes": 227823104,
+      "sha256": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
+      "license": "GPL-3.0-or-later",
+      "commercial_obligation": "GPL-3.0-or-later（当前机器为 Gyan.dev full build，含 --enable-gpl 与 libx264/libx265）。随商业软件分发时必须履行 GPL：提供对应源代码或书面源码获取方式、保留版权/许可声明，并确保用户可替换库文件。",
+      "source_offer": "SOURCE_OFFER.md",
+      "required_license_texts": [
+        "GPL-3.0-or-later.txt",
+        "GPL-2.0.txt",
+        "LGPL-2.1.txt",
+        "LGPL-3.0.txt"
+      ],
+      "source": "ffmpeg (PATH)"
+    },
+    {
+      "name": "ffprobe",
+      "version": "9.0.2-full_build-www.gyan.dev",
+      "source_kind": "PATH",
+      "bundled_path": "ffprobe.EXE",
+      "bytes": 227621376,
+      "sha256": "02264dfa4f56baaa31e443ece8aa16d397f6b008200e7fd184d22b9009e75fd3",
+      "license": "GPL-3.0-or-later",
+      "commercial_obligation": "与同源 ffmpeg 相同：GPL-3.0-or-later。分发时需提供对应源代码或书面源码获取方式，并保留版权/许可声明。",
+      "source_offer": "SOURCE_OFFER.md",
+      "required_license_texts": [
+        "GPL-3.0-or-later.txt",
+        "GPL-2.0.txt",
+        "LGPL-2.1.txt",
+        "LGPL-3.0.txt"
+      ],
+      "source": "ffprobe (PATH)"
+    },
+    {
+      "name": "yt-dlp",
+      "version": "2026.11.23",
+      "source_kind": "project-venv-package",
+      "bundled_path": "yt-dlp.exe",
+      "bytes": 0,
+      "sha256": "",
+      "license": "Unlicense",
+      "commercial_obligation": "Unlicense（公共领域）。可免费随包分发；保留其版权与许可声明，不承诺任何平台可用性或 SLA。",
+      "build": "pyinstaller:yt-dlp",
+      "source_offer": "",
+      "required_license_texts": [],
+      "source": "yt-dlp (project-venv-package)"
+    }
+  ],
+  "rapidocr": {
+    "config": "config.yaml",
+    "models": [
+      "ch_PP-OCRv4_det_infer.onnx",
+      "ch_PP-OCRv4_rec_infer.onnx",
+      "ch_ppocr_mobile_v2.0_cls_infer.onnx"
+    ]
+  },
+  "commercial_note": "ffmpeg/ffprobe 为 GPL 构建，随包分发必须履行 GPL 源码提供等义务；详见 commercial_obligation、SOURCE_OFFER.md 与安装包内 THIRD_PARTY_BUNDLE/licenses/。",
+  "source_compliance": {
+    "source_offer": "SOURCE_OFFER.md",
+    "license_dir": "THIRD_PARTY_BUNDLE/licenses",
+    "license_texts": [
+      "GPL-3.0-or-later.txt",
+      "GPL-2.0.txt",
+      "LGPL-2.1.txt",
+      "LGPL-3.0.txt"
+    ],
+    "gpl_components": [
+      "ffmpeg",
+      "ffprobe",
+      "libx264",
+      "libx265"
+    ]
+  }
+}

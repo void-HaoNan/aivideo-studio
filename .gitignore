@@ -1,0 +1,65 @@
+# ===== 运行环境 =====
+.venv/
+
+# ===== 大型模型与权重（可重新下载，不入库）=====
+models/
+
+# ===== 运行时数据（含密钥密文与用户数据，整体禁止入库）=====
+data/*
+!data/.gitkeep
+
+# ===== 本地运行配置（由 config.example.json 复制，可能含个人路径，不入库）=====
+/config.json
+
+# ===== 任务产物与临时文件（可重建，保留空目录占位）=====
+work/*
+tmp/*
+out/
+output/
+logs/
+!work/.gitkeep
+!tmp/.gitkeep
+
+# ===== 浏览器登录态与 Cookie（含隐私，禁止入库）=====
+browser_profile/
+cookies/
+
+# ===== 缓存与编译产物 =====
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# ===== 媒体与图片产物 =====
+*.mp4
+*.wav
+*.png
+*.jpg
+*.jpeg
+*.webp
+font.ttc
+# 品牌图标是交付资产：仅放行插件图标目录，其余 PNG 仍不入库
+!extension/icons/*.png
+# 自愿赞助页的收款码是界面交付资产，需要入库
+!web/pay-wechat.png
+!web/pay-alipay.png
+
+# ===== 本机运行发现文件与浏览器导入产物 =====
+.instance.lock
+runtime.json
+data/license.json
+imports/
+
+# ===== 个人数据与运行缓存（禁止入库）=====
+# 个人热词表
+/terms.txt
+/entity_links/
+/translations/
+
+# ===== 构建产物（可重建，不入库）=====
+/dist/
+/build/
+
+# ===== 本机生成物（快捷方式与调试日志，含绝对路径，不入库）=====
+/*.lnk
+/*.log

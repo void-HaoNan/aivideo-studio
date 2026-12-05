@@ -1,0 +1,59 @@
+# ============================================================================
+# 视频信息提取台（AIVideoStudio）干净直接依赖清单
+#
+# 本文件只保留源码实际使用/必需的直接依赖，已剔除当前环境中的零引用遗留包
+# （浏览器 Cookie 读取、感知哈希、科学计算、Windows COM 等历史安装项）。
+# 版本与 requirements.lock.txt 保持一致，便于复现；传递依赖交给 pip 解析。
+#
+# 两个发行变体：
+#
+# 1) CPU-only 轻量包（默认，约 1GB 以内，无需 NVIDIA GPU）
+#      python -m pip install -r requirements.clean.txt
+#    打包默认就是 CPU-only；显式设置 AIVIDEO_CPU_ONLY=0 才构建 CUDA 变体。
+#
+# 2) CUDA 12 加速包（需要 NVIDIA 驱动与支持的显卡）
+#    先安装本文件，再取消下面 [CUDA 12] 区块的注释后重新执行：
+#      python -m pip install -r requirements.clean.txt
+#    config.json 中 asr.local.device="cuda"、compute_type="float16"；
+#    CPU 变体使用 device="cpu"、compute_type="int8"。
+#
+# 注意：ffmpeg/ffprobe 是外部可执行程序，不由本文件安装；PyInstaller 构建会
+# 从当前机器收集它们并记录版本/来源/GPL 义务。yt-dlp 的控制台 exe 从当前虚拟
+# 环境的 yt_dlp 包构建，随包分发，最终用户无需另装 Python 或 yt-dlp。
+# ============================================================================
+
+# ---- Web 服务与数据模型 ----
+fastapi==0.165.0
+uvicorn==0.54.0
+pydantic==2.14.4
+
+# ---- 数值、图像与 OCR ----
+numpy==2.5.5
+pillow==13.0.0
+opencv-python==5.1.0.95
+onnxruntime==1.32.0
+rapidocr-onnxruntime==1.4.4
+
+# ---- 本地语音识别与说话人分离 ----
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+av==16.1.0
+sherpa-onnx==2.0.3
+
+# ---- 下载与浏览器自动化 ----
+yt-dlp==2026.11.23
+playwright==1.65.2
+
+# ---- 配置解析（CTranslate2 / RapidOCR 也会使用）----
+pyyaml==6.0.4
+
+# ---- 首次设置向导界面（可选，LGPL-3.0）----
+# 仅 Qt 向导需要；未安装时 wizard_available() 为 False，程序按无向导模式运行。
+# PySide6 以 LGPL-3.0 分发：随包分发须保留许可声明，并允许用户替换 Qt 库文件。
+PySide6==6.8.3
+
+# ---- [CUDA 12] 仅 CUDA 发行变体启用；CPU-only 保持注释 ----
+# nvidia-cublas-cu12==12.9.2.10
+# nvidia-cuda-nvrtc-cu12==12.9.86
+# nvidia-cuda-runtime-cu12==12.9.79
+# nvidia-cudnn-cu12==9.28.1.4

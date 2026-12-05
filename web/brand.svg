@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 液态玻璃品牌标识：64 网格，徽章底 / 播放三角 / 双字幕线为唯一构图；
+       玻璃质感由顶部高光、左上光泽、斜向光带、内描边、底部折射暗层与字形投影叠加而成。
+       主程序通过 #brandTint（feColorMatrix）把徽章底色映射到当前强调色，白色字形不受影响。 -->
+  <defs>
+    <linearGradient id="glass-top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".16"/>
+      <stop offset=".45" stop-color="#ffffff" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glass-depth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".5" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="glass-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".62"/>
+      <stop offset=".55" stop-color="#ffffff" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity=".5"/>
+    </linearGradient>
+    <radialGradient id="glass-sheen" cx=".3" cy=".26" r=".6">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glyph-shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="1" stdDeviation=".8" flood-color="#000000" flood-opacity=".34"/>
+    </filter>
+    <clipPath id="badge-clip">
+      <path d="M14 0H50A14 14 0 0 1 64 14V50A14 14 0 0 1 50 64H14A14 14 0 0 1 0 50V14A14 14 0 0 1 14 0Z"/>
+    </clipPath>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#2563eb"/>
+  <g clip-path="url(#badge-clip)">
+    <path d="M14 0H50A14 14 0 0 1 64 14V50A14 14 0 0 1 50 64H14A14 14 0 0 1 0 50V14A14 14 0 0 1 14 0Z" fill="url(#glass-depth)"/>
+    <ellipse cx="22" cy="16" rx="24" ry="12" fill="url(#glass-sheen)"/>
+    <path d="M14 0H50A14 14 0 0 1 64 14V50A14 14 0 0 1 50 64H14A14 14 0 0 1 0 50V14A14 14 0 0 1 14 0Z" fill="url(#glass-top)"/>
+    <path d="M-6 46 46 -6H60L-6 60Z" fill="rgba(255,255,255,.08)"/>
+    <ellipse cx="34" cy="66" rx="26" ry="9" fill="rgba(255,255,255,.10)"/>
+  </g>
+  <path d="M15 1.25H49A12.75 12.75 0 0 1 61.75 14V50A12.75 12.75 0 0 1 49 62.75H15A12.75 12.75 0 0 1 2.25 50V14A12.75 12.75 0 0 1 15 1.25Z" fill="none" stroke="url(#glass-rim)" stroke-width="1.5"/>
+  <path d="M25 11 41 21 25 31Z" fill="#fff"/>
+  <rect x="18" y="38" width="28" height="5" rx="2.5" fill="#fff"/>
+  <rect x="18" y="49" width="17" height="5" rx="2.5" fill="#fff"/>
+</svg>

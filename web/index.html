@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="mint">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>视频信息提取台</title>
+<link rel="icon" type="image/svg+xml" href="/brand.svg" />
+<link rel="stylesheet" href="app.css" />
+<script src="/config.js"></script>
+</head>
+<body>
+<svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.36 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8V4z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.2A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.7M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a10.7 10.7 0 0 0 4.5-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-seek" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5L8 5.5z"/></symbol>
+  <symbol id="i-batch" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.4 4 5.6 4 9s-1.5 6.6-4 9c-2.5-2.4-4-5.6-4-9s1.5-6.6 4-9z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <!-- 以下图标取自 Feather Icons（MIT）：说明、下箭头、外链、音量三档 -->
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+  <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></symbol>
+  <symbol id="i-volume-1" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></symbol>
+  <symbol id="i-volume-2" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-volume-x" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></symbol>
+</svg>
+<!-- 液态玻璃品牌标识着色：独立 svg（不能放进 overflow:hidden 的 sprite，否则 Chromium 不应用）。
+     feColorMatrix 把 brand.svg 的蓝色徽章底映射到当前强调色，values 由 applyTheme 计算 -->
+<svg class="svg-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <filter id="brandTint" x="0" y="0" width="100%" height="100%"><feColorMatrix id="brandTintMatrix" color-interpolation-filters="sRGB" type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0"/></filter>
+</svg>
+<header class="glass-nav">
+  <h1><img class="brand-mark" src="/brand.svg" alt="" width="24" height="24" /><span class="brand-text">视频信息提取台</span></h1>
+  <div class="import-group" role="group" aria-label="单视频导入">
+    <div class="url-field">
+      <input id="url" name="url" type="url" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" placeholder="粘贴视频链接（B站 / 抖音 / YouTube），或本地文件路径" aria-label="视频链接" />
+      <div class="field-error" id="urlError" role="alert" hidden></div>
+    </div>
+    <button class="btn" id="go"><svg class="ico sm"><use href="#i-download"/></svg> 导入</button>
+  </div>
+  <details class="douyin-import" id="douyinCard">
+    <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从抖音账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+    <div class="douyin-panel glass-panel" role="group" aria-label="从抖音账号导入">
+      <p class="douyin-status" id="douyinStatus" role="status" aria-live="polite">正在检查抖音官方 CLI…</p>
+      <div class="douyin-actions" id="douyinActions" hidden>
+        <button class="btn ghost" id="douyinOwn" type="button"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 我的作品</button>
+        <button class="btn ghost" id="douyinFav" type="button"><svg class="ico sm" aria-hidden="true"><use href="#i-plus"/></svg> 我的收藏</button>
+      </div>
+      <div class="douyin-list" id="douyinList" role="list" aria-live="polite"></div>
+    </div>
+  </details>
+  <div class="top-actions" role="group" aria-label="任务操作">
+    <button class="btn ghost batch-btn" id="batchBtn" type="button" title="批量导入链接或本地文件"><svg class="ico sm"><use href="#i-batch"/></svg> 批量 / 分P</button>
+    <div class="export-control">
+      <button class="btn ghost" id="exportBtn" type="button" title="导出当前任务" aria-haspopup="menu" aria-expanded="false" disabled><svg class="ico sm"><use href="#i-download"/></svg> 导出 <svg class="ico sm" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      <div class="export-menu" id="exportMenu" role="menu" aria-label="导出当前任务" hidden>
+        <button type="button" role="menuitem" data-fmt="md">Markdown(.md)</button>
+        <button type="button" role="menuitem" data-fmt="srt">SRT 字幕(.srt)</button>
+        <button type="button" role="menuitem" data-fmt="vtt">WebVTT(.vtt)</button>
+        <button type="button" role="menuitem" data-fmt="txt">纯文本逐字稿(.txt)</button>
+      </div>
+    </div>
+    <button class="icon-btn" id="settingsBtn" aria-label="打开设置" title="设置" aria-haspopup="dialog" aria-expanded="false"><svg class="ico"><use href="#i-gear"/></svg></button>
+  </div>
+</header>
+
+<div id="hintTooltip" class="hint-tooltip" role="tooltip" popover="manual" hidden></div>
+
+<div class="settings glass-panel" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <h3 id="settingsTitle">设置 <button id="settingsClose" aria-label="关闭设置"><svg class="ico"><use href="#i-close"/></svg></button></h3>
+
+  <div class="settings-nav" id="settingsNav" role="tablist" aria-label="设置分类">
+    <button class="settings-tab on" id="settingsTab-process" type="button" role="tab" aria-selected="true" aria-controls="settingsSection-process" data-section="process" tabindex="0">常规</button>
+    <button class="settings-tab" id="settingsTab-models" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-models" data-section="models" tabindex="-1">模型与 API</button>
+    <button class="settings-tab" id="settingsTab-system" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-system" data-section="system" tabindex="-1">本机环境</button>
+    <button class="settings-tab" id="settingsTab-account" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-account" data-section="account" tabindex="-1">赞助与插件</button>
+  </div>
+
+  <section class="settings-section" id="settingsSection-process" role="tabpanel" aria-labelledby="settingsTab-process" data-section="process">
+    <div class="sec accent sec-base">处理方式</div>
+    <div class="card task-options-card">
+      <div class="field"><label for="taskPreset">默认处理方式</label>
+        <select id="taskPreset" name="task_preset" aria-label="处理方式"></select>
+      </div>
+      <fieldset class="task-custom" id="taskCustom">
+        <legend>处理项</legend>
+        <label><input type="checkbox" id="taskAsr" name="asr_enabled" checked><span>字幕转写</span></label>
+        <label><input type="checkbox" id="taskOcr" name="ocr_enabled"><span>画面文字转写</span></label>
+        <label><input type="checkbox" id="taskVision" name="vision_enabled"><span>画面语义转写</span></label>
+        <label><input type="checkbox" id="taskDiarization" name="diarization_enabled"><span>说话人分离</span></label>
+      </fieldset>
+      <div class="task-option-summary" id="taskOptionSummary" role="status"></div>
+    </div>
+
+    <div class="sec accent sec-base">自动总结与 Token 预算</div>
+    <div class="card">
+      <div class="setting-row"><label class="switch" for="setAutoSummary">任务完成后自动生成总结 <input type="checkbox" id="setAutoSummary" checked /></label><button class="hint-icon" type="button" data-tip="关闭后不再自动生成总结，可随时手动点击生成；有助于控制费用。" aria-label="自动总结说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="setting-row"><label class="switch" for="setSpeakerAutoName">AI 自动命名说话人 <input type="checkbox" id="setSpeakerAutoName" name="speaker_auto_name_enabled" /></label><button class="hint-icon" type="button" data-tip="默认关闭。开启后，说话人分离完成时会把带说话人编号和段号的字幕片段发送到你配置的 AI 总结接口以推断姓名；关闭时字幕不会因此外发。" aria-label="说话人自动命名说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="field"><label for="setTokenBudget">单任务 Token 上限（0=不限）</label><input id="setTokenBudget" name="token_budget_per_task" type="number" min="0" step="1000" value="0" inputmode="numeric" /></div>
+    </div>
+
+    <div class="sec accent sec-subs">字幕与翻译</div>
+    <div class="card">
+      <div class="field"><label for="setTranslateLang">字幕翻译语言</label><select id="setTranslateLang" name="translate_target_language"><option value="zh">简体中文</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option></select></div>
+      <div class="setting-row"><label class="switch" for="setAutoTranslate">打开任务时显示译文 <input type="checkbox" id="setAutoTranslate" /></label><button class="hint-icon" type="button" data-tip="字幕语种与翻译语言不同时，在原文下方显示一行译文。翻译使用 AI 总结模型，同一任务只翻译一次。" aria-label="译文说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="setting-row"><label class="switch" for="setAutoSubs">打开任务时显示悬浮字幕 <input type="checkbox" id="setAutoSubs" /></label><button class="hint-icon" type="button" data-tip="在播放器画面底部显示当前字幕，全屏时同样可见。播放器控制条上的“译文 / 字幕”按钮只对当次生效。" aria-label="悬浮字幕说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="field"><label for="setSubsFontSize">字幕字号（px）</label><input id="setSubsFontSize" name="subs_font_size" type="number" min="12" max="28" step="1" value="15" inputmode="numeric" /></div>
+      <div class="field"><label for="setSubsBgOpacity">字幕背景不透明度 <output id="setSubsBgOpacityValue" for="setSubsBgOpacity">62%</output></label><input id="setSubsBgOpacity" name="subs_bg_opacity" type="range" min="0" max="100" step="1" value="62" /></div>
+    </div>
+
+    <div class="sec accent sec-theme">主题外观</div>
+    <div class="card"><div class="field"><label>强调色</label><div class="swatches">
+      <button class="swatch" type="button" data-a="mint" aria-label="品牌蓝" title="品牌蓝"></button>
+      <button class="swatch" type="button" data-a="orange" aria-label="暖橙" title="暖橙"></button>
+      <button class="swatch" type="button" data-a="sky" aria-label="天蓝" title="天蓝"></button>
+      <button class="swatch" type="button" data-a="cream" aria-label="奶油黄" title="奶油黄"></button>
+      <button class="swatch" type="button" data-a="lavender" aria-label="薰衣草" title="薰衣草"></button>
+      <button class="swatch" type="button" data-a="sakura" aria-label="樱花粉" title="樱花粉"></button>
+      <button class="swatch" type="button" data-a="rose" aria-label="玫瑰红" title="玫瑰红"></button>
+      <button class="icon-btn" id="darkToggle" type="button" aria-label="切换深浅模式" title="切换深浅模式"><svg class="ico"><use href="#i-contrast"/></svg></button>
+    </div></div></div>
+  </section>
+
+  <section class="settings-section" id="settingsSection-models" role="tabpanel" aria-labelledby="settingsTab-models" data-section="models" hidden>
+    <details class="settings-detail" id="settingsDetailSummary" open>
+      <summary><span class="settings-detail-title">AI 总结模型</span><span class="sub">服务商、模型、API 地址与密钥；测试连接不保存设置，但会发起一次真实 API 请求，可能产生少量费用</span></summary>
+      <div class="field-row">
+        <div class="field"><label for="setProvider">服务商</label><select id="setProvider" name="provider"></select></div>
+        <div class="field"><label for="setModel">模型</label><select id="setModel" name="model"></select></div>
+      </div>
+      <div class="field"><label for="setBase">API 地址</label><input id="setBase" name="api_base" value="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false" /></div>
+      <button class="btn ghost" id="setModelFetch" type="button">获取模型列表</button>
+      <div class="field"><label for="setModelManual">手动添加模型 ID</label><div class="field-inline"><input id="setModelManual" name="model_manual" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="中转站模型 ID" /><button class="btn ghost" id="setModelAdd" type="button">添加</button></div></div>
+      <div class="field"><div class="field-label"><label for="setKey">AI 总结 API Key</label><button class="hint-icon" type="button" id="keyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="AI 总结密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setKey" name="summary_api_key" type="password" autocomplete="current-password" placeholder="sk-..." /></div>
+      <div class="btn-pair">
+        <button class="btn ghost keyclear" id="setKeyClear" type="button">清除密钥</button>
+        <button class="btn ghost model-test" id="setTest" type="button">测试连接</button>
+      </div>
+    </details>
+
+    <details class="settings-detail" id="settingsDetailAsr">
+      <summary><span class="settings-detail-title">字幕转写模型</span><span class="sub">本地或云端引擎、语言、密钥与自定义热词</span></summary>
+      <div class="field"><div class="field-label"><label for="setAsrBackend">引擎</label><button class="hint-icon" type="button" data-tip="本地字幕转写逐段上屏；云端字幕转写为批处理。云端失败时自动回退本地。" aria-label="字幕转写引擎说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+        <select id="setAsrBackend"><option value="local">本地字幕转写</option><option value="doubao">云端字幕转写</option></select></div>
+      <div id="asrCloudBox" hidden>
+        <div class="field" id="asrLanguageField" hidden><div class="field-label"><label for="setAsrLanguage">语言</label><button class="hint-icon" type="button" data-tip="默认留空支持中文、英文及上海话、闽南语、四川话、陕西话、粤语；其他语种可选或开启自动识别。说话人分离仅在不指定语言或中文（zh-CN）时生效。" aria-label="云端字幕转写语言说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+          <select id="setAsrLanguage" name="asr_doubao_language" hidden>
+            <option value="">默认（中文、英文及上海话、闽南语、四川话、陕西话、粤语）</option>
+            <option value="auto">自动识别（25 种语言）</option>
+            <option value="zh-CN">中文（普通话）</option>
+            <option value="en-US">英语</option>
+            <option value="ja-JP">日语</option>
+            <option value="id-ID">印度尼西亚语</option>
+            <option value="es-MX">西班牙语（墨西哥）</option>
+            <option value="pt-BR">葡萄牙语（巴西）</option>
+            <option value="de-DE">德语</option>
+            <option value="fr-FR">法语</option>
+            <option value="ko-KR">韩语</option>
+            <option value="fil-PH">菲律宾语</option>
+            <option value="ms-MY">马来语</option>
+            <option value="th-TH">泰语</option>
+            <option value="ar-SA">阿拉伯语</option>
+            <option value="it-IT">意大利语</option>
+            <option value="bn-BD">孟加拉语</option>
+            <option value="el-GR">希腊语</option>
+            <option value="nl-NL">荷兰语</option>
+            <option value="ru-RU">俄语</option>
+            <option value="tr-TR">土耳其语</option>
+            <option value="vi-VN">越南语</option>
+            <option value="pl-PL">波兰语</option>
+            <option value="ro-RO">罗马尼亚语</option>
+            <option value="ne-NP">尼泊尔语</option>
+            <option value="uk-UA">乌克兰语</option>
+            <option value="yue-CN">粤语</option>
+          </select>
+          <p class="hintline" id="asrLanguageHint">默认留空支持中文、英文及上海话、闽南语、四川话、陕西话、粤语；其他语种请选择或使用自动识别。说话人分离仅在不指定语言或中文（zh-CN）时生效。</p>
+        </div>
+        <div class="field"><div class="field-label"><label for="setAsrKey">豆包 API Key</label><button class="hint-icon" type="button" id="asrKeyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="豆包密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setAsrKey" name="doubao_api_key" type="password" autocomplete="current-password" placeholder="火山引擎 API Key" /></div>
+        <div class="btn-pair">
+          <button class="btn ghost keyclear" id="setAsrKeyClear" type="button">清除密钥</button>
+          <button class="btn ghost model-test" id="setAsrTest" type="button">测试连接</button>
+        </div>
+      </div>
+      <details class="terms-editor" id="termsEditor">
+        <summary>自定义热词表</summary>
+        <p class="hintline">每行一个词，用于提升人名、术语、游戏与作品名的转写准确率。</p>
+        <textarea id="termsText" rows="5" spellcheck="false" aria-label="自定义热词表"></textarea>
+        <div class="field-inline"><span class="hintline" id="termsCount" role="status">尚未加载</span><button class="btn ghost" id="termsSave" type="button">保存热词表（独立生效）</button></div>
+      </details>
+    </details>
+
+    <details class="settings-detail" id="settingsDetailVisual">
+      <summary><span class="settings-detail-title">画面处理模型</span><span class="sub">画面文字与画面语义；配置始终可编辑，执行由处理方式决定</span></summary>
+      <div class="sec accent sec-ocr">画面转写模型</div>
+      <div class="model-info"><span>RapidOCR</span><span class="sub">本地 ONNX</span><button class="hint-icon" type="button" data-tip="使用本地 RapidOCR 模型转写画面文字，无需云端密钥。" aria-label="画面转写模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="switch-row"><label class="switch" for="setOcrDedup">感知哈希去重（跳过微小画面抖动）<input type="checkbox" id="setOcrDedup" name="ocr_dedup_phash" /></label></div>
+      <div class="switch-row"><label class="switch" for="setOcrScene">场景切换检测<input type="checkbox" id="setOcrScene" name="ocr_scene_detect" /></label></div>
+      <div class="model-info"><span>画面语义转写</span><span class="sub">云端配置</span><button class="hint-icon" type="button" data-tip="API 地址、模型与密钥始终可编辑和测试；保存不会启用处理，测试会发起一次真实 API 请求，可能产生少量费用。实际执行由「处理方式」中的画面语义转写决定。" aria-label="画面语义配置说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div id="visionBox">
+        <p class="hintline" id="visionScopeHint">配置只保存与测试，不会自动启用或扣费；实际执行由处理方式中的画面语义转写决定。</p>
+        <div class="field"><label for="setVisionBase">API 地址</label><input id="setVisionBase" placeholder="https://…/v1" /></div>
+        <div class="field"><label for="setVisionModel">画面语义模型</label><input id="setVisionModel" value="qwen3.8-omni-flash" /></div>
+        <div class="field"><div class="field-label"><label for="setVisionKey">API Key</label><button class="hint-icon" type="button" id="visionKeyHint" data-tip="留空则使用已保存密钥或 VISION_API_KEY 环境变量。" aria-label="画面语义密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setVisionKey" type="password" placeholder="画面语义模型 API Key" /></div>
+        <div class="btn-pair">
+          <button class="btn ghost keyclear" id="setVisionKeyClear" type="button">清除密钥</button>
+          <button class="btn ghost model-test" id="setVisionTest" type="button">测试连接</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="settings-detail" id="settingsDetailWeb">
+      <summary><span class="settings-detail-title">联网搜索模型</span><span class="sub">为总结补充公开背景资料与搜索 API</span></summary>
+      <div class="setting-row"><label class="switch" for="setWeb">联网检索背景资料 <input type="checkbox" id="setWeb" /></label><button class="hint-icon" type="button" data-tip="为总结补充公开背景资料，来源链接随总结展示。" aria-label="联网检索说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="search-box" id="searchBox" hidden>
+        <div class="field"><label for="setSearchProvider">官方搜索 API</label><select id="setSearchProvider" name="search_provider" aria-label="官方搜索服务商"><option value="deepseek">DeepSeek</option></select></div>
+        <div class="field"><div class="field-label"><label for="setSearchKey">搜索 API Key</label><button class="hint-icon" type="button" id="searchKeyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="搜索密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setSearchKey" name="search_api_key" type="password" autocomplete="current-password" placeholder="搜索 API Key" /></div>
+        <div class="field-inline"><button class="btn ghost" id="setSearchKeyClear" type="button">清除密钥</button><button class="btn ghost" id="setSearchTest" type="button">测试搜索</button></div>
+      </div>
+    </details>
+  </section>
+
+  <section class="settings-section" id="settingsSection-system" role="tabpanel" aria-labelledby="settingsTab-system" data-section="system" hidden>
+    <div class="sec accent sec-env">运行环境</div>
+    <div class="card">
+      <div class="setting-row"><span>本机能力体检</span><button class="btn ghost" id="envRefresh" type="button">重新检测</button></div>
+      <div class="env-status" id="envStatus" role="status" aria-live="polite">正在检测运行环境…</div>
+    </div>
+
+    <div class="sec accent sec-base">本地模型状态</div>
+    <div class="card">
+      <div class="model-info"><span>说话人分离模型</span><span class="sub">本地模型 · 说话人下载</span><button class="hint-icon" type="button" data-tip="说话人分离模型下载后在本机运行，不上传音频。" aria-label="说话人模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="dia-box" id="diaBox" hidden>
+        <p class="hintline" id="diaHint">说话人分离模型尚未下载。</p>
+        <div class="switch-row"><label class="switch" for="diaConsent">我已阅读并同意模型许可（MIT / Apache-2.0）<input type="checkbox" id="diaConsent" /></label></div>
+        <button class="btn ghost" id="diaDownload" type="button">下载说话人模型</button>
+        <div class="dl-bar" aria-hidden="true"><i id="diaProgressBar"></i></div>
+        <div class="hintline" id="diaProgressText" role="status"></div>
+      </div>
+    </div>
+
+    <div class="sec accent sec-base">存储</div>
+    <div class="card">
+      <div class="storage-box">
+        <div class="env-status" id="storageStats" role="status">正在统计磁盘占用…</div>
+        <button class="btn ghost" id="storageCleanup" type="button">清理已完成任务的原视频、音频与抽帧（保留字幕与总结）</button>
+      </div>
+    </div>
+
+    <div class="sec accent sec-base">设置向导</div>
+    <div class="card">
+      <div class="setting-row"><span>首次使用向导</span><button class="btn ghost" id="setupWizardReopen" type="button">重新打开向导</button></div>
+      <p class="hintline" id="setupWizardStatus" role="status">正在读取确认状态…</p>
+      <p class="hintline">首次启动会要求确认隐私与版权声明；桌面端需要时可重新打开向导。</p>
+    </div>
+  </section>
+
+  <section class="settings-section" id="settingsSection-account" role="tabpanel" aria-labelledby="settingsTab-account" data-section="account" hidden>
+    <div class="sec accent sec-license">自愿支持</div>
+    <div class="card sponsor-card">
+      <p class="sponsor-lead" id="sponsorLead">这款软件开源免费，所有功能默认可用。赞助是对维护工作的自愿支持，不解锁任何功能。</p>
+      <div class="sponsor-tiers" role="radiogroup" aria-label="赞助档位">
+        <button type="button" class="tier on" role="radio" aria-checked="true" data-amount="19.9"><b>¥19.9</b><span>日常维护</span><small>支持问题修复与兼容性维护</small><em class="tier-rec">推荐</em></button>
+        <button type="button" class="tier" role="radio" aria-checked="false" data-amount="29.9"><b>¥29.9</b><span>测试与文档</span><small>支持测试、示例和文档改进</small></button>
+        <button type="button" class="tier" role="radio" aria-checked="false" data-amount="49.9"><b>¥49.9</b><span>长期迭代</span><small>支持长期维护与功能打磨，含作者联系方式</small></button>
+      </div>
+      <div class="sponsor-qr" id="sponsorQr">
+        <figure class="qr-item"><img src="/pay-wechat.png" alt="微信收款码" loading="lazy" /><figcaption>微信支付</figcaption></figure>
+        <figure class="qr-item"><img src="/pay-alipay.png" alt="支付宝收款码" loading="lazy" /><figcaption>支付宝</figcaption></figure>
+      </div>
+      <p class="hintline sponsor-amount" id="sponsorAmount">请支付 <b>¥19.9</b></p>
+      <div class="sponsor-actions" id="sponsorActions">
+        <button class="btn" id="sponsorConfirm" type="button">我已完成赞助</button>
+        <button class="btn ghost" id="sponsorReset" type="button" hidden>撤回本机赞助记录</button>
+      </div>
+      <p class="hintline" id="sponsorHint" role="status"></p>
+      <div class="sponsor-contact" id="sponsorContact" hidden>
+        <p class="sponsor-contact-text" id="sponsorContactText">已记录你的支持。该记录仅保存在本机，不上传服务器。</p>
+        <p class="sponsor-contact-thanks" id="sponsorContactThanks" hidden>感谢你的深度支持。以下是作者联系方式，可用于问题反馈与交流</p>
+        <div class="sponsor-contact-links" id="sponsorContactLinks" hidden>
+          <a href="tel:13402897089">手机 13402897089</a>
+          <a href="https://wpa.qq.com/msgrd?v=3&uin=2190344209&site=qq&menu=yes" target="_blank" rel="noopener noreferrer">QQ 2190344209</a>
+        </div>
+      </div>
+      <details class="sponsor-business-details">
+        <summary>商业授权与停止服务</summary>
+        <p class="hintline">企业内部使用免费；闭源集成到自有产品需商业授权，具体条款以授权合同为准。</p>
+        <p class="hintline stop-path" id="licenseStopPath">官方停止路径：开始菜单「视频信息提取台 停止服务」，或运行 <code>AIVideoStudio.exe --stop</code>。关闭浏览器窗口不会停止后台服务。</p>
+      </details>
+    </div>
+
+    <div class="sec accent sec-ext">插件配对</div>
+    <div class="card" id="extensionGate">
+      <div class="setting-row"><span title="视频信息提取台插件配对">插件配对</span><button class="btn ghost" id="setExtensionToken" type="button" aria-label="生成插件配对码">生成配对码</button></div>
+      <div class="field" id="extensionPairField" hidden><label for="extensionPairCode">插件配对码（仅本次显示）</label><input id="extensionPairCode" readonly /></div>
+      <p class="hintline stop-path" id="extensionStopPath">插件配对本机服务。官方停止路径：开始菜单「视频信息提取台 停止服务」，或运行 <code>AIVideoStudio.exe --stop</code>；界面不提供网页内停止按钮。</p>
+    </div>
+  </section>
+
+  <div class="set-sticky"><button class="btn" id="setSave">保存设置</button></div>
+</div>
+
+<div class="banner glass-panel" id="banner" role="alert">
+  <span><span id="bannerText"></span><span class="hint" id="bannerHint"></span></span>
+  <button class="btn" id="continueBtn">继续处理</button>
+</div>
+
+<main>
+  <section class="panel left glass-panel" aria-label="任务列表">
+    <h2>任务 <span class="sub" id="taskCount"></span></h2>
+    <button class="global-search-btn" id="globalSearchBtn" type="button"><svg class="ico sm"><use href="#i-search"/></svg> 全局搜索 <span class="kbd">Ctrl+K</span></button>
+    <div class="task-filters">
+      <input id="taskSearch" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索任务…" aria-label="搜索任务" />
+      <div class="task-filter-row"><select id="platformFilter" aria-label="按平台筛选"><option value="all">全部平台</option></select><select id="statusFilter" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">进行中</option><option value="done">已完成</option><option value="failed">失败</option><option value="paused">已暂停</option></select></div>
+    </div>
+    <div class="scroll" id="list" role="list"><div class="empty">暂无任务</div></div>
+  </section>
+
+  <div class="split s1" id="s1" role="separator" aria-label="调整任务列表宽度" aria-orientation="vertical"></div>
+
+  <div class="center center-stack">
+    <section class="panel video-card glass-panel" aria-label="视频">
+      <div class="player-wrap">
+        <div class="player-carousel" id="playerCarousel" role="region" aria-roledescription="carousel" aria-label="图片与实况素材" hidden>
+          <button class="carousel-btn carousel-prev" id="carouselPrev" type="button" aria-label="上一张"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button class="carousel-btn carousel-next" id="carouselNext" type="button" aria-label="下一张"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+          <div class="carousel-notice" id="carouselNotice" role="status" hidden></div>
+          <div class="player-track" id="playerTrack" tabindex="0" aria-label="素材列表，使用左右方向键翻页"></div>
+          <div class="carousel-hud">
+            <div class="carousel-dots" id="carouselDots" role="group" aria-label="素材页码"></div>
+            <span class="carousel-counter" id="carouselCounter" role="status" aria-live="polite">1/1</span>
+          </div>
+        </div>
+        <!-- 原生控制条已关闭：由脚本创建玻璃风格控制条（.player-controls / .player-center），音量会记住上次设置 -->
+        <video id="player" playsinline preload="metadata" aria-label="视频播放器"></video>
+        <div class="player-ph" id="playerPh" hidden><div class="ph-spin"></div><div id="playerPhText">视频准备中…</div><button class="btn ghost player-retry" id="playerRetry" type="button" hidden>重新加载视频</button></div>
+        <div class="player-overlays" aria-hidden="true">
+          <span class="live-badge player-live" id="liveBadge" data-state="off" hidden>实时</span>
+          <span class="rate-chip player-rate" id="rateChip" hidden></span>
+        </div>
+      </div>
+      <div class="video-description" id="videoDescription" hidden>
+        <p class="video-description-text" id="videoDescriptionText"></p>
+        <button class="video-description-toggle" id="videoDescriptionToggle" type="button" aria-expanded="false" hidden>展开</button>
+      </div>
+      <div class="video-tags" id="videoTags" hidden></div>
+      <div class="asset-preview" id="assetPreview" aria-label="图片素材预览" hidden>
+        <div class="asset-preview-head"><span id="assetPreviewTitle">图片素材</span><span class="hintline">点击缩略图切换到播放器对应图片；图片不占用视频时间轴</span></div>
+        <div class="asset-strip" id="assetStrip" role="group" aria-label="图片素材"></div>
+      </div>
+    </section>
+    <div class="stack-split" id="stackSplit" role="separator" aria-label="调整视频与字幕卡片高度" aria-orientation="horizontal" tabindex="0"></div>
+    <section class="panel transcript-card glass-panel" aria-label="字幕转写">
+      <div class="tabs" id="tabs" role="tablist">
+        <div class="tab on" id="tab-asr" data-tab="asr" role="tab" tabindex="0" aria-selected="true" aria-controls="pane" aria-label="字幕转写：字幕正文与说话人" title="字幕转写：字幕正文与说话人">字幕转写</div>
+        <div class="tab" id="tab-ocr" data-tab="ocr" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="画面转写：画面文字与画面语义" title="画面转写：画面文字与画面语义">画面转写</div>
+        <div class="tab" id="tab-ent" data-tab="ent" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="关键实体：从总结中提取" title="关键实体：从总结中提取">关键实体</div>
+      </div>
+      <div class="speaker-bar" id="speakerBar" hidden><div class="speaker-tabs" id="speakerTabs" role="tablist" aria-label="按说话人筛选"></div><button class="speaker-rename" id="renameSpeaker" type="button" hidden>改名</button></div>
+      <input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索字幕转写…" aria-label="搜索当前面板" />
+      <div class="scroll" id="pane" role="tabpanel" aria-labelledby="tab-asr"><div class="empty">导入链接后在此查看结果</div></div>
+      <button class="follow-current" id="followCurrent" type="button" hidden>回到当前</button>
+    </section>
+  </div>
+
+  <div class="split s2" id="s2" role="separator" aria-label="调整总结面板宽度" aria-orientation="vertical"></div>
+
+  <section class="panel right glass-panel" aria-label="AI 总结">
+    <h2>AI 总结 <span class="sub" id="sumState"></span></h2>
+    <div class="sum-head"><span id="sumModel" class="sum-model">未生成</span>
+      <span id="sumElapsed" class="chip-elapsed" hidden></span>
+      <button class="btn ghost sum-refresh" id="sumRefresh"><svg class="ico sm"><use href="#i-plus"/></svg> <span id="sumRefreshLabel">生成总结</span></button>
+    </div>
+    <div class="sum-tools">
+      <div class="sum-switch" role="tablist" aria-label="总结视图">
+        <button class="sum-view on" id="sumViewSummary" type="button" role="tab" aria-selected="true" aria-controls="sumBody">总结</button>
+        <button class="sum-view" id="sumViewQa" type="button" role="tab" aria-selected="false" aria-controls="qaBody">追问对话</button>
+      </div>
+    </div>
+    <div class="scroll" id="sumBody"><div class="empty" id="sumEmpty">选中任务后点击「生成总结」<br>由大模型总结要点与实体</div></div>
+    <div class="scroll" id="qaBody" hidden><div class="empty">切换到「追问对话」后向当前视频提问</div></div>
+    <div class="qa-status" id="qaStatus" hidden data-state="idle">
+      <span class="qa-status-dot" aria-hidden="true"></span>
+      <span class="qa-status-text" id="qaStatusText" role="status" aria-live="polite"></span>
+      <span class="qa-status-time" id="qaStatusTime" hidden></span>
+      <span class="qa-status-actions">
+        <button class="btn ghost qa-status-btn" id="qaCancel" type="button" hidden>取消</button>
+        <button class="btn ghost qa-status-btn" id="qaRetry" type="button" hidden>重试</button>
+        <button class="btn ghost qa-status-btn" id="qaClearStatus" type="button" hidden>清空状态</button>
+      </span>
+    </div>
+    <form class="qa-composer" id="qaForm" hidden>
+      <input id="qaInput" type="text" autocomplete="off" spellcheck="false" placeholder="针对当前视频追问，例如：第 3 分钟讲了什么？" aria-label="追问内容" />
+      <button class="btn" id="qaSend" type="submit">发送</button>
+      <button class="btn ghost" id="qaClear" type="button">清空记录</button>
+    </form>
+  </section>
+</main>
+
+<dialog class="app-dialog wide glass-panel" id="setupConfirmDialog" aria-labelledby="setupConfirmTitle">
+  <h2 id="setupConfirmTitle">隐私与版权确认</h2>
+  <p class="dialog-description">本软件默认纯本地运行：视频、字幕与总结保存在本机。只有在你主动配置云端 API（AI 总结、云端字幕转写、画面语义转写或官方搜索 API）时，相关文本或抽帧才会发送给对应服务商，并按其条款计费与处理。</p>
+  <p class="dialog-description">请仅导入你拥有或已获得授权的内容，不得用于侵权、隐私侵害或其他违法用途。</p>
+  <label class="compliance-ack"><input type="checkbox" id="setupConfirmPrivacy" /><span>我已阅读并知晓上述说明（本地优先，云端能力可选）</span></label>
+  <label class="compliance-ack"><input type="checkbox" id="setupConfirmCopyright" /><span>我确认只导入自己拥有或已获得授权的内容</span></label>
+  <p class="form-error" id="setupConfirmError" role="alert"></p>
+  <div class="dialog-actions">
+    <button class="btn" id="setupConfirmSubmit" type="button" disabled>确认并继续</button>
+  </div>
+</dialog>
+
+<dialog class="app-dialog glass-panel" id="importDialog" aria-labelledby="importDialogTitle" aria-describedby="importDialogMessage">
+  <h2 id="importDialogTitle">请先输入视频地址</h2>
+  <p class="dialog-description" id="importDialogMessage">请输入本地视频文件路径或网络视频地址。</p>
+  <div class="dialog-actions">
+    <button class="btn" id="importDialogClose" type="button" autofocus>去输入</button>
+  </div>
+</dialog>
+
+<dialog class="app-dialog wide" id="entityOverviewDialog" aria-labelledby="entityOverviewTitle">
+  <h2 id="entityOverviewTitle">实体总览</h2>
+  <p class="dialog-description">汇总全部已处理视频识别出的实体，按类型归类去重。点击链接图标可打开主页，点击视频标题可跳转到对应任务。</p>
+  <div class="entity-overview-body" id="entityOverviewBody"><div class="empty">正在汇总…</div></div>
+  <div class="dialog-actions"><button class="btn ghost" id="entityOverviewClose" type="button">关闭</button></div>
+</dialog>
+
+<dialog class="app-dialog" id="reprocessDialog" aria-labelledby="reprocessTitle">
+  <form id="reprocessForm">
+    <h2 id="reprocessTitle">重新处理</h2>
+    <p class="dialog-description">旧结果会保留，失败时自动恢复。本次配置只应用于当前任务。</p>
+    <div class="field">
+      <label for="reprocessBackend">字幕转写引擎</label>
+      <select id="reprocessBackend" name="backend">
+        <option value="local">本地字幕转写</option>
+        <option value="doubao">云端字幕转写</option>
+      </select>
+    </div>
+    <div class="dialog-options" role="group" aria-labelledby="reprocessOptionsTitle">
+      <div class="dialog-options-head"><span id="reprocessOptionsTitle">本次处理项</span><button class="hint-icon" type="button" data-tip="画面语义转写会上传抽帧，并产生云端费用。" aria-label="处理项费用说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="dialog-options-grid">
+        <label><input type="checkbox" id="reprocessAsr" name="asr_enabled"><span>字幕转写</span></label>
+        <label><input type="checkbox" id="reprocessOcr" name="ocr_enabled"><span>画面文字转写</span></label>
+        <label><input type="checkbox" id="reprocessVision" name="vision_enabled"><span>画面语义转写</span></label>
+        <label><input type="checkbox" id="reprocessDiarization" name="diarization_enabled"><span>说话人分离</span></label>
+      </div>
+    </div>
+    <div class="form-error" id="reprocessError" role="alert"></div>
+    <div class="dialog-actions">
+      <button class="btn ghost" id="reprocessCancel" type="button">取消</button>
+      <button class="btn" id="reprocessSubmit" type="submit">开始重新处理</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="app-dialog" id="renameDialog" aria-labelledby="renameTitle" aria-describedby="renameHint">
+  <form id="renameForm">
+    <h2 id="renameTitle">说话人改名</h2>
+    <p class="dialog-description" id="renameHint">姓名只用于字幕标签，不写入总结；请只填写有明确依据的姓名。</p>
+    <div class="field">
+      <label for="renameSpeakerName">说话人姓名</label>
+      <input id="renameSpeakerName" name="speaker_name" type="text" maxlength="30" autocomplete="off" />
+    </div>
+    <div class="form-error" id="renameError" role="alert"></div>
+    <div class="dialog-actions">
+      <button class="btn ghost" id="renameReset" type="button">恢复默认编号（清除姓名）</button>
+      <button class="btn ghost" id="renameCancel" type="button">取消</button>
+      <button class="btn" id="renameSubmit" type="submit">保存姓名</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="app-dialog" id="engineNoticeDialog" aria-labelledby="engineNoticeTitle" aria-describedby="engineNoticeBody">
+  <h2 id="engineNoticeTitle">字幕转写引擎说明</h2>
+  <p class="dialog-description" id="engineNoticeBody"></p>
+  <div class="dialog-actions">
+    <button class="btn" id="engineNoticeClose" type="button" autofocus>知道了</button>
+  </div>
+</dialog>
+
+<dialog class="app-dialog" id="deleteDialog" aria-labelledby="deleteTitle" aria-describedby="deleteMessage">
+  <h2 id="deleteTitle">删除任务</h2>
+  <p class="dialog-description" id="deleteMessage"></p>
+  <div class="dialog-actions">
+    <button class="btn ghost" id="deleteCancel" type="button">取消</button>
+    <button class="btn danger" id="deleteConfirm" type="button">删除</button>
+  </div>
+</dialog>
+
+<dialog class="app-dialog wide" id="batchDialog" aria-labelledby="batchTitle">
+  <form id="batchForm">
+    <h2 id="batchTitle">批量导入</h2>
+    <p class="dialog-description">每行粘贴一条链接，或把本地视频文件拖到下方区域；单次最多 50 条。</p>
+    <div class="field"><label for="batchUrls">视频链接（每行一条）</label><textarea id="batchUrls" rows="4" spellcheck="false" placeholder="https://www.bilibili.com/video/BV…&#10;D:\\videos\\lesson.mp4"></textarea></div>
+    <div class="batch-drop" id="batchDrop" tabindex="0" aria-label="拖拽本地视频文件到这里">
+      拖拽本地视频文件到这里，或
+      <button class="btn ghost" id="batchPick" type="button">选择本地文件</button>
+      <input id="batchFiles" type="file" accept="video/*,audio/*" multiple hidden />
+      <div class="hintline" id="batchLastDir"></div>
+      <div class="upload-status" id="uploadStatus" role="status" aria-live="polite"></div>
+    </div>
+    <div class="field-inline">
+      <button class="btn ghost" id="batchPlaylist" type="button">解析分 P / 合集</button>
+      <span class="hintline">支持 B 站多 P / 合集链接</span>
+    </div>
+    <div class="playlist-box" id="playlistBox" hidden></div>
+    <div class="form-error" id="batchError" role="alert"></div>
+    <div class="dialog-actions">
+      <button class="btn ghost" id="batchCancel" type="button">取消</button>
+      <button class="btn" id="batchSubmit" type="submit">开始批量导入</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="app-dialog wide" id="globalSearchDialog" aria-labelledby="globalSearchTitle">
+  <form id="globalSearchForm">
+    <h2 id="globalSearchTitle">全局搜索</h2>
+    <div class="field-inline">
+      <input id="globalSearchInput" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="搜索全部任务的字幕、画面与实体…" aria-label="全局搜索关键词" />
+      <select id="globalSearchScope" aria-label="搜索范围">
+        <option value="all">全部</option>
+        <option value="asr">字幕转写</option>
+        <option value="ocr">画面转写</option>
+        <option value="ent">关键实体</option>
+      </select>
+      <button class="btn" id="globalSearchSubmit" type="submit">搜索</button>
+    </div>
+    <div class="global-search-results" id="globalSearchResults"><div class="empty">输入关键词后回车，可跨任务检索。</div></div>
+    <div class="dialog-actions">
+      <button class="btn ghost" id="globalSearchClose" type="button">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 抽帧/素材预览必须挂在 body 顶层：任何 backdrop-filter 祖先都会改写 fixed 包含块 -->
+<div class="frame-preview" id="framePreview" hidden aria-hidden="true"><img id="framePreviewImg" alt="" /><video id="framePreviewVideo" muted loop playsinline hidden aria-hidden="true"></video></div>
+
+<script src="/presets.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

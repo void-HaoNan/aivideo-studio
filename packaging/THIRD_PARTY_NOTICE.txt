@@ -1,0 +1,32 @@
+视频信息提取台（AIVideoStudio）第三方软件与许可说明
+
+本软件包含第三方开源组件、模型运行时和外部程序。各组件仍适用其自身许可；本说明不改变任何第三方许可，也不限制这些许可授予你的权利。
+
+一、本项目原创代码
+原创代码按 GNU General Public License v3 或任何更新版本（GPL-3.0-or-later）提供。你可以按照该许可使用、修改和再分发。完整许可见安装目录中的 LICENSE。
+
+二、主要第三方组件
+1. 应用与本地推理组件：FastAPI、Uvicorn、faster-whisper、CTranslate2、ONNX Runtime、RapidOCR、OpenCV、Pillow、NumPy、Playwright 等，分别使用 MIT、BSD、Apache-2.0 或其他组件注明的许可。
+2. FFmpeg 与编解码组件：随包的 ffmpeg.exe 和 ffprobe.exe 使用 GPL-3.0；部分库使用 LGPL-2.1 或 LGPL-3.0；随 PyAV 分发的 libx264、libx265 使用 GPL-2.0。相关许可和对应源码获取方式随安装包提供。
+3. yt-dlp：使用 Unlicense。
+4. 模型文件：RapidOCR 随附的 PP-OCR 系列模型使用 Apache-2.0。其他按需下载的模型以其模型卡和随附许可为准。
+5. 运行库：随包的 Microsoft Visual C++ 运行库按 Microsoft 可再分发条款提供；其他内置库的通知和许可保留在相应组件目录或许可清单中。
+6. NVIDIA CUDA 与 cuDNN：仅属于单独提供的 GPU 加速组件包，适用 NVIDIA 专有许可，不包含在默认 CPU 安装包中。
+7. 首次设置向导界面：官方构建包含 PySide6（Qt for Python，发布门禁强制）；自行构建且未安装时不含 Qt 向导。PySide6 使用 LGPL-3.0；部分 Qt 附加模块适用 GPL-3.0 或其他许可。相关许可全文随安装包提供，你可以按 LGPL 条款替换这些库。
+
+三、许可全文与详细清单
+面向用户的本说明位于：
+docs\THIRD_PARTY_NOTICE.txt
+
+完整组件清单、版本、上游地址和详细通知位于：
+docs\THIRD_PARTY_NOTICES.md
+
+各组件许可全文及收集清单位于：
+THIRD_PARTY_BUNDLE
+
+四、对应源码获取
+GPL 和 LGPL 组件的对应源码获取方式见：
+docs\SOURCE_OFFER.md
+
+五、第三方服务
+你自行配置的大模型、云转写、视觉模型、搜索服务和视频平台不属于本软件的授权范围。使用这些服务时，还需遵守相应服务商的条款。

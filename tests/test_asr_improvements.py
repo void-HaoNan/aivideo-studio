@@ -1,0 +1,308 @@
+# -*- coding: utf-8 -*-
+"""ASR 工程化回归：CUDA 自动降级、HF 镜像可配置、PyAV 解耦与长段断句。
+
+全部离线：faster-whisper / ctranslate2 / 文件系统均以替身或临时 WAV 验证，
+不加载真实模型、不联网。
+"""
+import json
+import os
+import struct
+import sys
+import tempfile
+import types
+import unittest
+import wave
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for path in (ROOT, os.path.join(ROOT, "app")):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import asr_backends
+
+
+class _FakeSegment:
+    def __init__(self, start, end, text):
+        self.start = start
+        self.end = end
+        self.text = text
+
+
+class _FakeInfo:
+    language = "zh"
+    duration = 12.0
+
+
+class _FakeModel:
+    def __init__(self, segments, holder=None):
+        self.segments = segments
+        self.holder = holder
+
+    def transcribe(self, audio_input, **kwargs):
+        if self.holder is not None:
+            self.holder["audio_input"] = audio_input
+            self.holder["kwargs"] = kwargs
+        return iter(self.segments), _FakeInfo()
+
+
+def _fake_module(segments, holder=None):
+    model = _FakeModel(segments, holder)
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = lambda *args, **kwargs: model
+    return module, model
+
+
+def _write_wav(path, rate=16000, channels=1, samples=(0, 16384, -32768)):
+    with wave.open(path, "wb") as wav:
+        wav.setnchannels(channels)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        if channels == 1:
+            wav.writeframes(struct.pack("<" + "h" * len(samples), *samples))
+        else:
+            interleaved = [sample for sample in samples for _ in range(channels)]
+            wav.writeframes(struct.pack("<" + "h" * len(interleaved), *interleaved))
+
+
+class DecodeAudioTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-decode-")
+        self.addCleanup(self.temp.cleanup)
+        self.path = os.path.join(self.temp.name, "audio.16k.wav")
+
+    def test_16k_mono_pcm_is_decoded_to_float32(self):
+        _write_wav(self.path, samples=(0, 16384, -32768))
+        data = asr_backends.decode_audio_pcm16_float32(self.path)
+        self.assertIsNotNone(data)
+        self.assertEqual(str(data.dtype), "float32")
+        self.assertAlmostEqual(float(data[0]), 0.0, places=6)
+        self.assertAlmostEqual(float(data[1]), 0.5, places=6)
+        self.assertAlmostEqual(float(data[2]), -1.0, places=6)
+
+    def test_non_16k_wav_returns_none_for_path_fallback(self):
+        _write_wav(self.path, rate=8000)
+        self.assertIsNone(asr_backends.decode_audio_pcm16_float32(self.path))
+
+    def test_stereo_wav_returns_none(self):
+        _write_wav(self.path, channels=2, samples=(1, 2))
+        self.assertIsNone(asr_backends.decode_audio_pcm16_float32(self.path))
+
+    def test_invalid_file_returns_none(self):
+        with open(self.path, "wb") as file:
+            file.write(b"not a wave file")
+        self.assertIsNone(asr_backends.decode_audio_pcm16_float32(self.path))
+
+
+class LocalTranscribeTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-local-")
+        self.addCleanup(self.temp.cleanup)
+        self.audio = os.path.join(self.temp.name, "audio.16k.wav")
+        _write_wav(self.audio)
+
+    def test_wav_array_bypasses_pyav(self):
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu", "compute_type": "int8"},
+                "models")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["segments"][0]["text"], "第一段")
+        self.assertTrue(hasattr(holder["audio_input"], "dtype"))
+        self.assertEqual(result["meta"]["audio_input"], "array")
+        self.assertTrue(result["meta"]["av_bypassed"])
+
+    def test_default_config_leaves_local_language_for_auto_detection(self):
+        with open(os.path.join(ROOT, "config.example.json"), encoding="utf-8") as file:
+            config = json.load(file)
+        self.assertIsNone(config["asr"]["local"]["language"],
+                          "本地 Whisper 默认必须自动识别，不能固定成 zh")
+
+    def test_local_whisper_receives_none_language_when_unset(self):
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu", "compute_type": "int8"},
+                "models")
+        self.assertIsNone(holder["kwargs"]["language"])
+
+    def test_non_16k_audio_falls_back_to_file_path(self):
+        other = os.path.join(self.temp.name, "audio.8k.wav")
+        _write_wav(other, rate=8000)
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                other, {"model": "fake", "device": "cpu", "compute_type": "int8"},
+                "models")
+        self.assertEqual(holder["audio_input"], other)
+        self.assertEqual(result["meta"]["audio_input"], "path")
+        self.assertFalse(result["meta"]["av_bypassed"])
+
+
+class CudaFallbackTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-cuda-")
+        self.addCleanup(self.temp.cleanup)
+        self.audio = os.path.join(self.temp.name, "audio.16k.wav")
+        _write_wav(self.audio)
+        self.segment = _FakeSegment(0.0, 1.0, "第一段")
+
+    def test_no_cuda_falls_back_to_cpu_before_loading(self):
+        calls = []
+        model = _FakeModel([self.segment])
+
+        def factory(*args, **kwargs):
+            calls.append(kwargs)
+            return model
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = factory
+        statuses = []
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "_cuda_available", return_value=False):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cuda", "compute_type": "float16"},
+                "models", on_status=statuses.append)
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["device"], "cpu")
+        self.assertEqual(calls[0]["compute_type"], "int8")
+        self.assertEqual(result["meta"]["device"], "cpu")
+        self.assertEqual(result["meta"]["device_fallback_from"], "cuda")
+        self.assertIn("CUDA", result["meta"]["device_fallback_reason"])
+        self.assertTrue(statuses and "CPU" in statuses[0])
+
+    def test_cuda_load_failure_retries_cpu(self):
+        calls = []
+        model = _FakeModel([self.segment])
+
+        class Factory:
+            def __call__(self, *args, **kwargs):
+                calls.append(kwargs)
+                if len(calls) == 1:
+                    raise RuntimeError("CUDA driver not found")
+                return model
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = Factory()
+        statuses = []
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "_cuda_available", return_value=True):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cuda", "compute_type": "float16"},
+                "models", on_status=statuses.append)
+
+        self.assertEqual([(c["device"], c["compute_type"]) for c in calls],
+                         [("cuda", "float16"), ("cpu", "int8")])
+        self.assertEqual(result["meta"]["device_fallback_from"], "cuda")
+        self.assertIn("CUDA 初始化失败", result["meta"]["device_fallback_reason"])
+        self.assertEqual(result["meta"]["device"], "cpu")
+        self.assertTrue(statuses and "回退" in statuses[0])
+
+    def test_status_callback_exception_never_breaks_transcription(self):
+        fake, _ = _fake_module([self.segment])
+
+        def explode(message):
+            raise RuntimeError("ui exploded")
+
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "_cuda_available", return_value=False):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cuda"}, "models",
+                on_status=explode)
+        self.assertEqual(result["segments"][0]["text"], "第一段")
+
+
+class HfEndpointTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-hf-")
+        self.addCleanup(self.temp.cleanup)
+        self.audio = os.path.join(self.temp.name, "audio.16k.wav")
+        _write_wav(self.audio)
+
+    def _run(self, conf):
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")])
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(self.audio, conf, "models")
+
+    def test_configured_endpoint_is_applied(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self._run({"model": "hf-a", "device": "cpu",
+                       "hf_endpoint": "https://mirror.example.com"})
+            self.assertEqual(os.environ.get("HF_ENDPOINT"), "https://mirror.example.com")
+
+    def test_no_endpoint_does_not_force_mirror(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self._run({"model": "hf-b", "device": "cpu"})
+            self.assertNotIn("HF_ENDPOINT", os.environ)
+
+    def test_existing_environment_endpoint_is_kept(self):
+        with mock.patch.dict(os.environ, {"HF_ENDPOINT": "https://env.example.com"},
+                             clear=True):
+            self._run({"model": "hf-c", "device": "cpu"})
+            self.assertEqual(os.environ.get("HF_ENDPOINT"), "https://env.example.com")
+
+
+class RefineSegmentsTest(unittest.TestCase):
+    def test_short_segment_is_unchanged(self):
+        segments = [{"start": 0.0, "end": 5.0, "text": "短句。", "speaker": "1"}]
+        refined = asr_backends.refine_segments(segments, max_chars=80)
+        self.assertEqual(len(refined), 1)
+        self.assertEqual(refined[0], segments[0])
+
+    def test_long_segment_splits_on_sentence_endings_with_proportional_time(self):
+        text = "第一句话比较长。第二句话也比较长！第三句话同样很长？"
+        segments = [{"start": 10.0, "end": 40.0, "text": text, "speaker": "2"}]
+        refined = asr_backends.refine_segments(segments, max_chars=10)
+        self.assertGreater(len(refined), 1)
+        self.assertEqual("".join(item["text"] for item in refined), text)
+        self.assertEqual(refined[0]["start"], 10.0)
+        self.assertEqual(refined[-1]["end"], 40.0)
+        for before, after in zip(refined, refined[1:]):
+            self.assertLessEqual(before["end"], after["start"] + 0.001)
+        self.assertTrue(all(item["speaker"] == "2" for item in refined))
+
+    def test_hard_split_when_single_sentence_exceeds_budget(self):
+        text = "甲" * 25
+        refined = asr_backends.refine_segments(
+            [{"start": 0.0, "end": 25.0, "text": text}], max_chars=10)
+        self.assertEqual("".join(item["text"] for item in refined), text)
+        self.assertTrue(all(len(item["text"]) <= 10 for item in refined))
+
+    def test_split_switch_can_be_disabled(self):
+        temp = tempfile.TemporaryDirectory(prefix="video-asr-split-")
+        self.addCleanup(temp.cleanup)
+        audio = os.path.join(temp.name, "audio.16k.wav")
+        _write_wav(audio)
+        fake, _ = _fake_module([_FakeSegment(0.0, 30.0, "第一句话比较长。第二句话也比较长！")])
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                audio, {"model": "fake", "device": "cpu", "split_long_segments": False,
+                        "max_segment_chars": 5}, "models")
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertFalse(result["meta"]["split_long_segments"])
+
+
+if __name__ == "__main__":
+    unittest.main()
