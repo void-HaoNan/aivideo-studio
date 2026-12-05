@@ -1,8 +1,8 @@
 {
   "checked_at": null,
   "douyin": {
-    "installed": true,
-    "version": "1.0.12",
+    "installed": false,
+    "version": null,
     "latest": "1.0.12",
     "update_available": false,
     "compatible": true,
@@ -11,7 +11,7 @@
   "bili": {
     "installed": true,
     "version": "1.0.4",
-    "latest": "1.0.4",
+    "latest": null,
     "update_available": false,
     "compatible": true,
     "install_url": "https://github.com/qwerprog/bili-tools/releases/latest"
