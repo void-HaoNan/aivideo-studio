@@ -631,9 +631,9 @@ class SubtitleOverflowDesignContractTest(unittest.TestCase):
         self.assertIn("overflow:hidden", row)
         self.assertRegex(
             CSS,
-            r'\.player-subs\[data-has-trans="0"\] \.subs-src\{'
+            r'\.player-subs\[data-has-trans="0"\]\[data-subs-next="0"\] \.subs-src\{'
             r'[^}]*height:calc\(var\(--subs-line-box\) \* 2\)',
-            "无译文时原文必须占满固定两行窗口")
+            "既无译文也无下一句时原文必须占满固定两行窗口")
 
     def test_old_four_line_clamp_is_gone_and_two_line_rules_are_explicit(self):
         self.assertNotIn(
@@ -644,7 +644,7 @@ class SubtitleOverflowDesignContractTest(unittest.TestCase):
             "字幕只保留平滑滚动，不得再按 data-overflow 模式分支")
         self.assertRegex(
             CSS,
-            r'\.player-subs\[data-has-trans="0"\] \.subs-src\{'
+            r'\.player-subs\[data-has-trans="0"\]\[data-subs-next="0"\] \.subs-src\{'
             r'[^}]*height:calc\(var\(--subs-line-box\) \* 2\)')
 
     def test_scroll_uses_nowrap_window_and_transform_track(self):
@@ -657,8 +657,18 @@ class SubtitleOverflowDesignContractTest(unittest.TestCase):
         self.assertIn("will-change:transform", self.compact)
         self.assertRegex(
             CSS,
-            r'\.player-subs\[data-has-trans="0"\] '
+            r'\.player-subs\[data-has-trans="0"\]\[data-subs-next="0"\] '
             r'\.subs-src \.subs-track\{[^}]*white-space:normal')
+
+    def test_next_segment_line_stays_single_line_and_dimmed(self):
+        body = self._rule(".player-subs .subs-next")
+        self.assertIn("--subs-trans-font-size", body,
+                      "下一句行使用与译文行一致的次级字号")
+        self.assertIn("color:rgba(255,255,255", body)
+        self.assertNotRegex(
+            CSS,
+            r'\.player-subs\[data-has-trans="0"\] \.subs-src\{',
+            "两行折行必须同时要求“没有下一句”，否则下一句会挤掉原文")
 
     def test_fit_and_ellipsis_subtitle_paths_are_removed(self):
         self.assertNotIn("自动缩字", HTML)

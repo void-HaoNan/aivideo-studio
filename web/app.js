@@ -8230,11 +8230,23 @@ function initChaptersAndSubs(ctx){
   syncTranslateBusy();
   const currentSeg=()=>{
     if(!data||!Array.isArray(data.segments)||!data.segments.length)return null;
-    let i=-1;
-    try{ i=activeSegmentIndexInScope(ctx.media()||$("#player")); }catch(e){ i=-1; }
+    let i=-1,scope={kind:"all"};
+    try{ scope=carouselScope(); i=activeSegmentIndexInScope(ctx.media()||$("#player"),scope); }catch(e){ i=-1; }
     if(i<0||!data.segments[i])return null;
     const seg=data.segments[i];
-    return {seg,key:String(seg.idx!=null?seg.idx:i)};
+    return {seg,key:String(seg.idx!=null?seg.idx:i),index:i,scope};
+  };
+  // 第二行内容优先级：当前句译文 → 下一句原文 → 当前原文折行。
+  // 下一句与当前句共用同一个素材 scope：主视频排除实况字幕，素材页只取当前素材。
+  const nextSeg=hit=>{
+    if(!hit||!data||!Array.isArray(data.segments))return null;
+    const scope=hit.scope||{kind:"all"};
+    for(let i=hit.index+1;i<data.segments.length;i++){
+      const seg=data.segments[i];
+      if(!seg||!segmentInCurrentScope(seg,scope))continue;
+      return {seg,index:i};
+    }
+    return null;
   };
   // 悬浮字幕限制在“视频画面”范围内：按视频宽高比算出实际画面区域，
   // 字幕宽度取画面的 96%（左右各约 2% 边距）。预览窗口贴近进度条（bottom 8px），
@@ -8274,7 +8286,9 @@ function initChaptersAndSubs(ctx){
   let subsScrollMetrics=[];
   const measureSubsScroll=()=>{
     subsScrollMetrics=[];
-    const vertical=subs.dataset.hasTrans!=="1";
+    // 只有“既无译文也无下一句”才是单行组占满两行窗口的纵向滚动；
+    // 译文行与下一句行都是各自一行，横向滚动。
+    const vertical=subs.dataset.hasTrans!=="1"&&subs.dataset.subsNext!=="1";
     const rows=subs.querySelectorAll(".subs-row");
     for(let i=0;i<rows.length;i++){
       const row=rows[i],track=row.querySelector(".subs-track");
@@ -8298,7 +8312,7 @@ function initChaptersAndSubs(ctx){
           duration:subsSegEnd-subsSegStart,
           overflow,
           charPx,
-          // 无译文时是两行窗口，容量按两行算；有译文时每行独立。
+          // 折行时是两行窗口，容量按两行算；译文行 / 下一句行各自独立。
           windowPx:vertical?cw*2:cw,
           text:fullText
         });
@@ -8354,18 +8368,24 @@ function initChaptersAndSubs(ctx){
     const transText=translateState.on&&translateState.items
       ?String(translateState.items[hit.key]||""):"";
     const hasTrans=!!transText;
+    const nextHit=hasTrans?null:nextSeg(hit);
+    const nextText=nextHit?String(nextHit.seg.text||""):"";
+    const hasNext=!!nextText.trim();
     subsSegStart=Number(hit.seg.start)||0;
     subsSegEnd=Number(hit.seg.end)||subsSegStart;
     const key=[hit.key,hit.seg.text||"",subsSegStart,subsSegEnd,transText,
+      hasNext?nextText:"",hasNext?"1":"0",
       subsState.fontSize,subsState.fullscreenFontSize,subsState.bgOpacity,
       inFullscreen()?"1":"0"].join("\u0000");
     subs.dataset.hasTrans=hasTrans?"1":"0";
+    subs.dataset.subsNext=hasNext?"1":"0";
     subs.style.background=`rgba(17,24,32,${(subsState.bgOpacity/100).toFixed(3)})`;
     if(key!==subsKey){
       subsKey=key;
       layoutSubs(media);
       subs.innerHTML=`<div class="subs-row subs-src"><span class="subs-track">${esc(hit.seg.text||"")}</span></div>`
-        +(hasTrans?`<div class="subs-row subs-trans"><span class="subs-track">${esc(transText)}</span></div>`:"");
+        +(hasTrans?`<div class="subs-row subs-trans"><span class="subs-track">${esc(transText)}</span></div>`
+          :(hasNext?`<div class="subs-row subs-next"><span class="subs-track">${esc(nextText)}</span></div>`:""));
       subs.querySelectorAll(".subs-track").forEach(track=>{
         track.__subsFullText=String(track.textContent||"");
       });

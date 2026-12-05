@@ -806,6 +806,210 @@ globalThis.__v2scenarios = {
     };
   },
 
+  async v2_subs_next_line_fallback() {
+    await v2flush(120);
+    const data = {
+      video: {id: 'v1', status: 'done', tags: [], ocr_status: 'skipped',
+              vision_status: 'skipped'},
+      segments: [
+        {idx: 0, start: 0, end: 10, text: '当前第一句'},
+        {idx: 1, start: 10, end: 20, text: '下一句原文'},
+        {idx: 2, start: 20, end: 30, text: '最后一句原文'}
+      ],
+      speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+    render();
+    const player = v2q('#player');
+    player.src = '/api/videos/v1/stream';
+    player.paused = false;
+    v2q('.player-wrap').classList.remove('paused');
+    subsState.on = true;
+    subsState.fontSize = 15;
+    subsState.bgOpacity = 62;
+    const snap = () => {
+      const el = v2q('.player-subs');
+      const text = cls => {
+        const node = v2q('.player-subs .subs-' + cls + ' .subs-track');
+        return node ? node.textContent : null;
+      };
+      return {
+        hidden: el ? el.hidden : null,
+        hasTrans: el ? el.dataset.hasTrans : null,
+        hasNext: el ? el.dataset.subsNext : null,
+        rows: v2all('.player-subs .subs-row').length,
+        classes: v2all('.player-subs .subs-row').map(row => row.className),
+        src: text('src'),
+        trans: text('trans'),
+        next: text('next')
+      };
+    };
+    const at = time => {
+      player.currentTime = time;
+      v2fire(document, 'timeupdate', {target: player});
+      return snap();
+    };
+    translateState.on = false;
+    translateState.items = {};
+    const noTrans = at(5);
+    translateState.on = true;
+    translateState.items = {0: '第一句译文'};
+    const withTrans = at(5);
+    translateState.items = {2: '最后一句译文'};
+    const missingTrans = at(5);
+    translateState.items = {};
+    const lastNoNext = at(25);
+    translateState.on = false;
+    const lastNoNextOff = at(25);
+    const backToFirst = at(5);
+    return {noTrans, withTrans, missingTrans, lastNoNext, lastNoNextOff, backToFirst};
+  },
+
+  async v2_subs_next_line_scope() {
+    await v2flush(160);
+    const live = {
+      index: 1, id: 'image-1', kind: 'image', motion: 'live', label: '图1',
+      name: 'a.jpg', path: 'assets/a.jpg', url: '/api/videos/v1/assets/1',
+      motion_url: '/api/videos/v1/assets/1/motion', motion_frames: 12,
+      duration: 10, has_audio: true
+    };
+    const liveSeg = (idx, start, end, text) => ({
+      idx, start, end, text, source_kind: 'image', source_ref: 'image-1',
+      source_label: '图1', asset_index: 1, image_index: 1, asset_id: 'image-1'
+    });
+    const data = {
+      content_kind: 'mixed',
+      manifest: {kind: 'mixed', assets: [live], main_video_path: 'video.mp4'},
+      assets: [live],
+      video: {id: 'v1', status: 'done', tags: [], ocr_status: 'skipped',
+              vision_status: 'skipped'},
+      segments: [
+        {idx: 0, start: 0, end: 10, text: '主视频一'},
+        liveSeg(1, 0, 10, '实况一'),
+        {idx: 2, start: 10, end: 20, text: '主视频二'},
+        liveSeg(3, 10, 20, '实况二')
+      ],
+      speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+    const player = v2q('#player');
+    player.src = '/api/videos/v1/stream';
+    render();
+    await v2flush(20);
+    translateState.on = false;
+    translateState.items = {};
+    subsState.on = true;
+    const read = () => {
+      const text = cls => {
+        const node = v2q('.player-subs .subs-' + cls + ' .subs-track');
+        return node ? node.textContent : null;
+      };
+      return {
+        src: text('src'), next: text('next'),
+        rows: v2all('.player-subs .subs-row').length,
+        hasNext: v2q('.player-subs') ? v2q('.player-subs').dataset.subsNext : null
+      };
+    };
+    player.currentTime = 5;
+    v2fire(document, 'timeupdate', {target: player});
+    const video = read();
+    if (v2q('#carouselNext')) v2q('#carouselNext').onclick();
+    await v2flush(60);
+    const motion = v2q('#playerTrack .carousel-motion');
+    if (motion) {
+      motion.currentTime = 5;
+      v2fire(document, 'timeupdate', {target: motion});
+    }
+    const asset = read();
+    return {
+      video, asset,
+      counter: v2q('#carouselCounter') ? v2q('#carouselCounter').textContent : '',
+      hasMotion: !!motion
+    };
+  },
+
+  async v2_subs_next_line_scroll() {
+    await v2flush(120);
+    // 逐字不同的长句：分段块之间必须能区分，避免“同文重复”掩盖切块错误。
+    const longText = base => Array.from({length: 300},
+      (_, i) => String.fromCharCode(base + i)).join('');
+    const cur = longText(0x4e00);
+    const nxt = longText(0x5000);
+    const data = {
+      video: {id: 'v1', status: 'done', tags: [], ocr_status: 'skipped',
+              vision_status: 'skipped'},
+      segments: [
+        {idx: 0, start: 0, end: 4, text: cur},
+        {idx: 1, start: 4, end: 8, text: nxt}
+      ],
+      speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+    render();
+    const player = v2q('#player');
+    player.src = '/api/videos/v1/stream';
+    player.paused = false;
+    v2q('.player-wrap').classList.remove('paused');
+    translateState.on = false;
+    translateState.items = {};
+    subsState.on = true;
+    subsState.fontSize = 15;
+    subsState.bgOpacity = 62;
+    let rafSeq = 0;
+    globalThis.requestAnimationFrame = () => 5000 + (++rafSeq);
+    globalThis.cancelAnimationFrame = () => {};
+    const metrics = () => {
+      v2all('.player-subs .subs-row').forEach(row => {
+        row.clientWidth = 300;
+        row.clientHeight = 24;
+      });
+      v2all('.player-subs .subs-track').forEach(track => {
+        const full = track.__subsFullText != null ? track.__subsFullText : track.textContent;
+        track.scrollWidth = 100 * Array.from(String(full)).length;
+        track.scrollHeight = 24;
+      });
+    };
+    const trackOf = cls => v2q('.player-subs .subs-' + cls + ' .subs-track');
+    const snap = () => ({
+      src: trackOf('src') ? trackOf('src').textContent : null,
+      next: trackOf('next') ? trackOf('next').textContent : null,
+      srcTransform: trackOf('src') ? trackOf('src').style.transform : null,
+      nextTransform: trackOf('next') ? trackOf('next').style.transform : null,
+      rows: v2all('.player-subs .subs-row').length,
+      hasTrans: v2q('.player-subs').dataset.hasTrans,
+      hasNext: v2q('.player-subs').dataset.subsNext,
+      pending: globalThis.__app.subsRafPending()
+    });
+    player.currentTime = 0;
+    v2fire(document, 'timeupdate', {target: player});
+    metrics();
+    v2fire(document, 'seeked', {target: player});
+    metrics();
+    v2fire(document, 'seeked', {target: player});
+    const start = snap();
+    player.currentTime = 2;
+    v2fire(document, 'seeked', {target: player});
+    const mid = snap();
+    player.paused = true;
+    v2fire(document, 'pause', {target: player});
+    const paused = snap();
+    player.paused = false;
+    v2fire(document, 'play', {target: player});
+    const resumed = snap();
+    const planOf = text => globalThis.__app.fns.subsScrollPlan({
+      start: 0, duration: 4, overflow: 100 * Array.from(text).length - 300,
+      charPx: 100, windowPx: 300, text
+    });
+    const planCur = planOf(cur), planNext = planOf(nxt);
+    return {
+      start, mid, paused, resumed,
+      planMode: planCur.mode,
+      planSrcChunks: planCur.chunks.map(chunk => chunk.text),
+      planNextChunks: planNext.chunks.map(chunk => chunk.text),
+      midIndex: globalThis.__app.fns.subsChunkIndex(planCur, 2)
+    };
+  },
+
   async v2_job_machine_codes() {
     await v2flush(160);
     const rows = {};
@@ -7505,6 +7709,77 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(r["liveText"], "实况字幕",
                          "实况页只能显示当前素材的字幕，不得串到主视频字幕")
         self.assertFalse(r["hidden"])
+
+    def test_second_line_shows_next_segment_when_translation_is_missing(self):
+        r = self.run_scenario("v2_subs_next_line_fallback", self.config())
+        no_trans = r["noTrans"]
+        self.assertFalse(no_trans["hidden"])
+        self.assertEqual(no_trans["hasTrans"], "0")
+        self.assertEqual(no_trans["hasNext"], "1")
+        self.assertEqual(no_trans["rows"], 2, "无译文时也必须占满固定两行")
+        self.assertEqual(no_trans["classes"],
+                         ["subs-row subs-src", "subs-row subs-next"])
+        self.assertEqual(no_trans["src"], "当前第一句")
+        self.assertEqual(no_trans["next"], "下一句原文",
+                         "无译文时第二行必须是下一句原文")
+        self.assertIsNone(no_trans["trans"])
+
+        with_trans = r["withTrans"]
+        self.assertEqual(with_trans["hasTrans"], "1")
+        self.assertEqual(with_trans["hasNext"], "0")
+        self.assertEqual(with_trans["rows"], 2, "有译文时仍是原文一行 + 译文一行")
+        self.assertEqual(with_trans["src"], "当前第一句")
+        self.assertEqual(with_trans["trans"], "第一句译文")
+        self.assertIsNone(with_trans["next"], "有译文时第二行只能放译文")
+
+        missing = r["missingTrans"]
+        self.assertEqual(missing["hasTrans"], "0")
+        self.assertEqual(missing["hasNext"], "1")
+        self.assertEqual(missing["next"], "下一句原文",
+                         "当前段在 items 里没有译文时同样走下一句策略")
+
+        for last in (r["lastNoNext"], r["lastNoNextOff"]):
+            self.assertEqual(last["hasNext"], "0")
+            self.assertEqual(last["rows"], 1, "没有下一句时回退到当前原文两行折行")
+            self.assertEqual(last["src"], "最后一句原文")
+            self.assertIsNone(last["next"])
+
+        self.assertEqual(r["backToFirst"]["next"], "下一句原文",
+                         "关闭译文后第二行必须实时切回下一句原文")
+
+    def test_next_segment_line_respects_carousel_scope(self):
+        r = self.run_scenario("v2_subs_next_line_scope", self.config())
+        self.assertTrue(r["hasMotion"], "混合素材应渲染实况视频")
+        self.assertEqual(r["counter"], "2/2", "应切到实况素材页")
+        self.assertEqual(r["video"]["src"], "主视频一")
+        self.assertEqual(r["video"]["next"], "主视频二",
+                         "下一句必须与当前句同素材，不得串到实况字幕")
+        self.assertEqual(r["video"]["rows"], 2)
+        self.assertEqual(r["asset"]["src"], "实况一")
+        self.assertEqual(r["asset"]["next"], "实况二",
+                         "实况页的下一句也只能取当前素材")
+        self.assertEqual(r["asset"]["rows"], 2)
+
+    def test_next_line_scrolls_and_freezes_with_the_current_subtitle(self):
+        r = self.run_scenario("v2_subs_next_line_scroll", self.config())
+        start, mid = r["start"], r["mid"]
+        paused, resumed = r["paused"], r["resumed"]
+        self.assertEqual(r["planMode"], "chunks", "超速滚动必须降级为分段")
+        self.assertEqual(start["rows"], 2)
+        self.assertEqual(start["hasTrans"], "0")
+        self.assertEqual(start["hasNext"], "1")
+        self.assertEqual(start["src"], r["planSrcChunks"][0])
+        self.assertEqual(start["next"], r["planNextChunks"][0])
+        self.assertEqual(start["srcTransform"], "")
+        self.assertEqual(start["nextTransform"], "")
+        self.assertEqual(mid["src"], r["planSrcChunks"][r["midIndex"]])
+        self.assertEqual(mid["next"], r["planNextChunks"][r["midIndex"]],
+                         "第二行必须与第一行同步切块")
+        self.assertNotEqual(mid["src"], start["src"], "播放推进必须切到下一块")
+        self.assertEqual(paused["pending"], 0, "暂停后不得保留滚动动画")
+        self.assertEqual(paused["src"], mid["src"], "暂停必须冻结当前块")
+        self.assertEqual(paused["next"], mid["next"])
+        self.assertNotEqual(resumed["pending"], 0, "继续播放必须恢复滚动动画")
 
     def test_job_rows_map_douyin_machine_codes_to_chinese(self):
         items = [

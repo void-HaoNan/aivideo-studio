@@ -1436,9 +1436,12 @@ body.lightbox-open{overflow:hidden}
 .player-subs .subs-row{display:block;height:var(--subs-line-box);line-height:var(--subs-line-box);
   overflow:hidden;white-space:nowrap;text-align:center}
 .player-subs .subs-trans{color:rgba(255,255,255,.82);font-size:var(--subs-trans-font-size)}
+/* 无译文时第二行是下一句原文：同样弱化显示，但仍是一行独立轨道 */
+.player-subs .subs-next{color:rgba(255,255,255,.72);font-size:var(--subs-trans-font-size)}
 .player-subs .subs-track{display:inline-block;white-space:nowrap;will-change:transform}
-.player-subs[data-has-trans="0"] .subs-src{height:calc(var(--subs-line-box) * 2);white-space:normal}
-.player-subs[data-has-trans="0"] .subs-src .subs-track{
+/* 只有既无译文也无下一句时，原文才占满两行窗口折行 */
+.player-subs[data-has-trans="0"][data-subs-next="0"] .subs-src{height:calc(var(--subs-line-box) * 2);white-space:normal}
+.player-subs[data-has-trans="0"][data-subs-next="0"] .subs-src .subs-track{
   display:block;white-space:normal;overflow-wrap:anywhere}
 .player-wrap:fullscreen{background:#000;border-radius:0}
 .player-wrap:fullscreen .player-subs{bottom:84px}

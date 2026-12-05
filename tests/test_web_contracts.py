@@ -1054,6 +1054,19 @@ class SubtitleOverflowContractTest(unittest.TestCase):
         self.assertIn("subsChunkIndex(", block)
         self.assertIn("syncSubsScroll()", block)
 
+    def test_second_line_falls_back_to_the_next_segment(self):
+        block = _function_block(self.src, "function initChaptersAndSubs(ctx){")
+        self.assertIn("const nextSeg=", block)
+        self.assertIn("segmentInCurrentScope(seg,scope)", block,
+                      "下一句必须与当前句共用素材隔离 scope")
+        self.assertIn('subs.dataset.subsNext=', block)
+        self.assertIn("subs-next", block)
+        self.assertIn("const nextHit=hasTrans?null:nextSeg(hit);", block,
+                      "第二行决策顺序必须是译文优先、其次下一句")
+        self.assertGreater(block.index("const nextSeg="),
+                           block.index("const currentSeg="),
+                           "下一句计算必须建立在当前句之上")
+
     def test_chunk_mode_swaps_track_text_without_rebuilding_panel(self):
         block = _function_block(self.src, "function initChaptersAndSubs(ctx){")
         self.assertIn("track.textContent=", block,
