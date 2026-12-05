@@ -377,8 +377,7 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     split_enabled = bool(conf.get("split_long_segments", True))
     max_chars = conf.get("max_segment_chars", 80)
     max_duration = conf.get("max_segment_duration", 15.0)
-    try:
-        seg_iter, info = model.transcribe(model_input, **kwargs)
+    def _consume(seg_iter):
         segments = []
         # 关键：保持生成器懒消费，每产出一段立刻回调，而不是等全部完成
         iterator = iter(seg_iter)
@@ -398,12 +397,34 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
                 segments.append(part)
                 if on_segment:
                     _emit_segment(on_segment, part, len(segments) - 1, "local")
+        return segments
+
+    try:
+        seg_iter, info = model.transcribe(model_input, **kwargs)
+        segments = _consume(seg_iter)
     except ASRCancelled:
         raise                       # 取消：原样上抛，不包装成请求错误
     except _SegmentCallbackError:
         raise                       # 段落没落库：中止转写并保留原异常链
     except Exception as e:
-        raise ASRRequestError(f"本地字幕转写失败：{e}") from e
+        if device != "cpu":
+            # 转写阶段（含编码/解码）也可能因 GPU 运行库或新架构失败：
+            # 不止模型加载要回退，转写本身同样回退到 CPU 重试，避免任务直接失败。
+            _notify_status(on_status,
+                           f"转写失败（{device}/{compute}），已自动回退 CPU（int8）重试")
+            device, compute = "cpu", "int8"
+            model = _load_model(device, compute)
+            try:
+                seg_iter, info = model.transcribe(model_input, **kwargs)
+                segments = _consume(seg_iter)
+            except ASRCancelled:
+                raise
+            except _SegmentCallbackError:
+                raise
+            except Exception as cpu_error:
+                raise ASRRequestError(f"本地字幕转写失败：{cpu_error}") from cpu_error
+        else:
+            raise ASRRequestError(f"本地字幕转写失败：{e}") from e
 
     meta = {"device": device, "compute_type": compute, "hotwords": hotwords or None,
             "vad": kwargs["vad_filter"],
