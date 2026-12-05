@@ -1264,7 +1264,7 @@ def save_image_bytes(dest_dir, asset, data, content_type=""):
 
 
 async def save_content_images(ctx, assets, dest_dir, workdir=None):
-    """用浏览器上下文的请求保存目标图片；单张失败只跳过该图。"""
+    """用浏览器上下文的请求保存目标图片；单张失败重试并记录原因，不再静默跳过。"""
     request = getattr(ctx, "request", None)
     if request is None:
         return 0
@@ -1284,39 +1284,50 @@ async def save_content_images(ctx, assets, dest_dir, workdir=None):
         url = _http_url(asset.get("source_url"))
         if not url:
             continue
-        try:
-            response = await request.get(
-                url, headers={"Referer": "https://www.douyin.com/"}, timeout=30000)
-            if not getattr(response, "ok", False):
-                continue
-            data = await response.body()
-            content_type = _content_type(
-                (getattr(response, "headers", None) or {}).get("content-type"))
-            if not content_type:
-                content_type = _content_type(asset.get("content_type"))
-            path = save_image_bytes(dest_dir, asset, data, content_type)
-            asset["path"] = (_relative_to_workdir(path, workdir)
-                             if workdir else path.replace("\\", "/"))
-            asset["saved"] = True
-            asset["content_type"] = _image_content_type(path) or content_type
-            motion = image_motion(data) or {}
-            if str(asset.get("live_evidence") or "").strip() in LIVE_EVIDENCE:
-                # 实况线索存在时，静态首帧不能冒充“普通静态图”。
-                asset["motion"] = "unknown"
-                asset["duration"] = None
-                asset["has_audio"] = False
-                asset.pop("motion_frames", None)
-            else:
-                asset["motion"] = motion.get("motion") or "unknown"
-                asset["duration"] = motion.get("duration")
-                asset["has_audio"] = motion.get("has_audio")
-                if motion.get("motion_frames"):
-                    asset["motion_frames"] = motion["motion_frames"]
-                else:
+        asset["saved"] = False
+        failure = ""
+        for attempt, backoff in enumerate((0.0, 1.0, 3.0), start=1):
+            if backoff:
+                await asyncio.sleep(backoff)
+            try:
+                response = await request.get(
+                    url, headers={"Referer": "https://www.douyin.com/"},
+                    timeout=30000)
+                if not getattr(response, "ok", False):
+                    failure = "HTTP %s" % getattr(response, "status", "错误")
+                    continue
+                data = await response.body()
+                content_type = _content_type(
+                    (getattr(response, "headers", None) or {}).get("content-type"))
+                if not content_type:
+                    content_type = _content_type(asset.get("content_type"))
+                path = save_image_bytes(dest_dir, asset, data, content_type)
+                asset["path"] = (_relative_to_workdir(path, workdir)
+                                 if workdir else path.replace("\\", "/"))
+                asset["saved"] = True
+                asset["content_type"] = _image_content_type(path) or content_type
+                motion = image_motion(data) or {}
+                if str(asset.get("live_evidence") or "").strip() in LIVE_EVIDENCE:
+                    # 实况线索存在时，静态首帧不能冒充“普通静态图”。
+                    asset["motion"] = "unknown"
+                    asset["duration"] = None
+                    asset["has_audio"] = False
                     asset.pop("motion_frames", None)
-            saved += 1
-        except Exception:
-            continue
+                else:
+                    asset["motion"] = motion.get("motion") or "unknown"
+                    asset["duration"] = motion.get("duration")
+                    asset["has_audio"] = motion.get("has_audio")
+                    if motion.get("motion_frames"):
+                        asset["motion_frames"] = motion["motion_frames"]
+                    else:
+                        asset.pop("motion_frames", None)
+                saved += 1
+                break
+            except Exception as exc:
+                failure = str(exc)[:200]
+                continue
+        if not asset.get("saved"):
+            asset["error"] = failure or "下载失败"
     return saved
 
 
