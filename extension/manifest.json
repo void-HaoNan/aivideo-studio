@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "视频信息提取台插件",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "minimum_chrome_version": "116",
   "description": "按用户选择的处理方式，将当前视频交给本机视频信息提取台。",
   "permissions": ["activeTab", "storage"],

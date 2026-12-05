@@ -5237,8 +5237,147 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
 });
 """
 
+CENTER_LAYOUT_SCENARIOS_JS = r"""
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+  // 每次打开任务按内容类型决定默认 tab：纯静态图→画面转写，动图/实况/视频/图文→字幕转写；
+  // 同一轮里重点验证「图文(ocr) → 视频(asr)」不会停留在画面转写，且高亮/aria/占位符跟着 tab 走。
+  async v2_default_tab_follows_content_kind() {
+    await v2flush(60);
+    const tabsState = () => {
+      const tabs = v2all('#tabs .tab');
+      return {
+        tab: globalThis.__app.peek().tab,
+        on: tabs.filter(t => t.classList.contains('on')).map(t => t.dataset.tab),
+        selected: tabs.filter(t => t.getAttribute('aria-selected') === 'true')
+          .map(t => t.dataset.tab),
+        roving: tabs.filter(t => t.tabIndex === 0).map(t => t.dataset.tab),
+        labelledBy: v2q('#pane').getAttribute('aria-labelledby'),
+        placeholder: v2q('#search').placeholder,
+        visualRows: v2all('#pane .visual-row').length,
+        subtitleRows: v2all('#pane .row').length - v2all('#pane .visual-row').length
+      };
+    };
+    const still = {index: 1, id: 's1', kind: 'image', motion: 'still',
+                   label: '图1', name: '1.webp', url: '/api/videos/v1/assets/1'};
+    const animation = {index: 1, id: 'a1', kind: 'image', motion: 'animation',
+                       label: '动图1', name: '1.gif', url: '/api/videos/v1/assets/1'};
+    const live = {index: 1, id: 'l1', kind: 'image', motion: 'live',
+                  label: '实况1', name: '1.jpg', url: '/api/videos/v1/assets/1',
+                  motion_url: '/api/videos/v1/assets/1/motion'};
+    const makeData = (kind, extra) => Object.assign({
+      content_kind: kind,
+      video: {id: 'v1', status: 'done', tags: [], ocr_status: 'ok', vision_status: 'skipped'},
+      segments: [{idx: 0, start: 0, end: 2, text: '第一段', speaker: null}],
+      speakers: [], ocr: [], visual: [], llm_entities: []
+    }, extra || {});
+    const staticImageData = () => makeData('image', {
+      assets: [still],
+      ocr: [{start: 1, text: '图中文案', frame: 'f_00001.jpg'}]
+    });
+    const cases = [
+      ['staticImage', staticImageData()],
+      ['animation', makeData('image', {assets: [animation]})],
+      ['live', makeData('image', {assets: [live]})],
+      ['video', makeData('video', {main_video_path: 'D:/videos/v1.mp4'})],
+      ['mixed', makeData('mixed', {assets: [still], main_video_path: 'D:/videos/v1.mp4'})],
+      ['staticImageAgain', staticImageData()]
+    ];
+    const snapshots = {};
+    for (const [key, payload] of cases) {
+      globalThis.__app.setTimeline(payload);
+      await select('v1');
+      await v2flush(60);
+      snapshots[key] = tabsState();
+    }
+    // tab 变量一旦变化（深链恢复/事件回填），重绘也必须把高亮、aria、占位符同步过去
+    globalThis.__app.set({tab: 'ent'});
+    render();
+    snapshots.afterRenderWithEnt = tabsState();
+    return snapshots;
+  },
+
+  // 轮播里的图片/实况比例与舞台接近时，旧实现会加 .fit-cover 裁掉画面；现在只允许主视频铺满。
+  async v2_carousel_media_keeps_aspect_contained() {
+    const still = {index: 1, id: 's1', kind: 'image', motion: 'still',
+                   label: '图1', name: '1.webp', url: '/api/videos/v1/assets/1'};
+    const live = {index: 2, id: 'l1', kind: 'image', motion: 'live',
+                  label: '实况1', name: '2.jpg', url: '/api/videos/v1/assets/2',
+                  motion_url: '/api/videos/v1/assets/2/motion'};
+    const data = {
+      content_kind: 'image', assets: [still, live],
+      video: {id: 'v1', status: 'done', tags: [], ocr_status: 'ok', vision_status: 'skipped'},
+      segments: [], speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'ocr', searchActive: false});
+    render();
+    await v2flush(10);
+    const player = v2q('#player');
+    const img = v2q('#playerTrack .carousel-slide[data-slide-kind="image"] img');
+    const motion = v2q('#playerTrack .carousel-slide[data-slide-kind="live"] .carousel-motion');
+    if (!img || !motion) return {missing: true, img: !!img, motion: !!motion};
+    player.clientWidth = 800; player.clientHeight = 450;
+    player.videoWidth = 1600; player.videoHeight = 900;
+    [img, motion].forEach(el => {
+      el.clientWidth = 800; el.clientHeight = 450;
+      el.naturalWidth = 800; el.naturalHeight = 450;
+      el.videoWidth = 800; el.videoHeight = 450;
+    });
+    v2fire(player, 'resize', {});
+    return {
+      missing: false,
+      imgFitCover: img.classList.contains('fit-cover'),
+      motionFitCover: motion.classList.contains('fit-cover'),
+      playerFitCover: player.classList.contains('fit-cover'),
+      imgClass: img.className
+    };
+  },
+
+  // 简介展开后文本可滚动，切换按钮必须是文本的兄弟节点且始终可点；滚动到末尾也能收起。
+  async v2_description_toggle_survives_text_scroll() {
+    const longText = '简介正文很长，用于验证展开后按钮仍在滚动区外。'.repeat(40);
+    const data = {
+      content_kind: 'video',
+      video: {id: 'v1', status: 'done', tags: [], description: longText,
+              ocr_status: 'ok', vision_status: 'ok'},
+      segments: [], speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+    render();
+    await v2flush(5);
+    const box = v2q('#videoDescription');
+    const text = v2q('#videoDescriptionText');
+    const toggle = v2q('#videoDescriptionToggle');
+    if (!box || !text || !toggle) return {missing: true};
+    const children = [...box.children];
+    const structure = {
+      toggleParentIsBox: toggle.parentNode === box,
+      textParentIsBox: text.parentNode === box,
+      textBeforeToggle: children.indexOf(text) < children.indexOf(toggle),
+      toggleInsideText: text.contains(toggle)
+    };
+    const snap = () => ({
+      expanded: box.classList.contains('expanded'),
+      aria: toggle.getAttribute('aria-expanded'),
+      label: toggle.textContent,
+      scrollTop: text.scrollTop
+    });
+    toggle.onclick();
+    const expanded = snap();
+    text.scrollTop = 9999;
+    toggle.onclick();
+    const collapsedAfterScroll = snap();
+    toggle.onclick();
+    text.scrollTop = 9999;
+    toggle.onclick();
+    const collapsedAgain = snap();
+    return {missing: false, structure, expanded, collapsedAfterScroll, collapsedAgain};
+  }
+});
+"""
+
 V2_SCENARIOS_JS = (V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS + ACCOUNT_SCENARIOS_JS +
-                   CLI_JOB_SCENARIOS_JS + LIGHTBOX_SCENARIOS_JS + JOB_CARD_SCENARIOS_JS)
+                   CLI_JOB_SCENARIOS_JS + LIGHTBOX_SCENARIOS_JS + JOB_CARD_SCENARIOS_JS +
+                   CENTER_LAYOUT_SCENARIOS_JS)
 
 
 V2_HARNESS = HARNESS_JS
@@ -8422,6 +8561,83 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(css["acts"]["bottom"], "8px")
         self.assertEqual(r["opacity"], {"idle": "0", "hover": "1", "focusWithin": "1"},
                          "操作浮层应仅在 hover 或键盘 focus-within 时可见")
+
+    # ---------------- 中心列默认视图 / 图片不裁切 / 简介按钮可达 ----------------
+    def test_default_tab_follows_content_kind_and_highlight_stays_in_sync(self):
+        r = self.run_scenario("v2_default_tab_follows_content_kind", self.config())
+        expected = {
+            "staticImage": ("ocr", "tab-ocr", "搜索画面文字与画面语义…"),
+            "animation": ("asr", "tab-asr", "搜索字幕转写…"),
+            "live": ("asr", "tab-asr", "搜索字幕转写…"),
+            "video": ("asr", "tab-asr", "搜索字幕转写…"),
+            "mixed": ("asr", "tab-asr", "搜索字幕转写…"),
+            "staticImageAgain": ("ocr", "tab-ocr", "搜索画面文字与画面语义…"),
+        }
+        for key, (tab, labelled_by, placeholder) in expected.items():
+            state = r[key]
+            self.assertEqual(state["tab"], tab, "%s 的默认 tab 不正确" % key)
+            self.assertEqual(state["on"], [tab],
+                             "%s 的高亮必须与默认 tab 一致" % key)
+            self.assertEqual(state["selected"], [tab],
+                             "%s 的 aria-selected 必须与默认 tab 一致" % key)
+            self.assertEqual(state["roving"], [tab],
+                             "%s 只能有一个可聚焦 tab" % key)
+            self.assertEqual(state["labelledBy"], labelled_by)
+            self.assertEqual(state["placeholder"], placeholder,
+                             "%s 的搜索占位符必须跟随当前视图" % key)
+
+        self.assertGreaterEqual(r["staticImage"]["visualRows"], 1,
+                                "静态图默认画面转写，面板里必须是画面行")
+        self.assertEqual(r["staticImage"]["subtitleRows"], 0,
+                         "静态图默认视图不得渲染字幕行")
+        self.assertEqual(r["video"]["visualRows"], 0,
+                         "视频默认字幕转写，面板里不得残留画面行")
+        self.assertGreaterEqual(r["video"]["subtitleRows"], 1,
+                                "视频默认字幕转写，面板里必须是字幕行")
+        self.assertGreaterEqual(r["staticImageAgain"]["visualRows"], 1,
+                                "从视频切回静态图必须重新回到画面转写内容")
+        self.assertEqual(r["staticImageAgain"]["subtitleRows"], 0)
+        self.assertEqual(r["animation"]["visualRows"], 0,
+                         "动图默认字幕转写，不得渲染画面行")
+        self.assertEqual(r["live"]["visualRows"], 0,
+                         "实况默认字幕转写，不得渲染画面行")
+
+        after = r["afterRenderWithEnt"]
+        self.assertEqual(after["tab"], "ent")
+        self.assertEqual(after["on"], ["ent"],
+                         "tab 状态变化后重绘必须同步高亮")
+        self.assertEqual(after["selected"], ["ent"])
+        self.assertEqual(after["roving"], ["ent"])
+        self.assertEqual(after["labelledBy"], "tab-ent")
+        self.assertEqual(after["placeholder"], "搜索关键实体…")
+
+    def test_carousel_media_is_never_cover_cropped(self):
+        r = self.run_scenario("v2_carousel_media_keeps_aspect_contained", self.config())
+        self.assertFalse(r.get("missing"), "轮播场景缺少图片或实况节点")
+        self.assertFalse(r["imgFitCover"],
+                         "图片比例接近舞台时也不得切 cover 裁掉画面内容")
+        self.assertFalse(r["motionFitCover"],
+                         "实况视频同样不得被 cover 裁切")
+        self.assertTrue(r["playerFitCover"],
+                         "主视频仍保留比例接近时的铺满消边策略")
+
+    def test_description_toggle_lives_outside_the_scroll_area_and_works_after_scroll(self):
+        r = self.run_scenario("v2_description_toggle_survives_text_scroll", self.config())
+        self.assertFalse(r.get("missing"))
+        self.assertTrue(r["structure"]["toggleParentIsBox"])
+        self.assertTrue(r["structure"]["textParentIsBox"])
+        self.assertTrue(r["structure"]["textBeforeToggle"])
+        self.assertFalse(r["structure"]["toggleInsideText"],
+                         "切换按钮不得位于滚动文本内部")
+        self.assertTrue(r["expanded"]["expanded"])
+        self.assertEqual(r["expanded"]["aria"], "true")
+        self.assertEqual(r["expanded"]["label"], "收起")
+        self.assertFalse(r["collapsedAfterScroll"]["expanded"],
+                         "文本滚到末尾后仍必须能收起")
+        self.assertEqual(r["collapsedAfterScroll"]["label"], "展开")
+        self.assertFalse(r["collapsedAgain"]["expanded"],
+                         "再次展开并滚动后仍必须能收起")
+        self.assertEqual(r["collapsedAgain"]["aria"], "false")
 
     # ---------------- CSP：无内联事件 ----------------
     def test_frontend_has_no_inline_event_handlers(self):

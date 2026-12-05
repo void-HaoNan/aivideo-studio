@@ -2344,7 +2344,9 @@ async function select(id, opts={}){
   }
   if(seq!==selectSeq||current!==id) return;   // 用户已切走：丢弃过期响应
   data=d;
-  if(taskContentKind()==="image") tab=hasAnimatedImageContent()?"asr":"ocr";
+  // 纯静态图片默认画面转写；动图/实况/视频/图文默认字幕转写。默认视图与高亮/aria/占位符共用同一同步函数。
+  tab = (taskContentKind()==="image" && !hasAnimatedImageContent()) ? "ocr" : "asr";
+  syncTabSelection();
   rememberVid(id);   // 刷新/重启后恢复同一任务；同时同步地址栏 ?vid=
   // 断点位置：已有段的最后 idx；实时流从这里之后补发，不重复
   lastIdx=data.segments.length
@@ -3050,6 +3052,7 @@ function renderAssetPreview(){
   syncCarouselUi();
 }
 function render(){
+  syncTabSelection();          // 高亮/aria/占位符始终跟随 tab，重绘不得留下旧视图高亮
   updateCurrentTaskRowStatus();
   if(!data)return;
   renderAssetPreview();
@@ -4197,18 +4200,29 @@ $("#followCurrent").onclick=()=>{
   followEnabled=true; $("#followCurrent").hidden=true; lastActiveIdx=null;
   centerActiveSubtitle();
 };
+// 默认视图的唯一落点：tab 变量 → 高亮/aria/roving tabindex/面板标签/搜索占位符。
+// 打开任务（select）、用户切面板（switchTab）与任何重绘（render）都走这里，避免内容与高亮脱节。
+function syncTabSelection(){
+  const activeTab=document.querySelector(`.tab[data-tab="${tab}"]`);
+  document.querySelectorAll(".tab").forEach(t=>{
+    const active=t===activeTab;
+    t.classList.toggle("on",active);
+    t.setAttribute("aria-selected",String(active));
+    t.tabIndex=active?0:-1;
+  });
+  const pane=$("#pane"); if(pane)pane.setAttribute("aria-labelledby","tab-"+tab);
+  updateSearchPlaceholder();
+}
 function switchTab(el){
   savePaneScroll();                       // 离开前保存本视图滚动位置
   hideFramePreview();
   clearTimeout(searchTimer);              // 取消上一视图尚未触发的防抖搜索
-  document.querySelectorAll(".tab").forEach(t=>{t.classList.toggle("on",t===el);t.setAttribute("aria-selected",t===el);t.tabIndex=t===el?0:-1;});
   tab=el.dataset.tab; lastActiveIdx=null;
-  const pane=$("#pane"); if(pane) pane.setAttribute("aria-labelledby","tab-"+tab);
+  syncTabSelection();
   const view=viewState[tab]||viewState.asr;
   searchActive=!!view.active;             // 每个视图保留自己的搜索态
   const input=$("#search");
   input.value=view.query||"";
-  updateSearchPlaceholder();
   $("#followCurrent").hidden=true;        // 「回到当前」只属于转写，切面板绝不残留
   renderSpeakerTabs();
   renderPane();
@@ -7846,18 +7860,14 @@ let playerControlsSync=null;
   };
   playBtn.onclick=toggle;
   center.onclick=toggle;
-  // 视频与容器宽高比相差不到 6% 时改为铺满，消除 contain 留下的 1–2px 浅色边
+  // 视频与容器宽高比相差不到 6% 时改为铺满，消除 contain 留下的 1–2px 浅色边。
+  // 只对主视频生效：轮播里的图片/实况一律 contain，绝不为消除留白而裁掉画面内容。
   const fitMedia=()=>{
     const w=Number(player.clientWidth),h=Number(player.clientHeight);
     if(w&&h){
       const vw=Number(player.videoWidth),vh=Number(player.videoHeight);
       player.classList.toggle("fit-cover",Boolean(vw&&vh&&Math.abs((w/h)/(vw/vh)-1)<=0.06));
     }
-    document.querySelectorAll(".carousel-slide img,.carousel-slide video").forEach(el=>{
-      const iw=Number(el.naturalWidth||el.videoWidth),ih=Number(el.naturalHeight||el.videoHeight);
-      const ew=Number(el.clientWidth),eh=Number(el.clientHeight);
-      el.classList.toggle("fit-cover",Boolean(iw&&ih&&ew&&eh&&Math.abs((ew/eh)/(iw/ih)-1)<=0.06));
-    });
   };
   player.addEventListener("resize",fitMedia);
   if(typeof ResizeObserver==="function"){ try{ new ResizeObserver(fitMedia).observe(wrap); }catch(e){} }

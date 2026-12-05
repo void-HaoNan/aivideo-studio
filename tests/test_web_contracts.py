@@ -2985,5 +2985,44 @@ class EnvironmentAndShutdownCopyContractTest(unittest.TestCase):
         self.assertNotIn("官方停止路径", self.html)
 
 
+class CenterTabsAndMediaFitContractTest(unittest.TestCase):
+    """默认 tab、高亮同步与轮播裁切共用同一条实现路径。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = _read_source()
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as file:
+            cls.css = file.read()
+
+    def test_select_switch_and_render_share_one_tab_highlight_sync(self):
+        select = _function_block(self.src, "async function select(id, opts={}){")
+        self.assertRegex(select, r"tab\s*=\s*\(?\s*taskContentKind\(\)")
+        self.assertIn("hasAnimatedImageContent()", select)
+        self.assertIn("syncTabSelection();", select)
+        switch = _function_block(self.src, "function switchTab(el){")
+        self.assertIn("syncTabSelection();", switch)
+        self.assertNotIn('querySelectorAll(".tab").forEach', switch,
+                         "高亮同步必须复用同一函数，不能在 switchTab 里复制一份")
+        render = _function_block(self.src, "function render(){")
+        self.assertIn("syncTabSelection();", render,
+                      "重绘必须让高亮跟随 tab 变量")
+        sync = _function_block(self.src, "function syncTabSelection(){")
+        for token in ('classList.toggle("on"', 'setAttribute("aria-selected"',
+                      "tabIndex", "aria-labelledby", "updateSearchPlaceholder()"):
+            self.assertIn(token, sync)
+
+    def test_fit_media_only_covers_the_main_video(self):
+        start = self.src.index("const fitMedia=()=>{")
+        end = self.src.index('player.addEventListener("resize",fitMedia)', start)
+        block = self.src[start:end]
+        self.assertIn('classList.toggle("fit-cover"', block)
+        self.assertNotIn(".carousel-slide img", block,
+                         "轮播图片不得再参与 cover 判定")
+        self.assertNotIn(".carousel-slide video", block,
+                         "轮播实况不得再参与 cover 判定")
+        self.assertRegex(self.css,
+                         r"\.carousel-slide img\.fit-cover[^{]*\{[^}]*object-fit:contain")
+
+
 if __name__ == "__main__":
     unittest.main()

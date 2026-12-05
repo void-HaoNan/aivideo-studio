@@ -16,6 +16,7 @@
 ## 目录
 
 - [产品简介](#产品简介)
+- [界面预览](#界面预览)
 - [功能总览](#功能总览)
 - [安装](#安装)
 - [快速开始](#快速开始)
@@ -39,6 +40,36 @@
 - **云端可选**：云端能力分别配置、分别启用；本地功能不需要任何账号或密钥。
 - **单机单实例**：重复启动会复用已有实例；端口被占用时在 `8000–8020` 内顺延，实际地址写入 `<数据目录>/runtime.json`。
 - **可自动化**：安装版随包提供 `aivideo-cli.exe`，导入、等待、总结、翻译、导出、设置、模型与平台账号都能通过命令行完成；同一套能力以 Agent Skill 形式随包分发。
+
+## 界面预览
+
+**主界面与任务管理**
+
+<table>
+  <tr>
+    <td width="66%"><img src="docs/screenshots/01-main-ui.png" alt="主界面：素材预览、画面转写与 AI 总结" /></td>
+    <td width="34%"><img src="docs/screenshots/07-task-list.png" alt="统一高度的任务卡片列表" /></td>
+  </tr>
+</table>
+
+**AI 总结与追问**
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/screenshots/02-summary-overview.png" alt="全文概要与章节速览" /></td>
+    <td width="25%"><img src="docs/screenshots/03-summary-chapters.png" alt="要点速览与关键结论" /></td>
+    <td width="25%"><img src="docs/screenshots/04-entities-actions.png" alt="关键实体与行动项" /></td>
+    <td width="25%"><img src="docs/screenshots/05-qa-dialog.png" alt="基于当前任务内容的追问对话" /></td>
+  </tr>
+</table>
+
+**设置页**
+
+<img src="docs/screenshots/06-settings.png" width="340" alt="设置：处理方式、自动总结、下载画质、字幕与翻译" />
+
+**播放与字幕**
+
+<img src="docs/screenshots/08-player-subtitles.png" width="900" alt="播放器与悬浮字幕效果" />
 
 ## 功能总览
 

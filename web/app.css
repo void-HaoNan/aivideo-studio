@@ -667,7 +667,8 @@ main{flex:1;min-height:0;display:grid;gap:0;padding:var(--s3);overflow-x:hidden;
 .bar{height:3px;background:var(--surface-2);border-radius:2px;margin-top:var(--s2);overflow:hidden}
 .bar>i{display:block;height:100%;background:var(--accent);transition:width .4s}
 
-/* 视频与字幕是独立停靠卡片：播放器只使用视频卡的剩余空间，中间列不出现额外滚动条 */
+/* 视频与字幕是独立停靠卡片：播放器只使用视频卡的剩余空间，中间列不出现额外滚动条。
+   两张卡的圆角/投影由第 21 节的整列玻璃底板统一承担，避免接缝处露出页面底色形成黑三角。 */
 .center-stack{display:grid;height:100%;grid-template-rows:minmax(180px,var(--h-video,1.15fr)) 10px minmax(220px,1fr);min-height:0;overflow:hidden}
 /* 轮播没有视频固有比例：用视口高度兜底，不再用固定 560/780px 挤压窄屏 */
 .center-stack.carousel-active{grid-template-rows:minmax(clamp(240px,38dvh,460px),1.4fr) 10px minmax(220px,1fr)}
@@ -1230,9 +1231,8 @@ body.lightbox-open{overflow:hidden}
 .dialog-options-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--s2);min-width:0}
 .dialog-options-grid label{margin:0}
 
-/* 视频简介：折叠时最多 3 行；展开后简介区域自身限高滚动，切换按钮固定在区域底部不被挤出，
-   播放器保持最小高度，不被长简介压缩 */
-/* 简介不参与压缩：至少保留一行正文与展开按钮，窄宽时正常换行而不是被挤没 */
+/* 视频简介：折叠时最多 3 行；展开后简介区域自身限高滚动，切换按钮固定在区域底部不被挤出。
+   第 21 节允许简介按卡片可用高度收缩（min-height 保留一行正文+按钮），窄宽时正常换行而不被挤没。 */
 .video-description{display:flex;flex-direction:column;flex:0 0 auto;min-height:calc(1.6em + 2 * var(--s2));
   max-width:100%;min-width:0;overflow:hidden}
 .video-description.expanded{max-height:min(30dvh,280px)}
@@ -1385,13 +1385,13 @@ body.lightbox-open{overflow:hidden}
 @media (max-width:640px),(pointer:coarse){.vol-range{display:none}}
 @media (prefers-reduced-motion:reduce){.player-controls,.player-center,.pp-play-ico,.pp-pause-ico{transition:none}}
 /* 视频与容器比例接近时改为铺满（cover）：消除 contain 在取整误差和轻微比例差下留下的 1–2px 浅色边；
-   比例差较大（如竖屏视频放在横向容器）时仍用 contain，保留玻璃留白。由脚本按实际比例切换 .fit-cover */
+   比例差较大（如竖屏视频放在横向容器）时仍用 contain，保留玻璃留白。由脚本按实际比例切换 .fit-cover。
+   该策略只用于主视频；轮播图片/实况保持 contain，见第 21 节。 */
 #player.fit-cover{object-fit:cover}
-.carousel-slide .fit-cover{object-fit:cover}
 
-/* ============ 13. 固定尺寸：简介区与播放器高度不随简介长度变化 ============ */
-/* 有简介时收起状态固定为“3 行文字 + 切换按钮”的高度，短简介留白；
-   没有简介时整个简介区隐藏，不保留占位条。 */
+/* ============ 13. 简介折叠上限 ============ */
+/* --desc-h 仍是折叠态的高度上限（3 行文字 + 切换按钮）。第 21 节让短简介按内容收缩、不留白，
+   展开时正文自己滚动、按钮常驻；没有简介时整个简介区隐藏，不保留占位条。 */
 :root{--desc-h:calc(var(--s2) * 2 + 1.6em * 3 + 28px)}
 .video-description{height:var(--desc-h);font-size:var(--fs-small)}
 .video-description-text{flex:0 1 auto;min-height:0}
@@ -1552,4 +1552,59 @@ body.lightbox-open{overflow:hidden}
   min-height:100vh;padding:var(--s5) var(--s4);text-align:center}
 .shutdown-page h1{margin:0;font-size:var(--fs-page);color:var(--text)}
 .shutdown-page p{margin:0;font-size:var(--fs-body);color:var(--text-2)}
+
+/* ============ 21. 中心列停靠 / 简介可收起 / 轮播图片不裁切 ============ */
+/* 黑三角来源：播放器卡与转写卡是两块各自带 16px 圆角 + 投影的玻璃，中间只隔 10px 分隔条。
+   两块卡的圆角与投影在接缝两侧互相让出页面底色，形成楔形深色残影；转写卡底部圆角在窗口偏矮、
+   网格行被硬最小值撑破时还会被 .center-stack 的直边裁掉，同样留下三角。
+   做法：中栏只保留一块玻璃底板，卡片在底板内透明、无独立边框/投影，圆角只出现在列的外沿；
+   分隔缝与卡片底部都由同一块底板着色，不再有页面底色楔入。内容仍在各自网格行内正常排布，未用裁剪掩盖。 */
+.center-stack{
+  background:var(--glass-panel);
+  border:1px solid var(--glass-line);
+  border-radius:var(--radius-lg);
+  box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow);
+  -webkit-backdrop-filter:blur(var(--blur-panel)) saturate(var(--sat));
+  backdrop-filter:blur(var(--blur-panel)) saturate(var(--sat));
+}
+.center-stack>.video-card,
+.center-stack>.transcript-card{
+  background:transparent;border:0;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  border-radius:calc(var(--radius-lg) - 1px);
+}
+.center-stack>.video-card{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.center-stack>.transcript-card{border-top-left-radius:0;border-top-right-radius:0}
+@media (min-width:900px){
+  /* 矮窗口让网格行随可用高度收缩：行最小值的百分比上限保证 180px+10px+220px 不再硬撑破容器，
+     卡片不会被列底边切出直边；正常窗口仍取原来的 180px / 220px。 */
+  .center-stack{grid-template-rows:minmax(min(180px,42%),var(--h-video,1.15fr)) 10px minmax(min(220px,48%),1fr)}
+  .center-stack.carousel-active{grid-template-rows:minmax(min(clamp(240px,38dvh,460px),52%),1.4fr) 10px minmax(min(220px,48%),1fr)}
+  /* 播放器随卡片高度让步：正常窗口仍是原来的大画面，卡片被拖矮时先缩播放器，
+     简介与素材条不会被卡片底边截掉，图片也就不会只露一半。 */
+  .video-card>.player-wrap{min-height:min(clamp(160px,26dvh,340px),45%)}
+  .video-card>.player-wrap.carousel-active{min-height:min(clamp(200px,34dvh,400px),50%)}
+  .video-card:has(> .video-description.expanded)>.player-wrap{min-height:min(clamp(150px,24dvh,320px),40%)}
+  .video-card>.asset-preview{flex:0 1 auto;min-height:0;overflow-y:auto}
+  .video-card>.video-tags{flex:0 1 auto;min-height:0}
+}
+@supports not (backdrop-filter:blur(1px)){
+  .center-stack{background:var(--glass-solid)}
+}
+@media (prefers-reduced-transparency:reduce){
+  .center-stack{background:var(--glass-solid)}
+}
+/* 简介：折叠高度随正文自适应，展开时正文自己滚动；切换按钮是正文的兄弟节点、不参与压缩，
+   滚动到任何位置都固定可见可点。min-height 为「一行正文 + 按钮」，保证按钮不会被挤没。 */
+.video-card>.video-description{height:auto;max-height:var(--desc-h);flex:0 1 auto;
+  min-height:calc(1.6em + 2 * var(--s2) + 28px)}
+.video-card>.video-description:has(> .video-description-toggle[hidden]){min-height:calc(1.6em + 2 * var(--s2))}
+.video-card>.video-description.expanded{height:auto;max-height:min(30dvh,280px)}
+.video-card>.video-description.expanded .video-description-text{flex:1 1 auto;min-height:0;
+  overflow-y:auto;overflow-x:hidden}
+.video-card>.video-description .video-description-toggle{flex:0 0 auto;align-self:flex-start}
+/* 轮播图片/实况一律 contain：比例接近舞台时也不切 cover，避免裁掉画面主体与图中文字；
+   只有主视频保留 #player.fit-cover 的铺满消边策略。 */
+.carousel-slide img,.carousel-slide video{object-fit:contain}
+.carousel-slide img.fit-cover,.carousel-slide video.fit-cover{object-fit:contain}
 

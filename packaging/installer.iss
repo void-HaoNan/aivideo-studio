@@ -10,7 +10,7 @@
 ; ============================================================================
 
 #define MyAppName "视频信息提取台"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "void-HaoNan"
 #define MyAppExeName "AIVideoStudio.exe"
 #define MyAppId "{{8F6B0C7A-6D2E-4B7A-9C3F-2A1D5E7B9C40}"

@@ -207,6 +207,14 @@ def _css_media(condition):
     return ""
 
 
+CENTER_LAYOUT_SECTION_MARKER = "/* ============ 21."
+
+
+def _css_section(marker):
+    start = CSS.find(marker)
+    return CSS[start:] if start >= 0 else ""
+
+
 class JobCardLayoutContractTest(unittest.TestCase):
     """任务列表方案 A：固定行高、大封面左置、操作按钮 hover 浮层。"""
 
@@ -1587,3 +1595,104 @@ class ProgressThumbLayeringTest(unittest.TestCase):
         self.assertIn("z-index:2", thumb)
         self.assertIn("z-index:1", chapters,
                       "播放圆点必须高于章节圆点，不能被章节层盖住")
+
+
+class CenterColumnDockingAndDescriptionLayoutTest(unittest.TestCase):
+    """中栏停靠：单一玻璃底板、可收缩行高、图片 contain、简介按钮常驻。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.section = _css_section(CENTER_LAYOUT_SECTION_MARKER)
+
+    def test_center_column_uses_one_glass_surface_so_card_corners_cannot_show_dark_triangles(self):
+        section = self.section
+        self.assertTrue(section, "缺少中心列停靠/简介布局的新样式段")
+        self.assertRegex(section, r"@media \(min-width:\s*900px\)\{")
+        stack = re.search(r"\.center-stack\{([^}]*)\}", section)
+        self.assertIsNotNone(stack, "中栏必须有自己的玻璃底板")
+        self.assertIn("background:var(--glass-panel)", stack.group(1))
+        self.assertIn("border-radius:var(--radius-lg)", stack.group(1))
+        cards = re.search(
+            r"\.center-stack>\.video-card,\s*"
+            r"\.center-stack>\.transcript-card\{([^}]*)\}", section)
+        self.assertIsNotNone(cards, "两张停靠卡片必须在同一段里取消独立底板")
+        for token in ("background:transparent", "box-shadow:none",
+                      "-webkit-backdrop-filter:none", "backdrop-filter:none"):
+            self.assertIn(token, cards.group(1),
+                          "卡片独立底板/投影会重新露出圆角接缝：%s" % token)
+
+    def test_grid_rows_shrink_on_short_windows_instead_of_clipping_card_corners(self):
+        section = self.section
+        self.assertRegex(
+            section,
+            r"\.center-stack\{[^}]*grid-template-rows:minmax\(min\(180px,42%\),"
+            r"var\(--h-video,1\.15fr\)\) 10px minmax\(min\(220px,48%\),1fr\)")
+        self.assertRegex(
+            section,
+            r"\.center-stack\.carousel-active\{[^}]*grid-template-rows:"
+            r"minmax\(min\(clamp\(240px,38dvh,460px\),52%\),1\.4fr\)")
+
+    def test_player_and_asset_strip_can_shrink_so_content_is_not_clipped(self):
+        section = self.section
+        self.assertRegex(section,
+                         r"\.video-card>\.player-wrap\{[^}]*min-height:min\(clamp\(")
+        self.assertRegex(section,
+                         r"\.video-card>\.player-wrap\.carousel-active\{[^}]*min-height:min\(")
+        self.assertRegex(section,
+                         r"\.video-card>\.asset-preview\{[^}]*flex:0 1 auto")
+        self.assertRegex(section,
+                         r"\.video-card>\.asset-preview\{[^}]*overflow-y:auto")
+
+    def test_carousel_images_are_always_contained(self):
+        section = self.section
+        self.assertNotIn("object-fit:cover", section,
+                         "轮播图片/实况不得再切 cover 裁切")
+        self.assertRegex(
+            section,
+            r"\.carousel-slide img,\.carousel-slide video\{[^}]*object-fit:contain\}")
+        self.assertRegex(
+            section,
+            r"\.carousel-slide img\.fit-cover[^{]*\{[^}]*object-fit:contain\}")
+        self.assertNotRegex(CSS, r"\.carousel-slide \.fit-cover\{[^}]*object-fit:cover\}")
+
+    def test_expanded_description_keeps_toggle_outside_the_scrollable_text(self):
+        section = self.section
+        self.assertRegex(section, r"\.video-card>\.video-description\{[^}]*height:auto")
+        self.assertRegex(section,
+                         r"\.video-card>\.video-description\{[^}]*max-height:var\(--desc-h\)")
+        self.assertRegex(section, r"\.video-card>\.video-description\{[^}]*flex:0 1 auto")
+        self.assertRegex(section,
+                         r"\.video-card>\.video-description\{[^}]*min-height:calc\(1\.6em",
+                         "简介至少保留一行正文加按钮高度，不能被压缩到 0")
+        self.assertRegex(
+            section,
+            r"\.video-card>\.video-description\.expanded\{[^}]*max-height:min\(30dvh,280px\)")
+        self.assertRegex(
+            section,
+            r"\.video-card>\.video-description\.expanded \.video-description-text\{"
+            r"[^}]*flex:1 1 auto")
+        self.assertRegex(
+            section,
+            r"\.video-card>\.video-description\.expanded \.video-description-text\{"
+            r"[^}]*min-height:0")
+        self.assertRegex(
+            section,
+            r"\.video-card>\.video-description\.expanded \.video-description-text\{"
+            r"[^}]*overflow-y:auto")
+        self.assertRegex(
+            section,
+            r"\.video-card>\.video-description \.video-description-toggle\{[^}]*flex:0 0 auto")
+        self.assertRegex(CSS, r"\.video-description\{[^}]*overflow:hidden")
+
+    def test_description_toggle_is_a_later_sibling_of_the_scrollable_text(self):
+        box = _by_id(DOCUMENT, "videoDescription")
+        text = _by_id(DOCUMENT, "videoDescriptionText")
+        toggle = _by_id(DOCUMENT, "videoDescriptionToggle")
+        self.assertIsNotNone(box)
+        self.assertIsNotNone(text)
+        self.assertIsNotNone(toggle)
+        self.assertIs(toggle.parent, box)
+        self.assertIs(text.parent, box)
+        self.assertLess(box.children.index(text), box.children.index(toggle))
+        self.assertFalse(any(node is toggle for node in text.walk()),
+                         "按钮不能放在会滚动的文本节点里")

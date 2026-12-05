@@ -43,6 +43,8 @@ font.ttc
 # 自愿赞助页的收款码是界面交付资产，需要入库
 !web/pay-wechat.png
 !web/pay-alipay.png
+# 文档与商店配图是交付资产，需要入库
+!docs/**/*.png
 
 # ===== 本机运行发现文件与浏览器导入产物 =====
 .instance.lock
