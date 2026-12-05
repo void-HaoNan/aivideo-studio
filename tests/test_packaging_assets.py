@@ -1360,6 +1360,15 @@ class NoticeCollectionTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="aivideo_notices_")
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
+    @contextlib.contextmanager
+    def _no_repo_offer(self):
+        """负向用例隔离仓库里真实存在的 SOURCE_OFFER.md，避免被自动 staging。"""
+        empty = os.path.join(self.tmp, "no-offer-roots")
+        os.makedirs(empty, exist_ok=True)
+        with mock.patch.object(collect_notices, "ROOT", empty), \
+                mock.patch.object(collect_notices, "_HERE", empty):
+            yield
+
     def test_license_filename_patterns(self):
         for name in ("LICENSE", "LICENSE.txt", "LICENSE_GEOS",
                      "LICENSE-3RD-PARTY.txt", "ThirdPartyNotices.txt",
@@ -1460,9 +1469,10 @@ class NoticeCollectionTest(unittest.TestCase):
         _write(os.path.join(dist, "libx264-165.dll"), b"MZ")
         out = os.path.join(self.tmp, "bundle")
         report_path = os.path.join(self.tmp, "report.json")
-        report = collect_notices.collect(
-            out_dir=out, dist_dir=dist, report_path=report_path,
-            include_environment=False)
+        with self._no_repo_offer():
+            report = collect_notices.collect(
+                out_dir=out, dist_dir=dist, report_path=report_path,
+                include_environment=False)
         self.assertFalse(report["gpl_ok"])
         self.assertFalse(report["gpl_check"]["dist_ok"])
         self.assertEqual(len(report["gpl_check"]["findings"]), 1)
@@ -1472,7 +1482,7 @@ class NoticeCollectionTest(unittest.TestCase):
         self.assertEqual(stored["package_count"], 0)
 
         with contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stderr(io.StringIO()), self._no_repo_offer():
             self.assertEqual(collect_notices.main(
                 ["--no-env", "--dist", dist, "--out",
                  os.path.join(self.tmp, "out2"), "--report",
@@ -1550,7 +1560,8 @@ class NoticeCollectionTest(unittest.TestCase):
 
     def test_missing_offer_blocks_strict_release(self):
         dist = self._compliant_dist(with_offer=False)
-        code, _out, report_path = self._strict(dist, "no-offer")
+        with self._no_repo_offer():
+            code, _out, report_path = self._strict(dist, "no-offer")
         self.assertEqual(code, 2)
         with open(report_path, encoding="utf-8") as file:
             report = json.load(file)
@@ -1579,7 +1590,8 @@ class NoticeCollectionTest(unittest.TestCase):
         dist = self._compliant_dist(with_offer=False)
         _write(os.path.join(dist, collect_notices.SOURCE_OFFER_NAME),
                source_offer.render_offer(REPO_URL, "2.0.0"), mode="w")
-        code, _out, report_path = self._strict(dist, "placeholder")
+        with self._no_repo_offer():
+            code, _out, report_path = self._strict(dist, "placeholder")
         self.assertEqual(code, 2)
         with open(report_path, encoding="utf-8") as file:
             report = json.load(file)

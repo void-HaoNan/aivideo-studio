@@ -18,6 +18,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGING = os.path.join(ROOT, "packaging")
@@ -149,9 +150,12 @@ class CollectNoticesReportPrivacyTest(_PublicMetadataAssertions):
                b"configuration: --enable-gpl --enable-version3")
         out = os.path.join(self.tmpdir(), "bundle")
         report_path = os.path.join(self.tmpdir(), "compliance_report.json")
-        collect_notices.collect(
-            out_dir=out, dist_dir=dist, report_path=report_path,
-            include_environment=False)
+        empty_roots = self.tmpdir()
+        with mock.patch.object(collect_notices, "ROOT", empty_roots), \
+                mock.patch.object(collect_notices, "_HERE", empty_roots):
+            collect_notices.collect(
+                out_dir=out, dist_dir=dist, report_path=report_path,
+                include_environment=False)
         with open(report_path, encoding="utf-8") as file:
             stored = json.load(file)
 

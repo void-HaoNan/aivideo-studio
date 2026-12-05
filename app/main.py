@@ -944,6 +944,9 @@ def reopen_setup_wizard():
 
 # ------------------------------------------------------------------ 说话人模型
 _DIARIZATION_LOCK = threading.Lock()
+# 协作取消标志：下载线程每个 1 MB 分片检查一次，取消后 .part 由 model_manager 清理。
+# 每次开始新下载都会 clear()，避免上一次取消影响下一次。
+_DIARIZATION_CANCEL = threading.Event()
 _DIARIZATION_PROGRESS = {
     "status": "idle",
     "percent": 0.0,
@@ -952,6 +955,9 @@ _DIARIZATION_PROGRESS = {
     "file": "",
     "files": [],
     "error": "",
+    # 取消以 status="failed" 收尾，兼容只认 done/failed 的现有前端；
+    # cancelled=true 供新客户端区分“用户取消”和“下载失败”。
+    "cancelled": False,
     "started_at": "",
     "finished_at": "",
 }
@@ -1017,7 +1023,13 @@ def _run_diarization_download(models_dir):
 
     try:
         results = model_manager.download_diarization_models(
-            models_dir, on_progress=on_progress, consent_accepted=True)
+            models_dir, on_progress=on_progress,
+            should_stop=_DIARIZATION_CANCEL.is_set, consent_accepted=True)
+    except model_manager.DownloadCancelled:
+        with _DIARIZATION_LOCK:
+            _DIARIZATION_PROGRESS.update(status="failed", error="已取消下载",
+                                         cancelled=True, finished_at=db.now())
+        return
     except Exception as exc:  # noqa: BLE001 - 下载失败写入进度供前端展示
         with _DIARIZATION_LOCK:
             _DIARIZATION_PROGRESS.update(
@@ -1038,9 +1050,11 @@ def download_diarization_models(req: DiarizationDownloadReq):
     with _DIARIZATION_LOCK:
         if _DIARIZATION_PROGRESS["status"] == "running":
             raise HTTPException(409, "说话人模型正在下载中")
+        _DIARIZATION_CANCEL.clear()
         _DIARIZATION_PROGRESS.update(
             status="running", percent=0.0, downloaded_bytes=0, total_bytes=0,
-            file="", files=[], error="", started_at=db.now(), finished_at="")
+            file="", files=[], error="", cancelled=False,
+            started_at=db.now(), finished_at="")
     models_dir = _models_root()
     thread = threading.Thread(
         target=_run_diarization_download, args=(models_dir,),
@@ -1052,6 +1066,17 @@ def download_diarization_models(req: DiarizationDownloadReq):
 @app.get("/api/models/diarization/progress")
 def diarization_download_progress():
     return _diarization_progress()
+
+
+@app.post("/api/models/diarization/cancel")
+def cancel_diarization_download():
+    """请求取消正在进行的说话人模型下载；下载线程在下一个分片检查时退出。"""
+    with _DIARIZATION_LOCK:
+        running = _DIARIZATION_PROGRESS["status"] == "running"
+        if running:
+            _DIARIZATION_CANCEL.set()
+    return {"ok": True, "cancelled": running,
+            "progress": _diarization_progress()}
 
 
 # ------------------------------------------------------------------ 热词表 terms.txt

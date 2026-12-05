@@ -315,12 +315,70 @@ class _ControllerStub:
     theme = "light"
     completed = False
     cancelled = False
+    last_error = ""
+    privacy_accepted = False
+    copyright_accepted = False
+    preferences_skipped = False
 
     def cancel(self):
         self.cancelled = True
 
     def complete(self):
         return True
+
+    def compliance_ready(self):
+        return False
+
+    def can_leave_step(self, index):
+        return True
+
+    def set_compliance(self, kind, value):
+        pass
+
+    def set_preference(self, key, value):
+        pass
+
+    def preference_value(self, key):
+        return None
+
+    def preference_items(self):
+        return []
+
+    def component_items(self):
+        return []
+
+    def cloud_items(self):
+        return []
+
+    def cloud_configured_count(self):
+        return 0
+
+    def load_components(self):
+        return []
+
+    def load_settings(self):
+        return []
+
+    def download_active(self):
+        return False
+
+    def poll_download(self):
+        return None
+
+    def start_diarization_download(self):
+        return None
+
+    def cancel_download(self):
+        return None
+
+    def skip_components(self):
+        return None
+
+    def skip_cloud(self):
+        return None
+
+    def skip_preferences(self):
+        return None
 
 
 if __name__ == "__main__":

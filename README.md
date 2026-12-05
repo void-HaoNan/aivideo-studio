@@ -130,7 +130,7 @@ MV3，版本 2.0.0，`extension/` 可解压加载。主程序侧提供“生成�
 | ffmpeg/ffprobe | 依赖系统 PATH | **随包**：构建时从本机收集并写入清单（当前为 GPL-3.0 的 Gyan full build，含 x264/x265） |
 | 平台链接导入 | 依赖 yt-dlp | **随包**：由 `yt_dlp` 包构建独立 `yt-dlp.exe`，与主程序共享 `_internal` |
 | 命令行客户端 | `python packaging/aivideo_cli.py ...` | **随包**：独立控制台 `aivideo-cli.exe`，与主程序共享 `_internal`；只访问本机服务 |
-| 首次设置向导 | 有 PySide6 时原生向导，否则浏览器界面 | **随包**：构建机装了 PySide6 时收集 Qt 与插件；原生向导完成前不自动进入主界面 |
+| 首次设置向导 | 有 PySide6 时原生向导，否则浏览器确认框 | **随包**：五页可操作向导（合规确认→组件下载/进度/取消→处理偏好→云服务状态→完成摘要），除合规页外均可跳过用默认；UI 与 web 产品令牌一致；原生向导完成前不自动进入主界面 |
 | Agent skill | `skill/aivideo-studio` | **随包**：安装器把 `_internal\skill\aivideo-studio` 复制到安装根 `skill\aivideo-studio`；CLI 兼容 `_internal\skill` 旧布局 |
 | 托盘与退出通知 | 系统浏览器 + 控制台；`一键启动.bat` 另含托盘 | 托盘四菜单（打开界面/打开日志/设置向导/退出）；设置向导直接打开，HTTP 重开只写请求文件；停机前广播 `app_shutdown`，已开标签页显示终态页 |
 | 停止服务 | `一键停止.bat` / `python packaging/stop_server.py` | 托盘「退出视频信息提取台」、`aivideo-cli stop --yes`、`AIVideoStudio.exe --stop` 与开始菜单「视频信息提取台 停止服务」；均先 HTTP 优雅停机，失败再兜底强制结束进程树 |
@@ -195,7 +195,7 @@ pyinstaller --noconfirm --clean packaging\ai_video_studio.spec
 - `packaging/source_offer.py` / `make_source_offer.py` 生成 `SOURCE_OFFER.md`：未提供真实公开仓库 URL 时以退出码 2 失败；缺少 commit/tag 时写入 `{{COMMIT}}`/`{{TAG}}` 占位，`--strict` 会继续阻断。该文件同时被 spec 打进包根、被安装器放进 `{app}` 与 `{app}\docs`，缺失时 Inno 编译失败。
 - `installer.iss` 提供每用户安装、停止快捷方式、卸载前安全停止与“是否保留用户数据”询问；`THIRD_PARTY_BUNDLE/MANIFEST.json` 缺失时 `#ifnexist` 直接让 Inno 编译失败，不会产出缺少 GPL/LGPL 全文的安装包。
 
-> **构建事实边界**：本轮未执行 PyInstaller 或 Inno 构建，仓库内 `dist/` 为旧产物，**不作为验收依据**；构建产物不入库。发布前必须重新构建并在干净 Windows 环境完成安装、启动、停止、升级、卸载验收。
+> **构建事实边界**：v2.0.0 发布构建已按上述流程执行（PyInstaller 三入口 + `collect_notices --dist --strict` + Inno Setup），产物在 `dist/`（不入库），冻结版 `--self-check` 通过。安装、启动、停止、升级、卸载验收需要在干净 Windows 环境由使用者完成后才算发布验收通过；构建产物的大小/哈希等事实记录在被忽略的本地交接文件中，不写入本文以免漂移。
 
 ### 3.3 自检
 

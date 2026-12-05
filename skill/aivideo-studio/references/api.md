@@ -72,6 +72,7 @@ aivideo-cli api GET /api/videos/0123456789ab/cover -o D:\out\cover.jpg
 | GET | `/api/models/diarization` | `models status` / `models diarization` | 模型清单与进度 |
 | GET | `/api/models/diarization/progress` | `models progress` | 下载进度 |
 | POST | `/api/models/diarization/download` | `models download --yes --consent` | 体 `{"consent_accepted": true}`；缺 `--yes` 退出 5，缺 `--consent` 退出 2，下载中 409 |
+| POST | `/api/models/diarization/cancel` | —（首次向导使用） | 协作取消进行中的说话人模型下载；进度以 `status=failed`+`cancelled:true`+`error=已取消下载` 收尾 |
 | GET | `/api/terms` | `terms get` | 热词表 |
 | PUT | `/api/terms` | `terms set --yes` | 体 `{"terms": [...]}`，整表覆盖 |
 | POST | `/api/terms/add` | `terms add --yes` | 体 `{"terms": [...], "vid": "..."}`，追加去重 |

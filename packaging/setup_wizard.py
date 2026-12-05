@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""首次设置向导（PySide6）：合规确认、环境体检、云端可选、默认选项、完成。
+"""首次设置向导（PySide6，五页可操作版）：合规、组件下载、处理偏好、云端、完成。
 
 设计约束：
 
@@ -10,9 +10,24 @@
   不需要 Qt 也不联网；Qt 视图只做展示与转发，关闭窗口等于取消。
 - 所有请求 5 秒超时，失败折叠成 ``HttpResponse.error``，向导不因服务异常崩溃。
 - 本机回环请求走无代理 opener，避免系统代理把 127.0.0.1 的请求带偏。
+
+五页结构与可跳过语义（与已确认的预览稿一致）：
+
+1. 欢迎与合规：沿用原有合规文本与双勾选门槛，未勾选不能离开本页。
+2. 组件与下载：真实检测本地转写模型缓存与说话人分离模型；说话人模型走
+   POST /api/models/diarization/download + progress 轮询 + cancel；
+   本地转写模型没有预下载端点，如实提示“首次转写时自动下载”，可全部跳过。
+3. 处理偏好：引擎、自动总结、说话人分离、OCR 四项暂存在控制器，完成时统一
+   PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
+4. 云服务：只读四个 *_set 状态，可跳过。
+5. 完成：摘要 + 先 PUT 设置（若有改动）再 POST setup-wizard，两者成功才算完成。
+
+字形：预览阶段发现 U+2713（对勾）在 Microsoft YaHei 中缺字形，会渲染成方框，
+界面文本统一改用 U+221A（√）与 U+00D7（×），并在测试里守住这条约束。
 """
 from __future__ import annotations
 
+import html
 import importlib.util
 import json
 import logging
@@ -32,13 +47,29 @@ ICON_FILENAME = os.path.join("icons", "start.ico")
 SETTINGS_PATH = "/api/settings"
 ENVIRONMENT_PATH = "/api/system/environment"
 SETUP_PATH = "/api/system/setup-wizard"
+DIARIZATION_PATH = "/api/models/diarization"
+DIARIZATION_DOWNLOAD_PATH = "/api/models/diarization/download"
+DIARIZATION_PROGRESS_PATH = "/api/models/diarization/progress"
+DIARIZATION_CANCEL_PATH = "/api/models/diarization/cancel"
 
 STEP_WELCOME = 0
-STEP_ENVIRONMENT = 1
-STEP_CLOUD = 2
-STEP_DEFAULTS = 3
+STEP_COMPONENTS = 1
+STEP_PREFERENCES = 2
+STEP_CLOUD = 3
 STEP_FINISH = 4
 STEP_COUNT = 5
+
+STEP_TITLES = (
+    ("欢迎与合规", "本地优先与版权确认"),
+    ("组件与下载", "模型与环境检查"),
+    ("处理偏好", "转写、总结与识别"),
+    ("云服务", "可选，可跳过"),
+    ("完成", "确认本次选择"),
+)
+
+# 旧名兼容：组件页接管了原“环境检测”，偏好页接管了原“默认选项”。
+STEP_ENVIRONMENT = STEP_COMPONENTS
+STEP_DEFAULTS = STEP_PREFERENCES
 
 COMPLIANCE_TEXT = (
     "本软件默认纯本地运行：视频、字幕与总结保存在本机。只有在你主动配置云端 "
@@ -58,6 +89,7 @@ LIGHT_THEME = {
     "warn": "#b45309", "warn_bg": "#fff7ed",
     "err": "#b42318", "err_bg": "#fdecea",
     "accent": "#2563eb", "accent_deep": "#1d4ed8", "accent_fg": "#ffffff",
+    "accent_weak": "#eff6ff", "accent_ink": "#1e40af",
 }
 DARK_THEME = {
     "bg": "#0d1117", "surface": "#161b22", "surface_2": "#1c232d",
@@ -67,18 +99,8 @@ DARK_THEME = {
     "warn": "#fbbf24", "warn_bg": "#2e2414",
     "err": "#f87171", "err_bg": "#33201f",
     "accent": "#3b82f6", "accent_deep": "#60a5fa", "accent_fg": "#0b1220",
+    "accent_weak": "#14233b", "accent_ink": "#93c5fd",
 }
-
-ENVIRONMENT_ROWS = (
-    ("ffmpeg", "FFmpeg（音视频转码）", True),
-    ("ffprobe", "FFprobe（媒体信息读取）", True),
-    ("curl", "curl（HTTP 下载）", False),
-    ("yt_dlp", "yt-dlp（链接视频下载）", False),
-    ("edge", "Microsoft Edge（浏览器抓取）", False),
-    ("gpu", "GPU / CUDA 加速", False),
-    ("whisper_models", "本地语音识别模型", False),
-    ("diarization_ready", "说话人分离模型", False),
-)
 
 CLOUD_ROWS = (
     ("api_key_set", "AI 总结（DeepSeek 等）"),
@@ -86,14 +108,35 @@ CLOUD_ROWS = (
     ("vision_api_key_set", "画面语义理解"),
     ("search_api_key_set", "官方搜索 API"),
 )
+CLOUD_TITLES = {
+    "api_key_set": "AI 总结",
+    "asr_doubao_key_set": "云端语音转写",
+    "vision_api_key_set": "画面语义理解",
+    "search_api_key_set": "官方搜索 API",
+}
 
-DEFAULT_ROWS = (
-    ("auto_summarize_enabled", "新任务完成后自动 AI 总结"),
-    ("asr_enabled", "语音转文字"),
-    ("ocr_enabled", "画面文字识别"),
-    ("vision_enabled", "画面语义理解"),
-    ("diarization_enabled", "说话人分离"),
-)
+# 向导可写的四项偏好；asr_enabled 不在界面暴露，只在组合非法时兜底打开。
+PREFERENCE_KEYS = ("asr_backend", "auto_summarize_enabled",
+                   "diarization_enabled", "ocr_enabled")
+PREFERENCE_DEFAULTS = {
+    "asr_backend": "local",
+    "auto_summarize_enabled": True,
+    "diarization_enabled": False,
+    "ocr_enabled": True,
+}
+ASR_BACKENDS = ("local", "doubao")
+
+# 底部说明统一间距（与预览稿一致）：左 24、与按钮 ≥16、文字链 ≥12、行距 1.5。
+HINT_LEFT = 24
+HINT_BOTTOM = 12
+HINT_GAP_BUTTONS = 16
+HINT_LINE_HEIGHT = 150
+LINK_GAP = 12
+
+IDLE_DOWNLOAD = {
+    "status": "idle", "percent": 0.0, "downloaded_bytes": 0,
+    "total_bytes": 0, "file": "", "error": "",
+}
 
 
 def wizard_available():
@@ -172,60 +215,34 @@ def _status_error(result, fallback):
     return fallback
 
 
-def _on_off(value):
-    if isinstance(value, bool):
-        return "开启" if value else "关闭"
-    return "未知"
-
-
 def _row(value):
     return value if isinstance(value, dict) else {}
 
 
-def _environment_item(key, label, required, data):
-    if key == "whisper_models":
-        rows = data.get(key)
-        rows = rows if isinstance(rows, list) else []
-        ready = [str(_row(item).get("name") or "")
-                 for item in rows if _row(item).get("complete")]
-        ready = [name for name in ready if name]
-        if ready:
-            detail = "已就绪：" + "、".join(ready)
-        else:
-            detail = "尚未下载；首次转写时会按需下载（需要联网）"
-        return {"key": key, "label": label, "ok": bool(ready),
-                "required": required, "detail": detail}
-    if key == "diarization_ready":
-        ok = bool(data.get(key))
-        detail = "模型已就绪" if ok else "未下载（可选，启用说话人分离时按需下载）"
-        return {"key": key, "label": label, "ok": ok,
-                "required": required, "detail": detail}
-    if key == "gpu":
-        row = _row(data.get(key))
-        ok = bool(row.get("cuda_available"))
-        detail = (str(row.get("device_name") or "") if ok
-                  else str(row.get("fallback_reason") or ""))
-        detail = detail or ("已检测到可用 GPU" if ok else "未检测到 GPU，使用 CPU 推理")
-        return {"key": key, "label": label, "ok": ok,
-                "required": required, "detail": detail}
-    row = _row(data.get(key))
-    ok = bool(row.get("ok"))
-    if key == "ffmpeg":
-        version = str(row.get("version") or "").strip()
-        if ok:
-            detail = ("已检测到 " + version) if version else "已检测到"
-        else:
-            detail = str(row.get("license_hint")
-                         or "未找到 ffmpeg，本地音视频处理不可用")
-    else:
-        path = str(row.get("path") or "").strip()
-        detail = path if ok else "未找到，相关功能不可用"
-    return {"key": key, "label": label, "ok": ok,
-            "required": required, "detail": detail}
+def _human_bytes(value):
+    try:
+        size = float(value or 0)
+    except (TypeError, ValueError):
+        return ""
+    if size <= 0:
+        return ""
+    if size >= 1e9:
+        return "%.1f GB" % (size / 1e9)
+    return "%.0f MB" % (size / 1e6)
+
+
+def _friendly_repo(name):
+    """HF 缓存目录名转可读模型名：models--org--repo → org/repo。"""
+    text = str(name or "")
+    if text.startswith("models--"):
+        parts = text[len("models--"):].split("--")
+        if len(parts) == 2 and all(parts):
+            return "%s/%s" % (parts[0], parts[1])
+    return text
 
 
 class WizardController:
-    """向导状态机：合规门槛、环境/设置读取与完成提交，全部可在无 Qt 环境测试。
+    """向导状态机：合规门槛、组件检测/下载、偏好暂存、完成提交。
 
     ``http`` 形如 ``http(method, url, payload=None, headers=None, timeout=5.0)``，
     返回 :class:`HttpResponse`；抛异常同样按失败处理。
@@ -238,16 +255,25 @@ class WizardController:
         self._http = http or http_json
         self.privacy_accepted = False
         self.copyright_accepted = False
+        self.components_skipped = False
+        self.preferences_skipped = False
         self.cloud_skipped = False
         self.completed = False
         self.cancelled = False
+
         self.environment = {}
         self.environment_loaded = False
         self.environment_error = ""
+        self.diarization = {}
+        self.diarization_loaded = False
+        self.diarization_error = ""
+        self.download_state = dict(IDLE_DOWNLOAD)
+
         self.settings = {}
         self.settings_loaded = False
         self.settings_error = ""
         self.theme = "light"
+        self.preferences = {}
         self.last_error = ""
 
     # -------------------------------------------------------------- HTTP 底座
@@ -257,7 +283,7 @@ class WizardController:
             headers["X-App-Token"] = self.token
         try:
             result = self._http(method, self.base_url + path, payload=payload,
-                               headers=headers, timeout=self.timeout)
+                                headers=headers, timeout=self.timeout)
         except Exception as exc:
             LOGGER.debug("向导请求失败：%s %s", method, path, exc_info=True)
             return HttpResponse(0, {}, "请求失败：%s" % (exc,))
@@ -285,7 +311,18 @@ class WizardController:
             return None
         return step + 1
 
-    # -------------------------------------------------------------- 环境检测
+    def skip_components(self):
+        self.components_skipped = True
+
+    def skip_preferences(self):
+        """跳过偏好：丢弃暂存改动，完成时不写这些键。"""
+        self.preferences = {}
+        self.preferences_skipped = True
+
+    def skip_cloud(self):
+        self.cloud_skipped = True
+
+    # -------------------------------------------------------------- 环境 / 组件
     def load_environment(self):
         result = self._request("GET", ENVIRONMENT_PATH)
         self.environment_loaded = True
@@ -301,15 +338,269 @@ class WizardController:
         self.environment_error = ""
         return True
 
-    def environment_items(self):
-        data = self.environment if isinstance(self.environment, dict) else {}
-        if not data:
-            detail = self.environment_error or "尚未执行环境检测"
-            return [{"key": key, "label": label, "ok": False,
-                     "required": required, "detail": detail}
-                    for key, label, required in ENVIRONMENT_ROWS]
-        return [_environment_item(key, label, required, data)
-                for key, label, required in ENVIRONMENT_ROWS]
+    def load_diarization(self):
+        result = self._request("GET", DIARIZATION_PATH)
+        self.diarization_loaded = True
+        if not result.ok or not isinstance(result.data, dict):
+            self.diarization = {}
+            self.diarization_error = _status_error(result, "读取说话人模型状态失败")
+            return False
+        self.diarization = result.data
+        self.diarization_error = ""
+        progress = _row(result.data.get("progress"))
+        if progress and self.download_state["status"] != "cancelling":
+            incoming = self._normalize_progress(progress)
+            local = self.download_state["status"]
+            # 终态（done/failed/cancelled）不被后续 idle 快照覆盖，避免摘要闪回；
+            # 但如果服务端已开始新一轮下载（running），仍然接管过来。
+            if incoming["status"] == "running" or local not in (
+                    "done", "failed", "cancelled"):
+                self.download_state = incoming
+        return True
+
+    def load_components(self):
+        """检测组件：环境（含本地转写模型缓存）与说话人模型状态。"""
+        environment_ok = self.load_environment()
+        diarization_ok = self.load_diarization()
+        return bool(environment_ok and diarization_ok)
+
+    @property
+    def diarization_ready(self):
+        return bool(self.diarization.get("ready")) if self.diarization else False
+
+    def _diarization_meta(self):
+        models = self.diarization.get("models")
+        models = models if isinstance(models, list) else []
+        total = 0
+        for item in models:
+            value = _row(item).get("size_bytes")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                total += int(value)
+        specs = self.diarization.get("specs")
+        specs = specs if isinstance(specs, list) else []
+        names = [str(_row(spec).get("name") or "") for spec in specs]
+        names = [name for name in names if name]
+        if not names:
+            names = ["pyannote segmentation-3.0", "3D-Speaker CAM++"]
+        detail = " + ".join(names)
+        size = _human_bytes(total)
+        if size:
+            detail += " · 约 %s" % size
+        return detail, total
+
+    def _whisper_item(self):
+        environment = self.environment if isinstance(self.environment, dict) else {}
+        item = {
+            "key": "whisper", "title": "本地转写模型",
+            "badge": "检测中", "badge_kind": "muted",
+            "detail": "正在检测本地模型…",
+            "action": "自动下载", "action_id": "", "action_kind": "ghost",
+            "action_enabled": False, "action_tip": "首次转写时由后台自动下载",
+            "progress": None, "progress_detail": "",
+        }
+        if not self.environment_loaded:
+            return item
+        if self.environment_error:
+            item.update(badge="检测失败", badge_kind="warn",
+                        detail=self.environment_error)
+            return item
+        rows = environment.get("whisper_models")
+        rows = rows if isinstance(rows, list) else []
+        ready = [_row(entry) for entry in rows if _row(entry).get("complete")]
+        if ready:
+            entry = ready[0]
+            detail = _friendly_repo(entry.get("name")) or "本地转写模型"
+            size = _human_bytes(entry.get("size_bytes"))
+            if size:
+                detail += " · " + size
+            item.update(badge="已就绪", badge_kind="ok", detail=detail,
+                        action="已下载", action_enabled=False,
+                        action_tip="模型已缓存在本机，可离线转写")
+        else:
+            item.update(
+                badge="未下载", badge_kind="warn",
+                detail="首次转写时自动下载（需联网）；也可稍后在设置页查看",
+                action="自动下载", action_enabled=False)
+        return item
+
+    def _diarization_item(self):
+        item = {
+            "key": "diarization", "title": "说话人分离模型",
+            "badge": "检测中", "badge_kind": "muted", "detail": "正在读取模型状态…",
+            "action": "下载", "action_id": "download", "action_kind": "primary",
+            "action_enabled": True, "progress": None, "progress_detail": "",
+        }
+        if not self.diarization_loaded:
+            item.update(badge="检测中", action_enabled=False)
+            return item
+        detail, total = self._diarization_meta()
+        item["detail"] = detail
+        if self.diarization_error:
+            item.update(badge="检测失败", badge_kind="warn",
+                        detail=self.diarization_error,
+                        action="重试", action_id="download", action_enabled=True)
+            return item
+
+        state = self.download_state
+        status = str(state.get("status") or "idle")
+        if status in ("running", "cancelling"):
+            percent = float(state.get("percent") or 0.0)
+            if status == "cancelling":
+                item.update(badge="正在取消…", badge_kind="muted",
+                            action="取消", action_enabled=False)
+            else:
+                item.update(badge="下载中 %d%%" % round(percent),
+                            badge_kind="info",
+                            action="取消", action_id="cancel",
+                            action_kind="ghost", action_enabled=True)
+            downloaded = _human_bytes(state.get("downloaded_bytes"))
+            total_text = _human_bytes(state.get("total_bytes") or total)
+            progress_detail = " / ".join(part for part in (downloaded, total_text) if part)
+            item.update(progress=percent, progress_detail=progress_detail)
+            return item
+
+        if self.diarization_ready:
+            item.update(badge="已就绪", badge_kind="ok",
+                        action="已下载", action_id="", action_kind="ghost",
+                        action_enabled=False)
+            return item
+
+        if status == "failed":
+            item.update(badge="下载失败", badge_kind="warn", action="重试",
+                        action_id="download", action_kind="primary",
+                        action_enabled=True)
+            error = str(state.get("error") or "")
+            if error:
+                item["detail"] = error
+            return item
+
+        if status == "cancelled":
+            item.update(badge="已取消", badge_kind="muted", action="下载",
+                        action_id="download", action_kind="primary",
+                        action_enabled=True)
+            return item
+
+        item.update(badge="未下载", badge_kind="warn", action="下载",
+                    action_id="download", action_kind="primary",
+                    action_enabled=True)
+        return item
+
+    def _environment_component_item(self):
+        environment = self.environment if isinstance(self.environment, dict) else {}
+        item = {
+            "key": "environment", "title": "运行环境检查",
+            "badge": "检测中", "badge_kind": "muted", "detail": "正在检测本机环境…",
+            "action": "重新检测", "action_id": "recheck", "action_kind": "ghost",
+            "action_enabled": True, "progress": None, "progress_detail": "",
+        }
+        if not self.environment_loaded:
+            return item
+        if self.environment_error:
+            item.update(badge="检测失败", badge_kind="warn",
+                        detail=self.environment_error)
+            return item
+
+        parts = []
+        ffmpeg = _row(environment.get("ffmpeg"))
+        if ffmpeg.get("ok"):
+            version = str(ffmpeg.get("version") or "").strip()
+            parts.append("√ FFmpeg" + ((" " + version) if version else ""))
+        else:
+            parts.append("× FFmpeg 未找到")
+        edge = _row(environment.get("edge"))
+        parts.append("√ Microsoft Edge" if edge.get("ok") else "× Microsoft Edge 未找到")
+        gpu = _row(environment.get("gpu"))
+        if gpu.get("cuda_available"):
+            name = str(gpu.get("device_name") or "").strip()
+            parts.append("√ GPU" + ((" " + name) if name else ""))
+        else:
+            parts.append("× GPU 未启用")
+        item.update(detail="   ".join(parts),
+                    badge="已就绪" if ffmpeg.get("ok") else "需处理",
+                    badge_kind="ok" if ffmpeg.get("ok") else "warn")
+        return item
+
+    def component_items(self):
+        """组件页三行数据；视图只负责渲染，不自行判断状态。"""
+        return [self._whisper_item(), self._diarization_item(),
+                self._environment_component_item()]
+
+    # -------------------------------------------------------------- 下载状态机
+    @staticmethod
+    def _normalize_progress(payload):
+        payload = _row(payload)
+        state = dict(IDLE_DOWNLOAD)
+        status = str(payload.get("status") or "idle")
+        if status not in ("idle", "running", "done", "failed", "cancelled"):
+            status = "idle"
+        # 服务端为了兼容只认 done/failed 的前端，把取消记为 failed + cancelled；
+        # 向导按其真实语义显示为“已取消”。
+        if status == "failed" and payload.get("cancelled"):
+            status = "cancelled"
+            state["error"] = ""
+        state["status"] = status
+        for key in ("percent", "downloaded_bytes", "total_bytes"):
+            value = payload.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                state[key] = float(value) if key == "percent" else int(value)
+        for key in ("file", "error"):
+            value = payload.get(key)
+            if isinstance(value, str):
+                state[key] = value
+        if state["status"] == "cancelled":
+            state["error"] = ""
+        return state
+
+    def download_active(self):
+        return self.download_state.get("status") in ("running", "cancelling")
+
+    def start_diarization_download(self):
+        result = self._request("POST", DIARIZATION_DOWNLOAD_PATH,
+                               {"consent_accepted": True})
+        if not result.ok:
+            if result.status == 409:
+                # 服务端已有下载在跑：直接接管轮询，不视为失败。
+                self.download_state = dict(IDLE_DOWNLOAD, status="running")
+                return True
+            self.download_state = dict(
+                IDLE_DOWNLOAD, status="failed",
+                error=_status_error(result, "启动下载失败，请重试"))
+            return False
+        progress = _row(result.data.get("progress"))
+        state = self._normalize_progress(progress)
+        if state["status"] == "idle":
+            state["status"] = "running"
+        self.download_state = state
+        return True
+
+    def poll_download(self):
+        if not self.download_active():
+            return self.download_state
+        local_cancelling = self.download_state.get("status") == "cancelling"
+        result = self._request("GET", DIARIZATION_PROGRESS_PATH)
+        if not result.ok:
+            self.download_state["error"] = _status_error(
+                result, "读取下载进度失败")
+            return self.download_state
+        state = self._normalize_progress(result.data)
+        if local_cancelling and state["status"] == "running":
+            state["status"] = "cancelling"
+        self.download_state = state
+        if state["status"] in ("done", "failed", "cancelled"):
+            self.load_diarization()
+        return self.download_state
+
+    def cancel_download(self):
+        if not self.download_active():
+            return False
+        result = self._request("POST", DIARIZATION_CANCEL_PATH, {})
+        if not result.ok:
+            self.download_state["error"] = _status_error(
+                result, "取消下载失败")
+            return False
+        if self.download_state.get("status") == "running":
+            self.download_state["status"] = "cancelling"
+        return True
 
     # -------------------------------------------------------------- 设置读取
     def load_settings(self):
@@ -325,43 +616,134 @@ class WizardController:
         self.theme = "dark" if theme == "dark" else "light"
         return True
 
-    def cloud_items(self):
-        if not self.settings_loaded or self.settings_error:
-            detail = self.settings_error or "尚未读取云端配置状态"
-            return [{"key": key, "label": label, "configured": None,
-                     "detail": detail} for key, label in CLOUD_ROWS]
-        return [{"key": key, "label": label,
-                 "configured": bool(self.settings.get(key)),
-                 "detail": "已配置" if self.settings.get(key) else "未配置"}
-                for key, label in CLOUD_ROWS]
+    # -------------------------------------------------------------- 处理偏好
+    def _setting(self, key, fallback=None):
+        if key in self.settings:
+            return self.settings.get(key)
+        return PREFERENCE_DEFAULTS.get(key, fallback)
 
-    def default_items(self):
-        if not self.settings_loaded or self.settings_error:
-            return [{"key": key, "label": label,
-                     "value": "未知（可稍后在设置页查看）"}
-                    for key, label in DEFAULT_ROWS] + [
-                {"key": "asr_backend", "label": "语音识别引擎",
-                 "value": "未知（可稍后在设置页查看）"}]
-        items = [{"key": key, "label": label,
-                  "value": _on_off(self.settings.get(key))}
-                 for key, label in DEFAULT_ROWS]
-        backend = str(self.settings.get("asr_backend") or "").strip().lower()
-        if backend == "doubao":
-            text = "豆包云端（失败自动回退本地）"
-        elif backend == "local":
-            text = "本地（faster-whisper）"
+    def _base_preference_value(self, key):
+        """已保存的当前值（忽略暂存），用于判断一次改动是否真的改变了设置。"""
+        if key == "asr_backend":
+            value = str(self._setting("asr_backend", "local") or "local").lower()
+            return value if value in ASR_BACKENDS else "local"
+        return bool(self._setting(key, PREFERENCE_DEFAULTS.get(key)))
+
+    def preference_value(self, key):
+        if key in self.preferences:
+            return self.preferences[key]
+        return self._base_preference_value(key)
+
+    def set_preference(self, key, value):
+        if key not in PREFERENCE_KEYS:
+            raise ValueError("不支持的偏好项：%s" % key)
+        if key == "asr_backend":
+            if value not in ASR_BACKENDS:
+                raise ValueError("不支持的转写引擎：%s" % (value,))
+            normalized = str(value)
         else:
-            text = backend or "本地（faster-whisper）"
-        items.append({"key": "asr_backend", "label": "语音识别引擎",
-                      "value": text})
+            if not isinstance(value, bool):
+                raise ValueError("偏好项 %s 必须是布尔值" % key)
+            normalized = value
+        if normalized == self._base_preference_value(key):
+            self.preferences.pop(key, None)
+        else:
+            self.preferences[key] = normalized
+        return normalized
+
+    @property
+    def preferences_dirty(self):
+        return bool(self.preferences)
+
+    def preference_payload(self):
+        """只返回被改动的键；组合非法时兜底打开字幕转写，与服务器校验一致。"""
+        values = dict(self.preferences)
+        if not values:
+            return {}
+        asr_on = bool(values.get("asr_enabled",
+                                 self._setting("asr_enabled", True)))
+        ocr_on = bool(values.get("ocr_enabled",
+                                 self._setting("ocr_enabled", True)))
+        vision_on = bool(self._setting("vision_enabled", False))
+        diar_on = bool(values.get("diarization_enabled",
+                                  self._setting("diarization_enabled", False)))
+        if diar_on and not asr_on:
+            values["asr_enabled"] = True
+        elif not asr_on and not ocr_on and not vision_on:
+            values["asr_enabled"] = True
+        return values
+
+    def preference_items(self):
+        backend = self.preference_value("asr_backend")
+        engine = ("本地 · faster-whisper" if backend == "local"
+                  else "云端 · 豆包（失败回退本地）")
+        summary_on = bool(self.preference_value("auto_summarize_enabled"))
+        return [
+            {"label": "转写引擎", "value": engine},
+            {"label": "自动 AI 总结",
+             "value": "开（可能产生费用）" if summary_on else "关"},
+            {"label": "说话人分离",
+             "value": "开" if self.preference_value("diarization_enabled") else "关"},
+            {"label": "画面文字识别",
+             "value": "开" if self.preference_value("ocr_enabled") else "关"},
+        ]
+
+    # -------------------------------------------------------------- 云端状态
+    def cloud_items(self):
+        items = []
+        for key, label in CLOUD_ROWS:
+            configured = (bool(self.settings.get(key))
+                          if self.settings_loaded and not self.settings_error
+                          else None)
+            items.append({
+                "key": key, "label": label,
+                "title": CLOUD_TITLES.get(key, label),
+                "configured": configured,
+                "detail": self._cloud_detail(key, configured),
+                "state_text": self._cloud_state(configured),
+            })
         return items
 
-    def skip_cloud(self):
-        self.cloud_skipped = True
+    def _cloud_detail(self, key, configured):
+        if configured is None:
+            return "状态未知；可在设置页查看"
+        if key == "api_key_set":
+            model = str(self.settings.get("model") or "deepseek-v4-pro")
+            return "DeepSeek · %s" % model
+        if key == "asr_doubao_key_set":
+            resource = str(self.settings.get("asr_doubao_resource_id")
+                           or "volc.seedasr.auc")
+            return "豆包 · %s" % resource
+        if key == "vision_api_key_set":
+            model = str(self.settings.get("vision_model") or "qwen3.8-omni-flash")
+            return "视觉模型 · %s" % model
+        enabled = bool(self.settings.get("web_search"))
+        return "DeepSeek 搜索 · 联网检索%s" % ("已开启" if enabled else "已关闭")
+
+    @staticmethod
+    def _cloud_state(configured):
+        if configured is None:
+            return "状态未知，可在设置页查看"
+        return "密钥已保存，可随时测试连接" if configured else "需要 API Key"
+
+    def cloud_configured_count(self):
+        return sum(1 for item in self.cloud_items() if item["configured"])
 
     # -------------------------------------------------------------- 完成 / 取消
     def complete(self):
         self.last_error = ""
+        payload = self.preference_payload()
+        if payload:
+            result = self._request("PUT", SETTINGS_PATH, {"values": payload})
+            data = result.data if isinstance(result.data, dict) else {}
+            if not result.ok:
+                self.last_error = _status_error(result, "保存处理偏好失败，请重试")
+                return False
+            if data.get("ok") is False:
+                self.last_error = str(data.get("error")
+                                      or "保存处理偏好失败，请重试")
+                return False
+
         result = self._request("POST", SETUP_PATH, {
             "privacy_accepted": True,
             "copyright_accepted": True,
@@ -377,6 +759,9 @@ class WizardController:
         return True
 
     def cancel(self):
+        if self.download_active():
+            self.cancel_download()
+            self.download_state["status"] = "cancelled"
         self.cancelled = True
 
     def result(self):
@@ -387,29 +772,42 @@ def _theme(name):
     return dict(DARK_THEME if str(name).lower() == "dark" else LIGHT_THEME)
 
 
-def _stylesheet(palette):
+def _stylesheet(p):
+    """全局样式：设计令牌来自 web/app.css，控件规格与预览稿一致。"""
     return """
-QWidget#setupWizard, QWizardPage { background: %(bg)s; }
-QLabel { color: %(text)s; font-size: 10pt; }
-QLabel[role="hint"] { color: %(text_3)s; font-size: 9pt; }
-QLabel[role="ok"] { color: %(ok)s; }
-QLabel[role="warn"] { color: %(warn)s; }
-QLabel[role="err"] { color: %(err)s; }
-QLabel[role="badge-ok"] { color: %(ok)s; background: %(ok_bg)s;
-    border-radius: 8px; padding: 1px 8px; font-size: 9pt; }
-QLabel[role="badge-bad"] { color: %(warn)s; background: %(warn_bg)s;
-    border-radius: 8px; padding: 1px 8px; font-size: 9pt; }
-QPushButton { color: %(text)s; background: %(surface)s;
-    border: 1px solid %(line)s; border-radius: 10px; padding: 6px 14px; }
-QPushButton:hover { background: %(surface_2)s; }
-QPushButton:disabled { color: %(text_3)s; }
-QPushButton[primary="true"] { color: %(accent_fg)s; background: %(accent)s;
-    border: 1px solid %(accent_deep)s; }
-QCheckBox { color: %(text)s; font-size: 10pt; spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px;
-    border: 1px solid %(line_strong)s; background: %(surface)s; }
-QCheckBox::indicator:checked { background: %(accent)s; border-color: %(accent_deep)s; }
-""" % palette
+QDialog#setupDialog { background: %(bg)s; }
+QLabel { color: %(text)s; background: transparent; }
+QFrame#card { background: %(surface)s; border: 1px solid %(line)s;
+    border-radius: 16px; }
+QFrame#soft { background: %(surface_2)s; border: 1px solid %(line)s;
+    border-radius: 10px; }
+QFrame#footerLine { background: %(line)s; border: 0; }
+QPushButton#primary { background: %(accent)s; color: %(accent_fg)s;
+    border: 1px solid %(accent_deep)s; border-radius: 10px; padding: 0 18px; }
+QPushButton#primary:hover { background: %(accent_deep)s; }
+QPushButton#primary:disabled { background: %(accent_weak)s;
+    border: 1px solid %(line_strong)s; color: %(text_3)s; }
+QPushButton#ghost { background: %(surface)s; color: %(text)s;
+    border: 1px solid %(line_strong)s; border-radius: 10px; padding: 0 16px; }
+QPushButton#ghost:hover { background: %(accent_weak)s; color: %(accent_ink)s;
+    border: 1px solid %(accent)s; }
+QPushButton#ghost:disabled { background: %(surface)s; color: %(text_3)s;
+    border: 1px solid %(line)s; }
+QPushButton#link { background: transparent; border: 0; color: %(accent_ink)s;
+    padding: 0 2px; text-align: left; }
+QComboBox { background: %(surface)s; color: %(text)s;
+    border: 1px solid %(line_strong)s; border-radius: 10px;
+    padding: 0 30px 0 12px; }
+QComboBox:hover { border: 1px solid %(accent)s; }
+QComboBox::drop-down { border: 0; width: 28px; }
+QComboBox::down-arrow { image: none; width: 0; height: 0; }
+QComboBox QAbstractItemView { background: %(surface)s; color: %(text)s;
+    border: 1px solid %(line)s; border-radius: 10px; padding: 4px; outline: 0;
+    selection-background-color: %(accent_weak)s;
+    selection-color: %(accent_ink)s; }
+QToolTip { background: %(surface)s; color: %(text)s;
+    border: 1px solid %(line)s; }
+""" % p
 
 
 def _icon_path():
@@ -417,23 +815,89 @@ def _icon_path():
 
 
 def _build_dialog(controller, parent=None):
-    """构建 QWizard；Qt 在此函数内才加载，供无 Qt 的调用方安全 import。"""
+    """构建向导；Qt 在此函数内才加载，供无 Qt 的调用方安全 import。"""
     from PySide6 import QtCore, QtGui, QtWidgets
 
-    palette = _theme(controller.theme)
+    p = _theme(controller.theme)
+    dark = str(controller.theme).lower() == "dark"
 
-    def make_label(text, role="body", wrap=True):
-        item = QtWidgets.QLabel(text)
-        item.setProperty("role", role)
-        item.setWordWrap(wrap)
-        item.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+    def ui_font(size, weight=None):
+        item = QtGui.QFont()
+        item.setFamilies(["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"])
+        item.setPixelSize(int(size))
+        if weight is not None:
+            item.setWeight(weight)
         return item
 
-    def repolish(widget):
-        style = widget.style()
-        style.unpolish(widget)
-        style.polish(widget)
+    def make_label(value, size=12, color=None, weight=None, wrap=False):
+        label = QtWidgets.QLabel(value)
+        label.setFont(ui_font(size, weight))
+        label.setStyleSheet("color:%s;background:transparent;"
+                            % (color or p["text"]))
+        label.setWordWrap(wrap)
+        label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        label.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft
+                           | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        return label
+
+    def apply_spaced_text(label, value):
+        """把说明文字写入标签并按 1.5 行距排版（标签在切页时会被复用）。"""
+        label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        label.setText('<div style="line-height:%d%%">%s</div>'
+                      % (HINT_LINE_HEIGHT, html.escape(value or "")))
+
+    def spaced_label(value, size=11, color=None, weight=None):
+        """说明文字：富文本 1.5 行距；单行不变形，多行不再挤在一起。"""
+        escaped = html.escape(value).replace(chr(10), "<br/>")
+        label = make_label('<div style="line-height:%d%%">%s</div>'
+                           % (HINT_LINE_HEIGHT, escaped),
+                           size, color, weight, wrap=True)
+        label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        return label
+
+    def hline():
+        line = QtWidgets.QFrame()
+        line.setObjectName("footerLine")
+        line.setFixedHeight(1)
+        return line
+
+    def soft_card():
+        frame = QtWidgets.QFrame()
+        frame.setObjectName("soft")
+        return frame
+
+    def make_button(kind, text, height=36, width=None):
+        button = QtWidgets.QPushButton(text)
+        button.setObjectName(kind)
+        button.setFont(ui_font(12, QtGui.QFont.Weight.Medium))
+        button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        button.setFixedHeight(height)
+        if width:
+            button.setFixedWidth(width)
+        return button
+
+    badge_colors = {
+        "ok": (p["ok"], p["ok_bg"]),
+        "warn": (p["warn"], p["warn_bg"]),
+        "info": (p["accent_ink"], p["accent_weak"]),
+        "muted": (p["text_2"], p["surface_2"]),
+        "err": (p["err"], p["err_bg"]),
+    }
+
+    def apply_badge(label, text, kind):
+        fg, bg = badge_colors.get(kind, badge_colors["muted"])
+        label.setText(text)
+        label.setStyleSheet(
+            "color:%s;background:%s;border-radius:9px;padding:2px 9px;"
+            % (fg, bg))
+
+    def make_badge(text="", kind="muted"):
+        label = QtWidgets.QLabel()
+        label.setFont(ui_font(11, QtGui.QFont.Weight.Medium))
+        label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        label.setFixedHeight(22)
+        apply_badge(label, text, kind)
+        return label
 
     def clear_layout(layout):
         while layout.count():
@@ -441,274 +905,1143 @@ def _build_dialog(controller, parent=None):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
+            else:
+                child = item.layout()
+                if child is not None:
+                    clear_layout(child)
 
-    class WelcomePage(QtWidgets.QWizardPage):
+    class AckCheck(QtWidgets.QCheckBox):
+        """自绘 16px 勾选框，视觉与 web 原生 checkbox 一致。"""
+
+        def __init__(self, text, checked=False):
+            super().__init__(text)
+            self.setChecked(bool(checked))
+            self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            self.setFixedHeight(26)
+            self._font = ui_font(13)
+            self.setFont(self._font)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
+                               QtWidgets.QSizePolicy.Policy.Fixed)
+
+        def sizeHint(self):
+            metrics = QtGui.QFontMetrics(self._font)
+            return QtCore.QSize(metrics.horizontalAdvance(self.text()) + 28, 26)
+
+        def paintEvent(self, _event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            height = self.height()
+            box = QtCore.QRectF(0.5, (height - 16) / 2, 16, 16)
+            if self.isChecked():
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.setBrush(QtGui.QColor(p["accent"]))
+                painter.drawRoundedRect(box, 4, 4)
+                pen = QtGui.QPen(QtGui.QColor("#ffffff"))
+                pen.setWidthF(2.0)
+                pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                path = QtGui.QPainterPath(QtCore.QPointF(4.0, height / 2 + 0.2))
+                path.lineTo(7.2, height / 2 + 3.4)
+                path.lineTo(12.6, height / 2 - 3.2)
+                painter.drawPath(path)
+            else:
+                pen = QtGui.QPen(QtGui.QColor(p["line_strong"]))
+                pen.setWidthF(1.2)
+                painter.setPen(pen)
+                painter.setBrush(QtGui.QColor(p["surface"]))
+                painter.drawRoundedRect(box, 4, 4)
+            painter.setPen(QtGui.QColor(p["text"]))
+            painter.setFont(self._font)
+            painter.drawText(
+                QtCore.QRectF(26, 0, self.width() - 26, height),
+                QtCore.Qt.AlignmentFlag.AlignLeft
+                | QtCore.Qt.AlignmentFlag.AlignVCenter, self.text())
+
+    class ToggleSwitch(QtWidgets.QWidget):
+        """web .switch 规格：34×19 轨道、15px 滑块、选中右移 15px。"""
+
+        toggled = QtCore.Signal(bool)
+
+        def __init__(self, checked=False):
+            super().__init__()
+            self._on = bool(checked)
+            self.setFixedSize(36, 21)
+            self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+
+        def isOn(self):
+            return self._on
+
+        def setOn(self, value, emit=True):
+            value = bool(value)
+            if value == self._on:
+                self.update()
+                return
+            self._on = value
+            self.update()
+            if emit:
+                self.toggled.emit(self._on)
+
+        def mousePressEvent(self, event):
+            if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                self.setOn(not self._on)
+
+        def keyPressEvent(self, event):
+            if event.key() in (QtCore.Qt.Key.Key_Space, QtCore.Qt.Key.Key_Return,
+                               QtCore.Qt.Key.Key_Enter):
+                self.setOn(not self._on)
+                return
+            super().keyPressEvent(event)
+
+        def paintEvent(self, _event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QColor(p["accent"] if self._on
+                                          else p["line_strong"]))
+            painter.drawRoundedRect(QtCore.QRectF(1, 2, 34, 19), 9.5, 9.5)
+            painter.setBrush(QtGui.QColor(p["surface"]))
+            knob_x = 18.0 if self._on else 3.0
+            painter.drawEllipse(QtCore.QRectF(knob_x, 4, 15, 15))
+
+    class ProgressBar(QtWidgets.QWidget):
         def __init__(self):
             super().__init__()
-            self.setTitle("欢迎使用视频信息提取台")
-            self.setSubTitle("本地运行的视频信息提取工具：导入或下载视频，"
-                             "提取字幕与画面文字，按需生成 AI 总结。")
+            self._percent = 0.0
+            self.setFixedHeight(6)
+
+        def setValue(self, value):
+            try:
+                percent = float(value)
+            except (TypeError, ValueError):
+                percent = 0.0
+            self._percent = max(0.0, min(100.0, percent))
+            self.update()
+
+        def paintEvent(self, _event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            rect = self.rect().adjusted(0, 0, 0, -1)
+            painter.setPen(QtGui.QPen(QtGui.QColor(p["line"]), 1))
+            painter.setBrush(QtGui.QColor(p["surface"]))
+            painter.drawRoundedRect(QtCore.QRectF(rect), 3, 3)
+            inner = QtCore.QRectF(rect).adjusted(1, 1, -1, -1)
+            fill_width = inner.width() * self._percent / 100.0
+            if fill_width > 0:
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.setBrush(QtGui.QColor(p["accent"]))
+                painter.drawRoundedRect(
+                    QtCore.QRectF(inner.left(), inner.top(), fill_width,
+                                  inner.height()), 2, 2)
+
+    class Select(QtWidgets.QComboBox):
+        def __init__(self, items, width=300):
+            super().__init__()
+            for text, value in items:
+                self.addItem(text, value)
+            self.setFixedSize(width, 36)
+            self.setFont(ui_font(12))
+            self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            pen = QtGui.QPen(QtGui.QColor(p["text_2"]))
+            pen.setWidthF(1.6)
+            pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            cx, cy = self.width() - 19, self.height() / 2 - 1
+            path = QtGui.QPainterPath(QtCore.QPointF(cx - 5, cy - 2))
+            path.lineTo(cx, cy + 3)
+            path.lineTo(cx + 5, cy - 2)
+            painter.drawPath(path)
+
+    class StepItem(QtWidgets.QWidget):
+        def __init__(self, index, title, subtitle, state):
+            super().__init__()
+            self.index = index
+            self.title = title
+            self.subtitle = subtitle
+            self.state = state
+            self.setFixedHeight(50)
+
+        def set_state(self, state):
+            self.state = state
+            self.update()
+
+        def paintEvent(self, _event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            if self.state == "active":
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.setBrush(QtGui.QColor(p["accent_weak"]))
+                painter.drawRoundedRect(QtCore.QRectF(self.rect()), 10, 10)
+                painter.setBrush(QtGui.QColor(p["accent"]))
+                painter.drawRoundedRect(QtCore.QRectF(0, 14, 3, 22), 1.5, 1.5)
+
+            center_y = self.height() / 2
+            circle = QtCore.QRectF(14, center_y - 10, 20, 20)
+            if self.state == "active":
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.setBrush(QtGui.QColor(p["accent"]))
+                painter.drawEllipse(circle)
+                painter.setPen(QtGui.QColor(p["accent_fg"]))
+                painter.setFont(ui_font(11, QtGui.QFont.Weight.DemiBold))
+                painter.drawText(circle, QtCore.Qt.AlignmentFlag.AlignCenter,
+                                 str(self.index))
+            elif self.state == "done":
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.setBrush(QtGui.QColor(p["ok_bg"]))
+                painter.drawEllipse(circle)
+                pen = QtGui.QPen(QtGui.QColor(p["ok"]))
+                pen.setWidthF(1.6)
+                pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                path = QtGui.QPainterPath(
+                    QtCore.QPointF(circle.center().x() - 4, center_y))
+                path.lineTo(circle.center().x() - 1, center_y + 3)
+                path.lineTo(circle.center().x() + 4, center_y - 3)
+                painter.drawPath(path)
+            else:
+                painter.setPen(QtGui.QPen(QtGui.QColor(p["line_strong"]), 1))
+                painter.setBrush(QtGui.QColor(p["surface"]))
+                painter.drawEllipse(circle)
+                painter.setPen(QtGui.QColor(p["text_3"]))
+                painter.setFont(ui_font(11, QtGui.QFont.Weight.Medium))
+                painter.drawText(circle, QtCore.Qt.AlignmentFlag.AlignCenter,
+                                 str(self.index))
+
+            title_color = (p["accent_ink"] if self.state == "active"
+                           else (p["text"] if self.state == "done" else p["text_2"]))
+            painter.setPen(QtGui.QColor(title_color))
+            painter.setFont(ui_font(
+                13, QtGui.QFont.Weight.DemiBold if self.state == "active"
+                else QtGui.QFont.Weight.Medium))
+            painter.drawText(
+                QtCore.QRectF(42, 9, self.width() - 50, 20),
+                QtCore.Qt.AlignmentFlag.AlignLeft
+                | QtCore.Qt.AlignmentFlag.AlignVCenter, self.title)
+            painter.setPen(QtGui.QColor(p["text_3"]))
+            painter.setFont(ui_font(11))
+            painter.drawText(
+                QtCore.QRectF(42, 28, self.width() - 50, 16),
+                QtCore.Qt.AlignmentFlag.AlignLeft
+                | QtCore.Qt.AlignmentFlag.AlignVCenter, self.subtitle)
+
+    class StepNav(QtWidgets.QWidget):
+        def __init__(self):
+            super().__init__()
+            self.setFixedWidth(196)
             layout = QtWidgets.QVBoxLayout(self)
-            layout.setSpacing(12)
-            intro = make_label(
-                "视频信息提取台在本机完成下载、转写、抽帧与存储，"
-                "无需注册即可使用本地功能。", "body")
-            layout.addWidget(intro)
-            layout.addWidget(make_label(COMPLIANCE_TEXT, "body"))
-            self.privacy_box = QtWidgets.QCheckBox(PRIVACY_ACK)
-            self.copyright_box = QtWidgets.QCheckBox(COPYRIGHT_ACK)
+            layout.setContentsMargins(8, 12, 8, 14)
+            layout.setSpacing(2)
+            self.items = []
+            for index, (title, subtitle) in enumerate(STEP_TITLES):
+                item = StepItem(index + 1, title, subtitle, "todo")
+                self.items.append(item)
+                layout.addWidget(item)
+            layout.addStretch(1)
+            self.hint_label = spaced_label(
+                "全部步骤均可跳过" + chr(10) + "随时可在设置页修改",
+                11, p["text_3"])
+            self.hint_label.setAlignment(
+                QtCore.Qt.AlignmentFlag.AlignLeft
+                | QtCore.Qt.AlignmentFlag.AlignTop)
+            self.hint_label.setContentsMargins(6, 0, 0, 0)
+            layout.addWidget(self.hint_label)
+
+        def set_step(self, current):
+            for index, item in enumerate(self.items):
+                if index < current:
+                    item.set_state("done")
+                elif index == current:
+                    item.set_state("active")
+                else:
+                    item.set_state("todo")
+
+        def paintEvent(self, _event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            rect = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setPen(QtGui.QPen(QtGui.QColor(p["line"]), 1))
+            painter.setBrush(QtGui.QColor(p["surface"]))
+            painter.drawRoundedRect(rect, 16, 16)
+
+    class TopBar(QtWidgets.QWidget):
+        def __init__(self):
+            super().__init__()
+            self.setFixedHeight(58)
+            layout = QtWidgets.QHBoxLayout(self)
+            layout.setContentsMargins(20, 0, 20, 0)
+            layout.setSpacing(10)
+            mark = QtWidgets.QLabel()
+            pixmap = QtGui.QIcon(_icon_path()).pixmap(28, 28)
+            if pixmap.isNull():
+                pixmap = QtGui.QPixmap(28, 28)
+                pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+                painter = QtGui.QPainter(pixmap)
+                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.setBrush(QtGui.QColor(p["accent"]))
+                painter.drawRoundedRect(QtCore.QRectF(0, 0, 28, 28), 7, 7)
+                painter.end()
+            mark.setPixmap(pixmap)
+            mark.setFixedSize(28, 28)
+            layout.addWidget(mark)
+            layout.addWidget(make_label(APP_TITLE, 17, p["text"],
+                                        QtGui.QFont.Weight.DemiBold))
+            pill = make_label("首次设置向导", 11, p["accent_ink"],
+                              QtGui.QFont.Weight.Medium)
+            pill.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            pill.setFixedHeight(22)
+            pill.setStyleSheet(
+                "color:%s;background:%s;border-radius:9px;padding:2px 9px;"
+                % (p["accent_ink"], p["accent_weak"]))
+            layout.addWidget(pill)
+            layout.addStretch(1)
+            self.counter = make_label("", 12, p["text_3"])
+            layout.addWidget(self.counter)
+
+        def set_step(self, index):
+            self.counter.setText("第 %d 步 / 共 %d 步" % (index + 1, STEP_COUNT))
+
+        def paintEvent(self, _event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            color = QtGui.QColor(p["surface"])
+            color.setAlpha(235)
+            painter.fillRect(self.rect(), color)
+            painter.setPen(QtGui.QPen(QtGui.QColor(p["line"]), 1))
+            painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
+
+    class ComponentRow(QtWidgets.QFrame):
+        """组件行：状态徽标 + 96×32 行内按钮 + 可选进度条。"""
+
+        def __init__(self, data, on_action):
+            super().__init__()
+            self.setObjectName("soft")
+            self.data = dict(data)
+            self._on_action = on_action
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(14, 11, 14, 11)
+            layout.setSpacing(7)
+
+            top = QtWidgets.QHBoxLayout()
+            top.setSpacing(10)
+            info = QtWidgets.QVBoxLayout()
+            info.setSpacing(2)
+            self.title_label = make_label(data.get("title", ""), 13, p["text"],
+                                          QtGui.QFont.Weight.DemiBold)
+            self.meta_label = make_label(data.get("detail", ""), 11,
+                                         p["text_3"], wrap=True)
+            self.meta_label.setMinimumHeight(30)
+            info.addWidget(self.title_label)
+            info.addWidget(self.meta_label)
+            top.addLayout(info, 1)
+
+            self.badge = make_badge()
+            top.addWidget(self.badge, 0,
+                          QtCore.Qt.AlignmentFlag.AlignVCenter)
+            self.action_button = make_button(
+                data.get("action_kind", "ghost"), data.get("action", ""),
+                height=32, width=96)
+            self.action_button.setProperty("rowButton", True)
+            self.action_button.clicked.connect(self._clicked)
+            top.addWidget(self.action_button, 0,
+                          QtCore.Qt.AlignmentFlag.AlignVCenter)
+            layout.addLayout(top)
+
+            self.progress = ProgressBar()
+            self.progress.setVisible(False)
+            self.progress_detail = make_label("", 11, p["text_3"])
+            self.progress_detail.setVisible(False)
+            layout.addWidget(self.progress)
+            layout.addWidget(self.progress_detail)
+            self.update_data(data)
+
+        def _clicked(self):
+            self._on_action(dict(self.data))
+
+        def update_data(self, data):
+            self.data = dict(data)
+            self.title_label.setText(data.get("title", ""))
+            self.meta_label.setText(data.get("detail", ""))
+            apply_badge(self.badge, data.get("badge", ""),
+                        data.get("badge_kind", "muted"))
+            action = data.get("action", "")
+            self.action_button.setText(action)
+            kind = data.get("action_kind", "ghost")
+            if self.action_button.objectName() != kind:
+                self.action_button.setObjectName(kind)
+                style = self.action_button.style()
+                style.unpolish(self.action_button)
+                style.polish(self.action_button)
+            self.action_button.setVisible(bool(action))
+            self.action_button.setEnabled(bool(data.get("action_enabled", True)))
+            self.action_button.setToolTip(data.get("action_tip", ""))
+            progress = data.get("progress")
+            if progress is None:
+                self.progress.setVisible(False)
+                self.progress_detail.setVisible(False)
+            else:
+                self.progress.setVisible(True)
+                self.progress.setValue(progress)
+                text = data.get("progress_detail", "")
+                self.progress_detail.setText(text)
+                self.progress_detail.setVisible(bool(text))
+
+        def badge_text(self):
+            return self.badge.text()
+
+    # ------------------------------------------------------------------ 页面
+    class WelcomePage(QtWidgets.QWidget):
+        title = "欢迎使用视频信息提取台"
+        subtitle = ("在本机完成视频下载、字幕转写、画面文字识别与 AI 总结"
+                    "——本地优先，云端能力可选。")
+        hint = "本地功能不需要任何账号或密钥。"
+
+        def __init__(self, dialog):
+            super().__init__()
+            self.dialog = dialog
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(14)
+
+            note = soft_card()
+            note_layout = QtWidgets.QVBoxLayout(note)
+            note_layout.setContentsMargins(16, 14, 16, 14)
+            note_layout.setSpacing(10)
+            note_layout.addWidget(make_label("隐私与版权说明", 12, p["text"],
+                                             QtGui.QFont.Weight.DemiBold))
+            note_layout.addWidget(make_label(COMPLIANCE_TEXT, 12, p["text_2"],
+                                             wrap=True))
+            layout.addWidget(note)
+
+            layout.addSpacing(2)
+            self.privacy_box = AckCheck(PRIVACY_ACK)
+            self.copyright_box = AckCheck(COPYRIGHT_ACK)
             for box in (self.privacy_box, self.copyright_box):
                 box.toggled.connect(self._sync)
                 layout.addWidget(box)
-            layout.addWidget(make_label(
-                "两项都勾选后才能继续；随时可在主界面的设置页重新查看说明。", "hint"))
+            self.hint_label = make_label(
+                "两项都勾选后才能继续；确认记录会写入本机设置，不会上传。",
+                11, p["text_3"])
+            layout.addWidget(self.hint_label)
+
+            flow = soft_card()
+            flow_layout = QtWidgets.QHBoxLayout(flow)
+            flow_layout.setContentsMargins(16, 12, 16, 12)
+            flow_layout.setSpacing(10)
+            flow_layout.addWidget(self._flow_item(
+                1, "导入视频", "链接 / 文件 / 抖音"), 1)
+            flow_layout.addWidget(make_label("→", 12, p["text_3"]))
+            flow_layout.addWidget(self._flow_item(
+                2, "本机处理", "转写、OCR、说话人分离"), 1)
+            flow_layout.addWidget(make_label("→", 12, p["text_3"]))
+            flow_layout.addWidget(self._flow_item(
+                3, "总结与导出", "可选 AI 总结与导出"), 1)
+            layout.addWidget(flow)
             layout.addStretch(1)
 
-        def initializePage(self):
-            self.privacy_box.setChecked(controller.privacy_accepted)
-            self.copyright_box.setChecked(controller.copyright_accepted)
-
-        def _sync(self, *_):
-            controller.set_compliance(self.privacy_box.isChecked(),
-                                      self.copyright_box.isChecked())
-            self.completeChanged.emit()
-
-        def isComplete(self):
-            return controller.can_leave_step(STEP_WELCOME)
-
-        def validatePage(self):
-            return controller.can_leave_step(STEP_WELCOME)
-
-    class EnvironmentPage(QtWidgets.QWizardPage):
-        def __init__(self):
-            super().__init__()
-            self.setTitle("环境检测")
-            self.setSubTitle("检测本机可用的离线能力；缺失项只影响对应功能，"
-                             "不影响继续。")
-            layout = QtWidgets.QVBoxLayout(self)
-            layout.setSpacing(10)
-            self.status = make_label("")
-            layout.addWidget(self.status)
-            self.rows_box = QtWidgets.QWidget()
-            self.rows_layout = QtWidgets.QVBoxLayout(self.rows_box)
-            self.rows_layout.setContentsMargins(0, 0, 0, 0)
-            self.rows_layout.setSpacing(6)
-            layout.addWidget(self.rows_box)
-            self.retry = QtWidgets.QPushButton("重新检测")
-            self.retry.clicked.connect(self.refresh)
-            layout.addWidget(self.retry, 0,
-                             QtCore.Qt.AlignmentFlag.AlignLeft)
-            layout.addStretch(1)
-
-        def initializePage(self):
-            self.refresh()
-
-        def refresh(self):
-            self.status.setText("正在检测本机环境…")
-            self.status.setProperty("role", "body")
-            repolish(self.status)
-            self.retry.setEnabled(False)
-            QtWidgets.QApplication.setOverrideCursor(
-                QtCore.Qt.CursorShape.BusyCursor)
-            try:
-                controller.load_environment()
-            finally:
-                QtWidgets.QApplication.restoreOverrideCursor()
-                self.retry.setEnabled(True)
-            if controller.environment_error:
-                self.status.setText(
-                    "环境检测未完成：%s\n可继续使用，稍后点此页的「重新检测」"
-                    "或到设置页查看。" % controller.environment_error)
-                self.status.setProperty("role", "warn")
-            else:
-                self.status.setText("检测完成；缺失项不会阻止继续。")
-                self.status.setProperty("role", "ok")
-            repolish(self.status)
-            self._render()
-
-        def _render(self):
-            clear_layout(self.rows_layout)
-            for row in controller.environment_items():
-                self.rows_layout.addWidget(self._row_widget(row))
-
-        def _row_widget(self, row):
+        def _flow_item(self, index, name, detail):
             holder = QtWidgets.QWidget()
-            line = QtWidgets.QHBoxLayout(holder)
-            line.setContentsMargins(0, 0, 0, 0)
-            line.setSpacing(8)
-            badge = make_label("可用" if row["ok"] else "缺失",
-                               "badge-ok" if row["ok"] else "badge-bad",
-                               wrap=False)
-            badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            line.addWidget(badge, 0, QtCore.Qt.AlignmentFlag.AlignTop)
-            text = row["label"] + ("：" + row["detail"] if row["detail"] else "")
-            label = make_label(text, "body")
-            line.addWidget(label, 1)
+            row = QtWidgets.QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(9)
+            number = make_label(str(index), 11, p["accent_ink"],
+                                QtGui.QFont.Weight.DemiBold)
+            number.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            number.setFixedSize(20, 20)
+            number.setStyleSheet(
+                "color:%s;background:%s;border-radius:10px;"
+                % (p["accent_ink"], p["accent_weak"]))
+            row.addWidget(number, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+            box = QtWidgets.QVBoxLayout()
+            box.setSpacing(1)
+            box.addWidget(make_label(name, 12, p["text"],
+                                     QtGui.QFont.Weight.DemiBold))
+            box.addWidget(make_label(detail, 11, p["text_3"]))
+            row.addLayout(box, 1)
             return holder
 
-    class CloudPage(QtWidgets.QWizardPage):
-        def __init__(self):
+        def _sync(self, *_):
+            self.dialog.controller.set_compliance(
+                self.privacy_box.isChecked(), self.copyright_box.isChecked())
+            self.dialog.update_primary_enabled()
+
+        def is_complete(self):
+            return self.dialog.controller.compliance_ready()
+
+        def on_enter(self):
+            controller = self.dialog.controller
+            for box, value in ((self.privacy_box, controller.privacy_accepted),
+                               (self.copyright_box, controller.copyright_accepted)):
+                blocked = box.blockSignals(True)
+                box.setChecked(bool(value))
+                box.blockSignals(blocked)
+
+    class ComponentsPage(QtWidgets.QWidget):
+        title = "组件与下载"
+        subtitle = "本地转写与说话人分离所需的模型按需下载，每项都可跳过，用到时再下。"
+        hint = "下载需要联网；跳过只影响对应能力，不影响其它本地功能。"
+
+        def __init__(self, dialog):
             super().__init__()
-            self.setTitle("云端配置（可选）")
-            self.setSubTitle("云端语音转写与 AI 摘要为可选付费能力，"
-                             "不配置也能完整使用本地功能。")
+            self.dialog = dialog
+            self.rows = []
             layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(10)
-            layout.addWidget(make_label(
-                "本地转写、画面文字识别与本地模型全部免费且离线完成；"
-                "只有云端能力会按服务商条款计费。", "body"))
-            self.rows_box = QtWidgets.QWidget()
-            self.rows_layout = QtWidgets.QVBoxLayout(self.rows_box)
-            self.rows_layout.setContentsMargins(0, 0, 0, 0)
-            self.rows_layout.setSpacing(6)
-            layout.addWidget(self.rows_box)
-            layout.addWidget(make_label(
-                "密钥与接口地址可在主界面的设置页配置，本向导不写入任何密钥。",
-                "hint"))
-            self.skip_button = QtWidgets.QPushButton("跳过，仅用本地功能")
-            self.skip_button.setProperty("primary", "true")
-            self.skip_button.clicked.connect(self._skip)
-            layout.addWidget(self.skip_button, 0,
+            self.rows_layout = QtWidgets.QVBoxLayout()
+            self.rows_layout.setSpacing(10)
+            layout.addLayout(self.rows_layout)
+            layout.addSpacing(2)
+
+            self.skip_all_button = make_button(
+                "link", "全部跳过，需要时再下载", height=28)
+            self.skip_all_button.setSizePolicy(
+                QtWidgets.QSizePolicy.Policy.Maximum,
+                QtWidgets.QSizePolicy.Policy.Fixed)
+            self.skip_all_button.clicked.connect(self._skip_all)
+            layout.addWidget(self.skip_all_button, 0,
+                             QtCore.Qt.AlignmentFlag.AlignLeft)
+            layout.addSpacing(2)
+            self.note_label = spaced_label(
+                "模型不随安装包分发；下载后可断网使用，"
+                "也可稍后在「设置 → 本机环境」补下载。",
+                11, p["text_3"])
+            layout.addWidget(self.note_label)
+            layout.addStretch(1)
+
+        def on_enter(self):
+            self.refresh()
+            if self.dialog.controller.download_active():
+                self.dialog.start_polling()
+
+        def refresh(self):
+            self.dialog.controller.load_components()
+            self.render()
+            if self.dialog.controller.download_active():
+                self.dialog.start_polling()
+
+        def render(self):
+            clear_layout(self.rows_layout)
+            self.rows = []
+            for item in self.dialog.controller.component_items():
+                row = ComponentRow(item, self._on_action)
+                self.rows.append(row)
+                self.rows_layout.addWidget(row)
+
+        def update_rows(self):
+            items = self.dialog.controller.component_items()
+            for row, item in zip(self.rows, items):
+                row.update_data(item)
+
+        def row_count(self):
+            return len(self.rows)
+
+        def _on_action(self, data):
+            action = data.get("action_id")
+            if action == "download":
+                self.dialog.controller.start_diarization_download()
+                self.update_rows()
+                if self.dialog.controller.download_active():
+                    self.dialog.start_polling()
+            elif action == "cancel":
+                self.dialog.controller.cancel_download()
+                self.update_rows()
+            elif action == "recheck":
+                self.refresh()
+
+        def _skip_all(self):
+            self.dialog.controller.skip_components()
+            self.dialog.next()
+
+    class PreferencesPage(QtWidgets.QWidget):
+        title = "处理偏好"
+        subtitle = "三项默认开关决定新任务做什么，随时可在设置页修改。"
+        hint = "自动总结会调用云端大模型；其余三项都在本机完成。"
+
+        def __init__(self, dialog):
+            super().__init__()
+            self.dialog = dialog
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(12)
+
+            card = soft_card()
+            card_layout = QtWidgets.QVBoxLayout(card)
+            card_layout.setContentsMargins(16, 12, 16, 12)
+            card_layout.setSpacing(0)
+
+            engine_row = QtWidgets.QWidget()
+            engine_layout = QtWidgets.QHBoxLayout(engine_row)
+            engine_layout.setContentsMargins(0, 4, 0, 10)
+            engine_layout.setSpacing(12)
+            engine_info = QtWidgets.QVBoxLayout()
+            engine_info.setSpacing(2)
+            engine_info.addWidget(make_label("转写引擎", 13, p["text"],
+                                             QtGui.QFont.Weight.DemiBold))
+            engine_info.addWidget(make_label(
+                "本地逐段上屏；云端失败自动回退本地。", 11, p["text_3"]))
+            engine_layout.addLayout(engine_info, 1)
+            self.engine_combo = Select(
+                [("本地字幕转写 · large-v3-turbo", "local"),
+                 ("云端字幕转写 · 豆包", "doubao")], width=324)
+            self.engine_combo.currentIndexChanged.connect(self._engine_changed)
+            engine_layout.addWidget(self.engine_combo, 0,
+                                    QtCore.Qt.AlignmentFlag.AlignVCenter)
+            card_layout.addWidget(engine_row)
+            card_layout.addWidget(hline())
+
+            self.summary_switch = self._add_switch(
+                card_layout, "任务完成后自动 AI 总结",
+                "使用云端大模型，可能产生费用。", p["warn"],
+                "auto_summarize_enabled")
+            card_layout.addWidget(hline())
+            self.diarization_switch = self._add_switch(
+                card_layout, "说话人分离",
+                "需要说话人分离模型；分离在本机完成。", p["text_3"],
+                "diarization_enabled")
+            card_layout.addWidget(hline())
+            self.ocr_switch = self._add_switch(
+                card_layout, "画面文字识别（OCR）",
+                "本地 RapidOCR 模型，无需联网。", p["text_3"],
+                "ocr_enabled")
+            card_layout.addWidget(hline())
+
+            summary_row = QtWidgets.QWidget()
+            summary_layout = QtWidgets.QHBoxLayout(summary_row)
+            summary_layout.setContentsMargins(0, 10, 0, 2)
+            summary_layout.setSpacing(8)
+            self.chips_layout = summary_layout
+            summary_layout.addWidget(make_label("导入时默认执行", 12, p["text_2"]))
+            summary_layout.addStretch(1)
+            card_layout.addWidget(summary_row)
+            layout.addWidget(card)
+            layout.addSpacing(2)
+            layout.addWidget(spaced_label(
+                "这里设置的是新任务的默认值；导入时仍可逐项调整。",
+                11, p["text_3"]))
+            layout.addStretch(1)
+
+        def _add_switch(self, parent_layout, title, note, note_color, key):
+            holder = QtWidgets.QWidget()
+            row = QtWidgets.QHBoxLayout(holder)
+            row.setContentsMargins(0, 8, 0, 8)
+            row.setSpacing(12)
+            info = QtWidgets.QVBoxLayout()
+            info.setSpacing(2)
+            info.addWidget(make_label(title, 13, p["text"]))
+            info.addWidget(make_label(note, 11, note_color, wrap=True))
+            row.addLayout(info, 1)
+            switch = ToggleSwitch()
+            switch.toggled.connect(
+                lambda value, name=key: self._changed(name, value))
+            row.addWidget(switch, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            parent_layout.addWidget(holder)
+            return switch
+
+        def _engine_changed(self, _index):
+            self.dialog.controller.set_preference(
+                "asr_backend", self.engine_combo.currentData())
+            self._render_chips()
+
+        def _changed(self, key, value):
+            self.dialog.controller.set_preference(key, bool(value))
+            self._render_chips()
+
+        def _render_chips(self):
+            controller = self.dialog.controller
+            while self.chips_layout.count() > 2:
+                item = self.chips_layout.takeAt(2)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            labels = ["字幕转写"]
+            if controller.preference_value("ocr_enabled"):
+                labels.append("画面文字识别")
+            if controller.preference_value("diarization_enabled"):
+                labels.append("说话人分离")
+            for text in labels:
+                self.chips_layout.addWidget(make_badge(text, "info"))
+
+        def on_enter(self):
+            controller = self.dialog.controller
+            self.engine_combo.blockSignals(True)
+            self.engine_combo.setCurrentIndex(
+                1 if controller.preference_value("asr_backend") == "doubao" else 0)
+            self.engine_combo.blockSignals(False)
+            for switch, key in ((self.summary_switch, "auto_summarize_enabled"),
+                                (self.diarization_switch, "diarization_enabled"),
+                                (self.ocr_switch, "ocr_enabled")):
+                switch.setOn(bool(controller.preference_value(key)), emit=False)
+            self._render_chips()
+
+    class CloudPage(QtWidgets.QWidget):
+        title = "云服务（可选）"
+        subtitle = "四项云端能力都是可选的付费能力，不配置也能完整使用本地功能。"
+        hint = "密钥只保存在本机；这里仅展示状态。"
+
+        def __init__(self, dialog):
+            super().__init__()
+            self.dialog = dialog
+            self.cards = []
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(12)
+            self.grid = QtWidgets.QGridLayout()
+            self.grid.setHorizontalSpacing(12)
+            self.grid.setVerticalSpacing(12)
+            layout.addLayout(self.grid)
+            strip = make_label(
+                "密钥可在主界面「设置 → 模型与 API」随时配置或更换；"
+                "本向导不写入任何密钥。", 12, p["accent_ink"], wrap=True)
+            strip.setStyleSheet(
+                "color:%s;background:%s;border-radius:10px;padding:10px 12px;"
+                % (p["accent_ink"], p["accent_weak"]))
+            layout.addWidget(strip)
+            layout.addStretch(1)
+
+        def on_enter(self):
+            self.render()
+
+        def render(self):
+            clear_layout(self.grid)
+            self.cards = []
+            for index, item in enumerate(self.dialog.controller.cloud_items()):
+                card = self._card(item)
+                self.cards.append(card)
+                self.grid.addWidget(card, index // 2, index % 2)
+
+        def _card(self, item):
+            card = soft_card()
+            card.setMinimumHeight(104)
+            layout = QtWidgets.QVBoxLayout(card)
+            layout.setContentsMargins(14, 12, 14, 12)
+            layout.setSpacing(4)
+            top = QtWidgets.QHBoxLayout()
+            top.setSpacing(8)
+            top.addWidget(make_label(item["title"], 13, p["text"],
+                                     QtGui.QFont.Weight.DemiBold), 1)
+            configured = item.get("configured")
+            kind = "muted" if configured is None else ("ok" if configured else "warn")
+            text = ("未知" if configured is None
+                    else ("已配置" if configured else "未配置"))
+            top.addWidget(make_badge(text, kind), 0,
+                          QtCore.Qt.AlignmentFlag.AlignTop)
+            layout.addLayout(top)
+            layout.addWidget(make_label(item.get("detail", ""), 11,
+                                        p["text_3"], wrap=True))
+            state_color = (p["text_3"] if configured is None
+                           else (p["ok"] if configured else p["warn"]))
+            layout.addWidget(make_label(item.get("state_text", ""), 11,
+                                        state_color, wrap=True))
+            layout.addStretch(1)
+            return card
+
+        def card_count(self):
+            return len(self.cards)
+
+    class FinishPage(QtWidgets.QWidget):
+        title = "完成"
+        subtitle = "确认本次选择，完成设置后即可打开主界面导入第一个视频。"
+        hint = "所有选项都能在设置页重新调整。"
+
+        def __init__(self, dialog):
+            super().__init__()
+            self.dialog = dialog
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(8)
+            self.body_layout = QtWidgets.QVBoxLayout()
+            self.body_layout.setSpacing(6)
+            layout.addLayout(self.body_layout)
+            layout.addSpacing(4)
+            self.status_label = make_label("", 12, p["text_2"], wrap=True)
+            self.status_label.setTextFormat(
+                QtCore.Qt.TextFormat.RichText)
+            layout.addWidget(self.status_label)
+            layout.addSpacing(4)
+            self.retry_button = make_button("ghost", "重试", height=32, width=88)
+            self.retry_button.setVisible(False)
+            self.retry_button.clicked.connect(self.dialog.finish)
+            layout.addWidget(self.retry_button, 0,
                              QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addStretch(1)
 
-        def initializePage(self):
-            if not controller.settings_loaded:
-                controller.load_settings()
-            clear_layout(self.rows_layout)
-            for row in controller.cloud_items():
-                self.rows_layout.addWidget(make_label(
-                    "%s：%s" % (row["label"], row["detail"]), "body"))
-            self.skip_button.setEnabled(not controller.cloud_skipped)
+        def on_enter(self):
+            self.set_status("", "body")
+            self.retry_button.setVisible(False)
+            self.render_summary()
+            self.hint = ("云服务已配置 %d / 4（可选）· 随时可在设置页修改。"
+                         % self.dialog.controller.cloud_configured_count())
 
-        def _skip(self):
-            controller.skip_cloud()
-            self.skip_button.setEnabled(False)
-            self.wizard().next()
+        def _section(self, text):
+            holder = QtWidgets.QWidget()
+            row = QtWidgets.QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            bar = QtWidgets.QWidget()
+            bar.setFixedSize(3, 12)
+            bar.setStyleSheet("background:%s;border-radius:2px;" % p["accent"])
+            row.addWidget(bar, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            row.addWidget(make_label(text, 12, p["text_2"],
+                                     QtGui.QFont.Weight.DemiBold))
+            row.addStretch(1)
+            return holder
 
-    class DefaultsPage(QtWidgets.QWizardPage):
-        def __init__(self):
-            super().__init__()
-            self.setTitle("默认处理选项")
-            self.setSubTitle("以下是当前保存的默认值，本向导只展示、不修改。")
-            layout = QtWidgets.QVBoxLayout(self)
-            layout.setSpacing(10)
-            self.rows_box = QtWidgets.QWidget()
-            self.rows_layout = QtWidgets.QVBoxLayout(self.rows_box)
-            self.rows_layout.setContentsMargins(0, 0, 0, 0)
-            self.rows_layout.setSpacing(6)
-            layout.addWidget(self.rows_box)
-            layout.addWidget(make_label(
-                "任务级别的开关可以在导入时单独调整；这些默认值随时可在"
-                "设置页修改。", "hint"))
-            layout.addStretch(1)
+        def _card(self):
+            card = soft_card()
+            layout = QtWidgets.QVBoxLayout(card)
+            layout.setContentsMargins(14, 6, 14, 6)
+            layout.setSpacing(0)
+            return card
 
-        def initializePage(self):
-            if not controller.settings_loaded:
-                controller.load_settings()
-            clear_layout(self.rows_layout)
-            for row in controller.default_items():
-                self.rows_layout.addWidget(make_label(
-                    "%s：%s" % (row["label"], row["value"]), "body"))
+        def _row(self, layout, name, value=None, chip=None, chip_kind="ok",
+                 last=False):
+            holder = QtWidgets.QWidget()
+            row = QtWidgets.QHBoxLayout(holder)
+            row.setContentsMargins(0, 6, 0, 6)
+            row.setSpacing(8)
+            row.addWidget(make_label(name, 12, p["text_2"]), 1)
+            if chip:
+                row.addWidget(make_badge(chip, chip_kind))
+            if value:
+                row.addWidget(make_label(value, 12, p["text"],
+                                         QtGui.QFont.Weight.Medium))
+            layout.addWidget(holder)
+            if not last:
+                layout.addWidget(hline())
 
-    class FinishPage(QtWidgets.QWizardPage):
-        def __init__(self):
-            super().__init__()
-            self.setTitle("完成")
-            self.setFinalPage(True)
-            layout = QtWidgets.QVBoxLayout(self)
-            layout.setSpacing(10)
-            self.status = make_label("正在保存设置…")
-            layout.addWidget(self.status)
-            layout.addWidget(make_label(
-                "保存后即可打开主界面；隐私与版权确认也会记录在设置中。",
-                "hint"))
-            self.retry = QtWidgets.QPushButton("重试")
-            self.retry.clicked.connect(self.submit)
-            self.retry.hide()
-            layout.addWidget(self.retry, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
-            layout.addStretch(1)
+        def render_summary(self):
+            clear_layout(self.body_layout)
+            controller = self.dialog.controller
 
-        def initializePage(self):
-            if controller.completed:
-                self._show_success()
-            else:
-                self.submit()
+            components = controller.component_items()
+            by_key = {item["key"]: item for item in components}
+            whisper_ready = by_key["whisper"]["badge"] == "已就绪"
+            diar_ready = by_key["diarization"]["badge"] == "已就绪"
+            downloaded = int(whisper_ready) + int(diar_ready)
+            diar_badge = by_key["diarization"]["badge"]
+            downloading = diar_badge.startswith("下载中") or diar_badge.startswith("正在取消")
+            skipped = max(0, 2 - downloaded - int(downloading))
+            section = "组件 · 已下载 %d / 跳过 %d" % (downloaded, skipped)
+            if downloading:
+                section += " / 下载中 1"
+            self.body_layout.addWidget(self._section(section))
+            card = self._card()
+            layout = card.layout()
+            self._row(layout, "本地转写模型", chip=by_key["whisper"]["badge"],
+                      chip_kind=by_key["whisper"]["badge_kind"])
+            self._row(layout, "说话人分离模型",
+                      chip=by_key["diarization"]["badge"],
+                      chip_kind=by_key["diarization"]["badge_kind"])
+            self._row(layout, "运行环境", chip=by_key["environment"]["badge"],
+                      chip_kind=by_key["environment"]["badge_kind"], last=True)
+            self.body_layout.addWidget(card)
 
-        def submit(self):
-            self.status.setText("正在保存设置…")
-            self.status.setProperty("role", "body")
-            repolish(self.status)
-            self.retry.hide()
-            QtWidgets.QApplication.setOverrideCursor(
-                QtCore.Qt.CursorShape.BusyCursor)
-            try:
-                ok = controller.complete()
-            finally:
-                QtWidgets.QApplication.restoreOverrideCursor()
-            if ok:
-                self._show_success()
-            else:
-                self.status.setText("设置未能保存：%s" %
-                                    (controller.last_error or "未知错误"))
-                self.status.setProperty("role", "err")
-                repolish(self.status)
-                self.retry.show()
-            self.completeChanged.emit()
+            self.body_layout.addSpacing(4)
+            section = "处理偏好" + (" · 已跳过" if controller.preferences_skipped else "")
+            self.body_layout.addWidget(self._section(section))
+            prefs = self._card()
+            pref_layout = prefs.layout()
+            rows = controller.preference_items()
+            for index, item in enumerate(rows):
+                self._row(pref_layout, item["label"], value=item["value"],
+                          last=index == len(rows) - 1)
+            self.body_layout.addWidget(prefs)
 
-        def _show_success(self):
-            self.status.setText("设置完成，即将打开主界面。")
-            self.status.setProperty("role", "ok")
-            repolish(self.status)
-            self.retry.hide()
-            self.completeChanged.emit()
+        def set_status(self, text, role="body"):
+            colors = {"body": p["text_2"], "ok": p["ok"], "err": p["err"],
+                      "warn": p["warn"]}
+            self.status_label.setStyleSheet(
+                "color:%s;background:transparent;" % colors.get(role, p["text_2"]))
+            apply_spaced_text(self.status_label, text)
 
-        def isComplete(self):
-            return controller.completed
-
-    class SetupWizard(QtWidgets.QWizard):
+    # ------------------------------------------------------------------ 对话框
+    class SetupDialog(QtWidgets.QDialog):
         def __init__(self):
             qt_parent = parent if isinstance(parent, QtWidgets.QWidget) else None
             super().__init__(qt_parent)
             self.controller = controller
-            self.setObjectName("setupWizard")
+            self.setObjectName("setupDialog")
             self.setWindowTitle(WINDOW_TITLE)
             if qt_parent is not None:
-                self.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
+                self.setWindowModality(
+                    QtCore.Qt.WindowModality.WindowModal)
             elif parent is not None:
                 # 启动窗是 Win32 句柄而非 QWidget：无法挂父子，退化为应用级模态。
-                self.setWindowModality(QtCore.Qt.WindowModality.ApplicationModal)
-            self.setWindowFlag(QtCore.Qt.WindowType.WindowContextHelpButtonHint,
-                               False)
+                self.setWindowModality(
+                    QtCore.Qt.WindowModality.ApplicationModal)
+            self.setWindowFlag(
+                QtCore.Qt.WindowType.WindowContextHelpButtonHint, False)
             icon = _icon_path()
             if os.path.isfile(icon):
                 self.setWindowIcon(QtGui.QIcon(icon))
-            self.setWizardStyle(QtWidgets.QWizard.WizardStyle.ModernStyle)
-            self.setOption(QtWidgets.QWizard.WizardOption.NoBackButtonOnStartPage,
-                           True)
-            self.setOption(QtWidgets.QWizard.WizardOption.HaveHelpButton, False)
-            self.setButtonText(QtWidgets.QWizard.WizardButton.NextButton, "下一步")
-            self.setButtonText(QtWidgets.QWizard.WizardButton.BackButton, "上一步")
-            self.setButtonText(QtWidgets.QWizard.WizardButton.FinishButton, "完成")
-            self.setButtonText(QtWidgets.QWizard.WizardButton.CancelButton, "取消")
-            self.setMinimumSize(760, 560)
-            self.setStyleSheet(_stylesheet(palette))
-            self.addPage(WelcomePage())
-            self.addPage(EnvironmentPage())
-            self.addPage(CloudPage())
-            self.addPage(DefaultsPage())
-            self.addPage(FinishPage())
+            self.setFixedSize(880, 620)
+            self.setStyleSheet(_stylesheet(p))
+            self.setFont(ui_font(12))
+
+            root = QtWidgets.QVBoxLayout(self)
+            root.setContentsMargins(0, 0, 0, 0)
+            root.setSpacing(0)
+            self.top_bar = TopBar()
+            root.addWidget(self.top_bar)
+
+            body = QtWidgets.QWidget()
+            body_row = QtWidgets.QHBoxLayout(body)
+            body_row.setContentsMargins(16, 16, 16, 16)
+            body_row.setSpacing(16)
+            self.nav = StepNav()
+            body_row.addWidget(self.nav)
+            body_row.addWidget(self._build_card(), 1)
+            root.addWidget(body, 1)
+
+            self._poll_timer = QtCore.QTimer(self)
+            self._poll_timer.setInterval(600)
+            self._poll_timer.timeout.connect(self._poll_download)
+
+            self.pages = [WelcomePage(self), ComponentsPage(self),
+                          PreferencesPage(self), CloudPage(self), FinishPage(self)]
+            for page in self.pages:
+                self.stack.addWidget(page)
+            self.go_to(STEP_WELCOME)
+
+        # ---------------------------------------------------------- 卡片骨架
+        def _build_card(self):
+            card = QtWidgets.QFrame()
+            card.setObjectName("card")
+            layout = QtWidgets.QVBoxLayout(card)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+
+            head = QtWidgets.QWidget()
+            head_layout = QtWidgets.QVBoxLayout(head)
+            head_layout.setContentsMargins(24, 20, 24, 0)
+            head_layout.setSpacing(5)
+            self.title_label = make_label("", 18, p["text"],
+                                          QtGui.QFont.Weight.DemiBold)
+            self.subtitle_label = make_label("", 12, p["text_2"], wrap=True)
+            head_layout.addWidget(self.title_label)
+            head_layout.addWidget(self.subtitle_label)
+            layout.addWidget(head)
+
+            body = QtWidgets.QWidget()
+            body_layout = QtWidgets.QVBoxLayout(body)
+            body_layout.setContentsMargins(24, 16, 24, 16)
+            self.stack = QtWidgets.QStackedWidget()
+            body_layout.addWidget(self.stack)
+            layout.addWidget(body, 1)
+
+            layout.addWidget(hline())
+
+            foot = QtWidgets.QWidget()
+            foot.setFixedHeight(64)
+            foot_layout = QtWidgets.QHBoxLayout(foot)
+            foot_layout.setContentsMargins(24, 0, 24, 0)
+            foot_layout.setSpacing(8)
+            self.footer_hint = spaced_label("", 11, p["text_3"])
+            foot_layout.addWidget(self.footer_hint, 1)
+            foot_layout.addSpacing(HINT_GAP_BUTTONS)
+            self.back_button = make_button("ghost", "上一步")
+            self.skip_button = make_button("ghost", "跳过")
+            self.primary_button = make_button("primary", "下一步")
+            for button in (self.back_button, self.skip_button,
+                           self.primary_button):
+                foot_layout.addWidget(button)
+            layout.addWidget(foot)
+
+            self.back_button.clicked.connect(self._back_clicked)
+            self.skip_button.clicked.connect(self._skip_clicked)
+            self.primary_button.clicked.connect(self._primary_clicked)
+            return card
+
+        # ---------------------------------------------------------- 导航
+        def pageIds(self):
+            return list(range(STEP_COUNT))
+
+        def page(self, index):
+            return self.pages[index]
+
+        def currentId(self):
+            return self.stack.currentIndex()
+
+        def currentPage(self):
+            return self.pages[self.stack.currentIndex()]
+
+        def page_title(self, index):
+            return self.pages[index].title
+
+        def go_to(self, index):
+            if index < 0 or index >= STEP_COUNT:
+                return
+            if index == self.currentId():
+                self._apply_page(index)
+                return
+            current = self.currentPage()
+            leave = getattr(current, "on_leave", None)
+            if callable(leave):
+                leave()
+            self.stack.setCurrentIndex(index)
+            self._apply_page(index)
+
+        def _apply_page(self, index):
+            page = self.pages[index]
+            self.nav.set_step(index)
+            self.top_bar.set_step(index)
+            # 先渲染文案与页脚，再执行 on_enter 里的阻塞检测：
+            # 检测期间界面至少是正确页面的骨架，不会顶着上一页的标题。
+            self._render_page_texts(page)
+            self._configure_footer(index)
+            self.update_primary_enabled()
+            enter = getattr(page, "on_enter", None)
+            if callable(enter):
+                enter()
+            # on_enter 可能改写文案：完成页会把云服务计数写进页脚提示。
+            self._render_page_texts(page)
+            self.update_primary_enabled()
+
+        def _render_page_texts(self, page):
+            self.title_label.setText(page.title)
+            self.subtitle_label.setText(page.subtitle)
+            apply_spaced_text(self.footer_hint, page.hint)
+
+        def _configure_footer(self, index):
+            if index == STEP_WELCOME:
+                back_text, skip_text, primary_text = "退出向导", None, "同意并继续"
+            elif index == STEP_COMPONENTS:
+                back_text, skip_text, primary_text = "上一步", None, "下一步"
+            elif index == STEP_PREFERENCES:
+                back_text = "上一步"
+                skip_text = "跳过，使用默认设置"
+                primary_text = "下一步"
+            elif index == STEP_CLOUD:
+                back_text, skip_text, primary_text = "上一步", "跳过", "下一步"
+            else:
+                back_text, skip_text, primary_text = "上一步", None, "完成设置，打开主界面"
+            self.back_button.setText(back_text)
+            self.back_button.setVisible(True)
+            self.skip_button.setVisible(skip_text is not None)
+            if skip_text is not None:
+                self.skip_button.setText(skip_text)
+            self.primary_button.setText(primary_text)
+
+        def update_primary_enabled(self):
+            if self.currentId() == STEP_WELCOME:
+                self.primary_button.setEnabled(
+                    self.controller.compliance_ready())
+            else:
+                self.primary_button.setEnabled(True)
+
+        def next(self):
+            step = self.currentId()
+            if step == STEP_FINISH:
+                self.finish()
+                return
+            if not self.controller.can_leave_step(step):
+                return
+            self.go_to(step + 1)
+
+        def _back_clicked(self):
+            step = self.currentId()
+            if step == STEP_WELCOME:
+                self.reject()
+                return
+            self.go_to(step - 1)
+
+        def _skip_clicked(self):
+            step = self.currentId()
+            if step == STEP_PREFERENCES:
+                self.controller.skip_preferences()
+                self.go_to(step + 1)
+            elif step == STEP_CLOUD:
+                self.controller.skip_cloud()
+                self.go_to(step + 1)
+
+        def _primary_clicked(self):
+            if self.currentId() == STEP_FINISH:
+                self.finish()
+            else:
+                self.next()
+
+        # ---------------------------------------------------------- 下载轮询
+        def start_polling(self):
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+
+        def _stop_polling(self):
+            self._poll_timer.stop()
+
+        def _poll_download(self):
+            if not self.controller.download_active():
+                self._poll_timer.stop()
+                return
+            self.controller.poll_download()
+            page = self.pages[STEP_COMPONENTS]
+            page.update_rows()
+            if not self.controller.download_active():
+                self._poll_timer.stop()
+
+        # ---------------------------------------------------------- 完成 / 关闭
+        def finish(self):
+            page = self.pages[STEP_FINISH]
+            page.set_status("正在保存设置…", "body")
+            self.primary_button.setEnabled(False)
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                app.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+            try:
+                ok = self.controller.complete()
+            finally:
+                if app is not None:
+                    app.restoreOverrideCursor()
+                self.primary_button.setEnabled(True)
+            if ok:
+                page.set_status("设置完成，即将打开主界面。", "ok")
+                page.retry_button.setVisible(False)
+                self.accept()
+            else:
+                page.set_status(
+                    "设置未能保存：%s" % (self.controller.last_error or "未知错误"),
+                    "err")
+                page.retry_button.setVisible(True)
 
         def accept(self):
-            if not controller.completed and not controller.complete():
+            if not self.controller.completed:
                 return
+            self._stop_polling()
             super().accept()
 
         def reject(self):
-            controller.cancel()
+            self._stop_polling()
+            self.controller.cancel()
             super().reject()
 
-    return SetupWizard()
+        def closeEvent(self, event):
+            self.reject()
+            event.accept()
+
+        def paintEvent(self, _event):
+            """窗底：设计令牌底色 + 两处低透明光斑（与 web 背景同一套色）。"""
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            painter.fillRect(self.rect(), QtGui.QColor(p["bg"]))
+            alpha_a, alpha_b = (34, 26) if dark else (48, 38)
+            blob = QtGui.QRadialGradient(QtCore.QPointF(110, 40), 460)
+            blob.setColorAt(0.0, QtGui.QColor(96, 140, 255, alpha_a))
+            blob.setColorAt(1.0, QtGui.QColor(96, 140, 255, 0))
+            painter.fillRect(self.rect(), blob)
+            blob2 = QtGui.QRadialGradient(QtCore.QPointF(830, 600), 430)
+            blob2.setColorAt(0.0, QtGui.QColor(255, 150, 190, alpha_b))
+            blob2.setColorAt(1.0, QtGui.QColor(255, 150, 190, 0))
+            painter.fillRect(self.rect(), blob2)
+
+    return SetupDialog()
 
 
 def run_wizard(base_url, token=None, parent=None):
