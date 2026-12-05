@@ -591,7 +591,7 @@ class PyInstallerSpecTest(unittest.TestCase):
                 "exec")
 
     def test_spec_bundles_web_extension_and_compliance_documents(self):
-        for token in ("web", "extension", "presets.js", "config.example.json",
+        for token in ("web", "extension", "config.example.json",
                       "terms.example.txt", "THIRD_PARTY_NOTICES.md",
                       "PRIVACY.md", "LICENSE", "LICENSE_NOTICE.txt", "TRADEMARK.md",
                       "THIRD_PARTY_BUNDLE", "SOURCE_OFFER.md", "licenses",
@@ -600,6 +600,19 @@ class PyInstallerSpecTest(unittest.TestCase):
                       "vendor_binaries.json", "yt-dlp"):
             with self.subTest(token=token):
                 self.assertIn(token, self.source)
+
+    def test_spec_bundles_the_whole_extension_directory(self):
+        self.assertIn('("extension", "extension")', self.source)
+        self.assertNotIn('os.path.join("extension", "presets.js")', self.source)
+        extension = os.path.join(ROOT, "extension")
+        for name in ("manifest.json", "popup.html", "popup.js",
+                     "service-worker.js", "content.js", "presets.js",
+                     "sites.js", "PRIVACY_POLICY.md"):
+            with self.subTest(name=name):
+                self.assertTrue(os.path.isfile(os.path.join(extension, name)),
+                                name)
+        icons = os.path.join(extension, "icons")
+        self.assertTrue(os.path.isfile(os.path.join(icons, "brand-16.png")))
 
     def test_spec_uses_compliance_hook_and_cpu_only_switch(self):
         for token in ("cf.compliance_excludes", "cf.filter_binaries",

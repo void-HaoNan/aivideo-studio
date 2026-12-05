@@ -5,9 +5,12 @@
 控制器用例无条件运行。所有下载相关请求都由假 transport 应答，绝不发真实请求。
 """
 import importlib.util
+import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -113,9 +116,27 @@ SETTINGS = {
 }
 
 
-class ControllerTests(unittest.TestCase):
-    def make(self, http=None, token=TOKEN):
-        return setup_wizard.WizardController(BASE, token, http=http or FakeHttp())
+class LocalAppDataSandboxMixin:
+    """把 LOCALAPPDATA 指到临时目录，避免测试读写真实用户扩展目录。"""
+
+    def setUp(self):
+        self._env_root = tempfile.mkdtemp(prefix="aivideo_localappdata_")
+        self.addCleanup(shutil.rmtree, self._env_root, True)
+        self._old_localappdata = os.environ.get("LOCALAPPDATA")
+        os.environ["LOCALAPPDATA"] = self._env_root
+        self.addCleanup(self._restore_localappdata)
+
+    def _restore_localappdata(self):
+        if self._old_localappdata is None:
+            os.environ.pop("LOCALAPPDATA", None)
+        else:
+            os.environ["LOCALAPPDATA"] = self._old_localappdata
+
+
+class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
+    def make(self, http=None, token=TOKEN, **kwargs):
+        return setup_wizard.WizardController(
+            BASE, token, http=http or FakeHttp(), **kwargs)
 
     # ---------------------------------------------------------------- 合规门槛
     def test_welcome_requires_both_acknowledgements(self):
@@ -174,7 +195,8 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(http.calls[0]["headers"].get("X-App-Token"), TOKEN)
 
         rows = {row["key"]: row for row in controller.component_items()}
-        self.assertEqual(set(rows), {"whisper", "diarization", "environment"})
+        self.assertEqual(set(rows), {"whisper", "diarization", "extension",
+                                     "environment"})
         self.assertEqual(rows["whisper"]["badge"], "已就绪")
         self.assertFalse(rows["whisper"]["action_enabled"])
         self.assertIn("faster-whisper-large-v3-turbo", rows["whisper"]["detail"])
@@ -187,6 +209,10 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(rows["environment"]["badge"], "已就绪")
         self.assertIn("FFmpeg", rows["environment"]["detail"])
         self.assertIn("Edge", rows["environment"]["detail"])
+
+        self.assertEqual(rows["extension"]["badge"], "未安装")
+        self.assertEqual(rows["extension"]["action"], "安装")
+        self.assertTrue(rows["extension"]["action_enabled"])
 
     def test_missing_local_model_is_reported_as_first_use_download(self):
         http = FakeHttp({
@@ -219,6 +245,169 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(controller.components_skipped)
         self.assertTrue(controller.can_leave_step(setup_wizard.STEP_COMPONENTS))
         self.assertEqual(len(http.calls), before)
+
+    # ---------------------------------------------------------------- 浏览器插件
+    def test_extension_source_dir_is_the_repo_extension(self):
+        controller = self.make()
+        self.assertEqual(os.path.abspath(controller.extension_source_dir()),
+                         os.path.join(ROOT, "extension"))
+        self.assertTrue(os.path.isfile(
+            os.path.join(controller.extension_source_dir(), "manifest.json")))
+
+    def test_extension_source_dir_uses_meipass_when_frozen(self):
+        controller = self.make()
+        with mock.patch.object(setup_wizard.sys, "frozen", True,
+                               create=True), \
+                mock.patch.object(setup_wizard.sys, "_MEIPASS",
+                                  os.path.join(self._env_root, "_internal"),
+                                  create=True):
+            self.assertEqual(
+                controller.extension_source_dir(),
+                os.path.join(os.path.abspath(
+                    os.path.join(self._env_root, "_internal")), "extension"))
+
+    def test_open_extensions_page_prefers_edge_then_chrome(self):
+        calls = []
+
+        def fake_popen(argv, **_kwargs):
+            calls.append(argv[0])
+            if len(calls) == 1:
+                raise OSError("edge failed")
+            return mock.Mock()
+
+        with mock.patch.object(
+                setup_wizard, "_browser_candidates",
+                return_value=[("edge", "edge.exe", "edge://extensions"),
+                              ("chrome", "chrome.exe", "chrome://extensions")]), \
+                mock.patch.object(setup_wizard.subprocess,
+                                  "Popen", side_effect=fake_popen):
+            self.assertEqual(setup_wizard.open_extensions_page(),
+                             (True, "chrome", ""))
+        self.assertEqual(calls, ["edge.exe", "chrome.exe"])
+
+    def test_extension_target_defaults_to_localappdata(self):
+        controller = self.make()
+        self.assertEqual(
+            controller.extension_target_dir(),
+            os.path.join(self._env_root, "AIVideoStudio", "extension"))
+
+    def test_extension_status_detects_target_manifest(self):
+        controller = self.make()
+        target = controller.extension_target_dir()
+        self.assertFalse(controller.extension_installed())
+        os.makedirs(target)
+        with open(os.path.join(target, "manifest.json"), "w",
+                  encoding="utf-8") as handle:
+            handle.write('{"manifest_version": 3, "version": "2.0.0"}')
+        self.assertTrue(controller.extension_installed())
+        self.assertEqual(controller.extension_version(), "2.0.0")
+
+    def test_install_extension_copies_full_tree_and_overwrites(self):
+        opener = mock.Mock(return_value=(True, "edge", ""))
+        controller = self.make(opener=opener)
+        target = os.path.join(self._env_root, "install-target")
+
+        result = controller.install_extension(target)
+        self.assertTrue(result["installed"], result)
+        self.assertEqual(result["path"], os.path.abspath(target))
+        self.assertEqual(result["error"], "")
+        self.assertTrue(result["opened"])
+        self.assertEqual(result["browser"], "edge")
+        opener.assert_called_once_with()
+        for relative in ("manifest.json", "popup.html", "popup.js",
+                         "service-worker.js", "content.js", "presets.js",
+                         "sites.js", os.path.join("icons", "brand-16.png")):
+            self.assertTrue(
+                os.path.isfile(os.path.join(target, relative)), relative)
+
+        # 已存在时覆盖更新：目标里的旧版本被随包 manifest 覆盖。
+        with open(os.path.join(target, "manifest.json"), "w",
+                  encoding="utf-8") as handle:
+            handle.write('{"manifest_version": 3, "version": "0.0.1"}')
+        self.assertEqual(controller.extension_version(), "0.0.1")
+        result = controller.install_extension(target)
+        self.assertTrue(result["installed"], result)
+        with open(os.path.join(target, "manifest.json"),
+                  encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle).get("version"), "2.0.0")
+        self.assertEqual(controller.extension_version(), "2.0.0")
+
+    def test_install_extension_without_source_reports_error(self):
+        opener = mock.Mock(return_value=(True, "edge", ""))
+        controller = self.make(opener=opener)
+        controller.extension_source_dir = lambda: os.path.join(
+            self._env_root, "missing-extension")
+        target = os.path.join(self._env_root, "never-created")
+
+        result = controller.install_extension(target)
+        self.assertFalse(result["installed"])
+        self.assertIn("未找到随包浏览器插件", result["error"])
+        self.assertFalse(os.path.exists(target))
+        opener.assert_not_called()
+        rows = {row["key"]: row for row in controller.component_items()}
+        self.assertEqual(rows["extension"]["badge"], "安装失败")
+        self.assertIn("未找到随包浏览器插件", rows["extension"]["detail"])
+
+    def test_install_extension_copy_failure_reports_error(self):
+        controller = self.make()
+        blocked = os.path.join(self._env_root, "blocked")
+        with open(blocked, "w", encoding="utf-8") as handle:
+            handle.write("not a directory")
+        result = controller.install_extension(blocked)
+        self.assertFalse(result["installed"])
+        self.assertTrue(result["error"])
+        self.assertFalse(result["opened"])
+
+    def test_install_extension_uses_module_open_hook(self):
+        target = os.path.join(self._env_root, "install-target")
+        with mock.patch.object(
+                setup_wizard, "open_extensions_page",
+                return_value=(True, "edge", "")) as opener:
+            controller = self.make()
+            result = controller.install_extension(target)
+            opener.assert_called_once_with()
+        self.assertTrue(result["installed"], result)
+
+    def test_install_extension_keeps_installed_when_browser_open_fails(self):
+        opener = mock.Mock(return_value=(False, "", "未找到 Edge 或 Chrome"))
+        controller = self.make(opener=opener)
+        target = os.path.join(self._env_root, "install-target")
+        result = controller.install_extension(target)
+        self.assertTrue(result["installed"], result)
+        self.assertFalse(result["opened"])
+        self.assertIn("未找到", result["open_error"])
+
+        hint = controller.extension_hint_text()
+        self.assertIn("启用开发者模式", hint)
+        self.assertIn("加载解压缩的扩展", hint)
+        self.assertIn("上方", hint)
+        self.assertIn("配对码", hint)
+        self.assertIn("手动打开", hint)
+        rows = {row["key"]: row for row in controller.component_items()}
+        self.assertIn(os.path.abspath(target), rows["extension"]["detail"])
+
+    def test_extension_hint_mentions_browser_and_pairing(self):
+        opener = mock.Mock(return_value=(True, "chrome", ""))
+        controller = self.make(opener=opener)
+        target = os.path.join(self._env_root, "install-target")
+        controller.install_extension(target)
+        hint = controller.extension_hint_text()
+        self.assertIn("已在浏览器打开扩展页（Chrome）", hint)
+        self.assertIn("加载解压缩的扩展", hint)
+        self.assertIn("上方", hint)
+        self.assertIn("生成配对码完成配对", hint)
+        rows = {row["key"]: row for row in controller.component_items()}
+        self.assertIn(os.path.abspath(target), rows["extension"]["detail"])
+
+    def test_extension_status_for_finish_summary(self):
+        opener = mock.Mock(return_value=(True, "edge", ""))
+        controller = self.make(opener=opener)
+        self.assertEqual(controller.extension_status(), "missing")
+        controller.skip_components()
+        self.assertEqual(controller.extension_status(), "skipped")
+        controller.install_extension()
+        opener.assert_called_once_with()
+        self.assertEqual(controller.extension_status(), "installed")
 
     # ---------------------------------------------------------------- 下载状态机
     def test_diarization_download_state_machine(self):
@@ -609,7 +798,7 @@ class ThemePaletteTests(unittest.TestCase):
 
 
 @unittest.skipUnless(setup_wizard.wizard_available(), "未安装 PySide6")
-class QtViewTests(unittest.TestCase):
+class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -617,9 +806,9 @@ class QtViewTests(unittest.TestCase):
         cls.QtWidgets = QtWidgets
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def make(self, responses=None, load_settings=True):
+    def make(self, responses=None, load_settings=True, **kwargs):
         controller = setup_wizard.WizardController(
-            BASE, TOKEN, http=FakeHttp(responses))
+            BASE, TOKEN, http=FakeHttp(responses), **kwargs)
         if load_settings:
             controller.load_settings()
         dialog = setup_wizard._build_dialog(controller)
@@ -695,17 +884,18 @@ class QtViewTests(unittest.TestCase):
         dialog.next()
         self.assertEqual(dialog.currentId(), setup_wizard.STEP_FINISH)
 
-    def test_components_page_shows_three_rows(self):
+    def test_components_page_shows_four_rows(self):
         controller, dialog = self.make(self.base_responses())
         self.accept_first_page(dialog)
         dialog.next()
         page = dialog.currentPage()
         self.assertEqual(dialog.currentId(), setup_wizard.STEP_COMPONENTS)
-        self.assertEqual(page.row_count(), 3)
+        self.assertEqual(page.row_count(), 4)
         badges = [row.badge_text() for row in page.rows]
         self.assertEqual(badges[0], "已就绪")
         self.assertEqual(badges[1], "未下载")
-        self.assertEqual(badges[2], "已就绪")
+        self.assertEqual(badges[2], "未安装")
+        self.assertEqual(badges[3], "已就绪")
 
     def test_component_rows_and_footer_button_sizes(self):
         controller, dialog = self.make(self.base_responses())
@@ -719,6 +909,45 @@ class QtViewTests(unittest.TestCase):
             self.assertEqual(button.height(), 36)
         dialog.next()
         self.assertEqual(dialog.skip_button.height(), 36)
+
+    def test_extension_row_installs_and_shows_guidance(self):
+        target = os.path.join(self._env_root, "wizard-extension")
+        opener = mock.Mock(return_value=(True, "edge", ""))
+        controller, dialog = self.make(
+            self.base_responses(), opener=opener, extension_dir=target)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = {row.data["key"]: row for row in page.rows}["extension"]
+        self.assertEqual((row.action_button.width(),
+                          row.action_button.height()), (96, 32))
+        self.assertEqual(row.action_button.text(), "安装")
+        self.assertEqual(row.badge_text(), "未安装")
+
+        row.action_button.click()
+        self.assertTrue(os.path.isfile(os.path.join(target, "manifest.json")))
+        opener.assert_called_once_with()
+        self.assertEqual(row.badge_text(), "已安装")
+        self.assertTrue(row.action_button.isEnabled())
+        self.assertIn("加载解压缩的扩展", page.note_label.text())
+        self.assertIn("上方", page.note_label.text())
+        self.assertIn("配对码", page.note_label.text())
+        self.assertIn(os.path.abspath(target), row.data["detail"])
+        self.assertIn("已安装", " ".join(
+            label.text() for label in page.findChildren(self.QtWidgets.QLabel)))
+
+    def test_extension_row_failure_is_shown_without_crash(self):
+        controller, dialog = self.make(self.base_responses())
+        controller.extension_source_dir = lambda: os.path.join(
+            self._env_root, "missing-extension")
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = {row.data["key"]: row for row in page.rows}["extension"]
+        row.action_button.click()
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(row.badge_text(), "安装失败")
+        self.assertIn("未找到随包浏览器插件", page.note_label.text())
 
     def test_components_skip_link_advances(self):
         controller, dialog = self.make(self.base_responses())
@@ -877,6 +1106,39 @@ class QtViewTests(unittest.TestCase):
         self.assertTrue(controller.completed)
         self.assertEqual([call[0] for call in http.methods()][-2:], ["PUT", "POST"])
         self.assertIn("设置完成", page.status_label.text())
+
+    def test_finish_summary_marks_skipped_extension(self):
+        controller, dialog = self.make(self.base_responses())
+        self.accept_first_page(dialog)
+        dialog.next()
+        dialog.currentPage().skip_all_button.click()
+        dialog.next()
+        dialog.next()
+        page = dialog.currentPage()
+        self.assertEqual(dialog.currentId(), setup_wizard.STEP_FINISH)
+        summary = " ".join(
+            label.text() for label in page.findChildren(self.QtWidgets.QLabel))
+        self.assertIn("浏览器插件", summary)
+        self.assertIn("已跳过", summary)
+
+    def test_finish_summary_marks_installed_extension(self):
+        target = os.path.join(self._env_root, "wizard-extension")
+        opener = mock.Mock(return_value=(True, "edge", ""))
+        controller, dialog = self.make(
+            self.base_responses(), opener=opener, extension_dir=target)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = {row.data["key"]: row for row in page.rows}["extension"]
+        row.action_button.click()
+        page.skip_all_button.click()
+        dialog.next()
+        dialog.next()
+        page = dialog.currentPage()
+        summary = " ".join(
+            label.text() for label in page.findChildren(self.QtWidgets.QLabel))
+        self.assertIn("浏览器插件", summary)
+        self.assertIn("已安装", summary)
 
     def test_cancel_download_updates_row_to_cancelled(self):
         http = FakeHttp(self.base_responses({

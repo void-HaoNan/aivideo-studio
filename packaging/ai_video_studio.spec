@@ -64,12 +64,14 @@ for _required in (APP_ICON, VERSION_FILE):
     if not _required.is_file():
         raise FileNotFoundError(f"发布资源缺失：{_required}")
 
-# 静态资源：web/ 目录、插件共享预设、模板配置、条款与合规文档。
+# 静态资源：web/ 目录、完整浏览器插件、模板配置、条款与合规文档。
 # main.py 在冻结模式下用 _MEIPASS 作为 BASE，因此这些文件必须落在 exe 根目录
-# 对应的相对位置（web/、extension/、根目录文档）。
+# 对应的相对位置（web/、extension/、根目录文档）。extension/ 必须整目录收集：
+# 首次设置向导会把随包插件复制到 %LOCALAPPDATA%\AIVideoStudio\extension 后
+# 交由 Edge/Chrome 加载，缺 manifest、popup、service worker 或图标都不可用。
 DATA_SPECS = [
     ("web", "web"),
-    (os.path.join("extension", "presets.js"), "extension"),
+    ("extension", "extension"),
     ("config.example.json", "."),
     ("terms.example.txt", "."),
     ("THIRD_PARTY_NOTICES.md", "."),

@@ -16,7 +16,9 @@
 1. 欢迎与合规：沿用原有合规文本与双勾选门槛，未勾选不能离开本页。
 2. 组件与下载：真实检测本地转写模型缓存与说话人分离模型；说话人模型走
    POST /api/models/diarization/download + progress 轮询 + cancel；
-   本地转写模型没有预下载端点，如实提示“首次转写时自动下载”，可全部跳过。
+   浏览器插件把随包 extension/ 复制到 %LOCALAPPDATA%\\AIVideoStudio\\extension
+   并打开 Edge（回退 Chrome）扩展页；本地转写模型没有预下载端点，如实提示
+   “首次转写时自动下载”，全部可跳过。
 3. 处理偏好：引擎、自动总结、说话人分离、OCR 四项暂存在控制器，完成时统一
    PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
 4. 云服务：只读四个 *_set 状态，可跳过。
@@ -32,6 +34,9 @@ import importlib.util
 import json
 import logging
 import os
+import shutil
+import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -137,6 +142,65 @@ IDLE_DOWNLOAD = {
     "status": "idle", "percent": 0.0, "downloaded_bytes": 0,
     "total_bytes": 0, "file": "", "error": "",
 }
+
+# 浏览器插件：随包目录 → 稳定用户目录，解压后由用户在浏览器扩展页加载。
+EXTENSION_DIRNAME = "extension"
+EXTENSION_MANIFEST = "manifest.json"
+EXTENSION_APP_DIR = "AIVideoStudio"
+EDGE_EXTENSIONS_URL = "edge://extensions"
+CHROME_EXTENSIONS_URL = "chrome://extensions"
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _browser_candidates():
+    """按 Edge 优先、Chrome 兜底的顺序返回可执行文件与扩展页 URL。"""
+    roots = [os.environ.get("PROGRAMFILES"),
+             os.environ.get("PROGRAMFILES(X86)"),
+             os.environ.get("LOCALAPPDATA")]
+    specs = (
+        ("edge", ("msedge", "msedge.exe"),
+         os.path.join("Microsoft", "Edge", "Application", "msedge.exe"),
+         EDGE_EXTENSIONS_URL),
+        ("chrome", ("chrome", "chrome.exe"),
+         os.path.join("Google", "Chrome", "Application", "chrome.exe"),
+         CHROME_EXTENSIONS_URL),
+    )
+    candidates = []
+    for browser, names, relative, url in specs:
+        found = ""
+        for name in names:
+            found = shutil.which(name) or ""
+            if found:
+                break
+        if not found:
+            for root in roots:
+                if not root:
+                    continue
+                path = os.path.join(root, relative)
+                if os.path.isfile(path):
+                    found = path
+                    break
+        if found:
+            candidates.append((browser, found, url))
+    return candidates
+
+
+def open_extensions_page():
+    """打开 Edge（优先）或 Chrome 的扩展页；返回 ``(opened, browser, error)``。"""
+    errors = []
+    for browser, executable, url in _browser_candidates():
+        try:
+            creationflags = 0
+            if sys.platform == "win32":
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen(
+                [executable, url], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, creationflags=creationflags)
+        except OSError as exc:
+            errors.append(str(exc))
+            continue
+        return True, browser, ""
+    return False, "", errors[-1] if errors else "未找到 Edge 或 Chrome"
 
 
 def wizard_available():
@@ -248,11 +312,16 @@ class WizardController:
     返回 :class:`HttpResponse`；抛异常同样按失败处理。
     """
 
-    def __init__(self, base_url, token=None, http=None, timeout=HTTP_TIMEOUT):
+    def __init__(self, base_url, token=None, http=None, timeout=HTTP_TIMEOUT,
+                 opener=None, extension_dir=None):
         self.base_url = (base_url or "").strip().rstrip("/")
         self.token = (token or "").strip() or None
         self.timeout = float(timeout)
         self._http = http or http_json
+        self._opener = opener
+        self._extension_dir = (os.path.abspath(extension_dir)
+                               if extension_dir else None)
+        self.extension_install = {}
         self.privacy_accepted = False
         self.copyright_accepted = False
         self.components_skipped = False
@@ -321,6 +390,107 @@ class WizardController:
 
     def skip_cloud(self):
         self.cloud_skipped = True
+
+    # -------------------------------------------------------------- 浏览器插件
+    def extension_source_dir(self):
+        """随包插件目录：冻结态 ``_MEIPASS/extension``，源码态仓库根。"""
+        if getattr(sys, "frozen", False):
+            meipass = getattr(sys, "_MEIPASS", "")
+            if meipass:
+                return os.path.join(os.path.abspath(meipass),
+                                    EXTENSION_DIRNAME)
+        return os.path.join(_REPO_ROOT, EXTENSION_DIRNAME)
+
+    def extension_target_dir(self):
+        """稳定用户目录：``%LOCALAPPDATA%\\AIVideoStudio\\extension``。"""
+        if self._extension_dir:
+            return self._extension_dir
+        base = os.environ.get("LOCALAPPDATA", "").strip()
+        if not base:
+            base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.abspath(os.path.join(base, EXTENSION_APP_DIR,
+                                            EXTENSION_DIRNAME))
+
+    def extension_installed(self):
+        return os.path.isfile(os.path.join(self.extension_target_dir(),
+                                           EXTENSION_MANIFEST))
+
+    @staticmethod
+    def _manifest_version(directory):
+        try:
+            with open(os.path.join(directory, EXTENSION_MANIFEST),
+                      encoding="utf-8") as handle:
+                payload = json.load(handle)
+        except (OSError, ValueError):
+            return ""
+        if not isinstance(payload, dict):
+            return ""
+        return str(payload.get("version") or "")
+
+    def extension_version(self):
+        directory = (self.extension_target_dir() if self.extension_installed()
+                     else self.extension_source_dir())
+        return self._manifest_version(directory)
+
+    def install_extension(self, target_dir=None):
+        """复制随包插件到用户目录并打开扩展页；已存在时覆盖更新。
+
+        返回 ``{installed, path, error, opened, browser, open_error}``。复制失败
+        不打开浏览器；浏览器打不开不影响复制结果，只把提示降级为手动打开。
+        """
+        target = os.path.abspath(target_dir or self.extension_target_dir())
+        source = self.extension_source_dir()
+        result = {
+            "installed": False, "path": target, "error": "",
+            "opened": False, "browser": "", "open_error": "",
+        }
+        if not os.path.isfile(os.path.join(source, EXTENSION_MANIFEST)):
+            result["error"] = "未找到随包浏览器插件：%s" % source
+            self.extension_install = dict(result)
+            return result
+        try:
+            shutil.copytree(source, target, dirs_exist_ok=True)
+        except OSError as exc:
+            result["error"] = "复制浏览器插件失败：%s" % exc
+            self.extension_install = dict(result)
+            return result
+        if not os.path.isfile(os.path.join(target, EXTENSION_MANIFEST)):
+            result["error"] = "复制后缺少 manifest.json，请重试"
+            self.extension_install = dict(result)
+            return result
+
+        result["installed"] = True
+        # 显式目标安装后，后续状态检测/指引都以该目录为准。
+        self._extension_dir = target
+        try:
+            opener = self._opener or open_extensions_page
+            opened, browser, open_error = opener()
+        except Exception as exc:
+            LOGGER.debug("打开浏览器扩展页失败", exc_info=True)
+            opened, browser, open_error = False, "", "打开扩展页失败：%s" % exc
+        result.update(opened=bool(opened), browser=str(browser or ""),
+                      open_error=str(open_error or ""))
+        self.extension_install = dict(result)
+        return result
+
+    def extension_hint_text(self):
+        state = self.extension_install
+        opened = bool(state.get("opened"))
+        browser = str(state.get("browser") or "")
+        if opened:
+            name = {"edge": "Edge", "chrome": "Chrome"}.get(browser, "浏览器")
+            return ("已在浏览器打开扩展页（%s）：启用开发者模式 → 加载解压缩的"
+                    "扩展 → 选择上方「已复制到」的目录；随后在本软件"
+                    "「设置 → 赞助与插件」生成配对码完成配对。" % name)
+        return ("未能自动打开扩展页：请手动打开 edge://extensions 或 "
+                "chrome://extensions，再启用开发者模式 → 加载解压缩的扩展 → "
+                "选择上方目录，最后生成配对码。")
+
+    def extension_status(self):
+        """完成页摘要状态：installed / skipped / missing。"""
+        if self.extension_installed():
+            return "installed"
+        return "skipped" if self.components_skipped else "missing"
 
     # -------------------------------------------------------------- 环境 / 组件
     def load_environment(self):
@@ -520,10 +690,36 @@ class WizardController:
                     badge_kind="ok" if ffmpeg.get("ok") else "warn")
         return item
 
+    def _extension_item(self):
+        installed = self.extension_installed()
+        path = self.extension_target_dir()
+        error = str(self.extension_install.get("error") or "")
+        item = {
+            "key": "extension", "title": "浏览器插件（Edge/Chrome）",
+            "badge": "未安装", "badge_kind": "warn",
+            "detail": "随安装包提供；复制到本机后在 Edge/Chrome 扩展页加载。",
+            "action": "安装", "action_id": "install", "action_kind": "primary",
+            "action_enabled": True,
+            "action_tip": "复制扩展并打开 Edge/Chrome 扩展页",
+            "progress": None, "progress_detail": "",
+        }
+        if installed:
+            detail = "已复制到 %s" % path
+            version = self.extension_version()
+            if version:
+                detail += " · v%s" % version
+            item.update(badge="已安装", badge_kind="ok", detail=detail,
+                        action="重新安装", action_kind="ghost",
+                        action_tip="重新复制扩展并打开浏览器扩展页")
+        elif error:
+            item.update(badge="安装失败", badge_kind="err", detail=error,
+                        action="重试", action_tip="重新复制扩展并打开浏览器扩展页")
+        return item
+
     def component_items(self):
-        """组件页三行数据；视图只负责渲染，不自行判断状态。"""
+        """组件页四行数据；视图只负责渲染，不自行判断状态。"""
         return [self._whisper_item(), self._diarization_item(),
-                self._environment_component_item()]
+                self._extension_item(), self._environment_component_item()]
 
     # -------------------------------------------------------------- 下载状态机
     @staticmethod
@@ -1227,7 +1423,7 @@ def _build_dialog(controller, parent=None):
             self.data = dict(data)
             self._on_action = on_action
             layout = QtWidgets.QVBoxLayout(self)
-            layout.setContentsMargins(14, 11, 14, 11)
+            layout.setContentsMargins(14, 8, 14, 8)
             layout.setSpacing(7)
 
             top = QtWidgets.QHBoxLayout()
@@ -1238,7 +1434,7 @@ def _build_dialog(controller, parent=None):
                                           QtGui.QFont.Weight.DemiBold)
             self.meta_label = make_label(data.get("detail", ""), 11,
                                          p["text_3"], wrap=True)
-            self.meta_label.setMinimumHeight(30)
+            self.meta_label.setMinimumHeight(26)
             info.addWidget(self.title_label)
             info.addWidget(self.meta_label)
             top.addLayout(info, 1)
@@ -1386,8 +1582,8 @@ def _build_dialog(controller, parent=None):
 
     class ComponentsPage(QtWidgets.QWidget):
         title = "组件与下载"
-        subtitle = "本地转写与说话人分离所需的模型按需下载，每项都可跳过，用到时再下。"
-        hint = "下载需要联网；跳过只影响对应能力，不影响其它本地功能。"
+        subtitle = "本地模型按需下载，浏览器插件可复制到本机加载；每项都可跳过。"
+        hint = "模型下载需要联网；插件随安装包提供，跳过不影响其它本地功能。"
 
         def __init__(self, dialog):
             super().__init__()
@@ -1397,7 +1593,7 @@ def _build_dialog(controller, parent=None):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(10)
             self.rows_layout = QtWidgets.QVBoxLayout()
-            self.rows_layout.setSpacing(10)
+            self.rows_layout.setSpacing(6)
             layout.addLayout(self.rows_layout)
             layout.addSpacing(2)
 
@@ -1410,17 +1606,24 @@ def _build_dialog(controller, parent=None):
             layout.addWidget(self.skip_all_button, 0,
                              QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addSpacing(2)
-            self.note_label = spaced_label(
+            self.default_note = (
                 "模型不随安装包分发；下载后可断网使用，"
-                "也可稍后在「设置 → 本机环境」补下载。",
-                11, p["text_3"])
+                "也可稍后在「设置 → 本机环境」补下载。")
+            self.note_label = spaced_label(
+                self.default_note, 11, p["text_3"])
             layout.addWidget(self.note_label)
             layout.addStretch(1)
 
         def on_enter(self):
+            self._set_note(self.default_note, p["text_3"])
             self.refresh()
             if self.dialog.controller.download_active():
                 self.dialog.start_polling()
+
+        def _set_note(self, text, color):
+            apply_spaced_text(self.note_label, text)
+            self.note_label.setStyleSheet(
+                "color:%s;background:transparent;" % color)
 
         def refresh(self):
             self.dialog.controller.load_components()
@@ -1456,6 +1659,18 @@ def _build_dialog(controller, parent=None):
                 self.update_rows()
             elif action == "recheck":
                 self.refresh()
+            elif action == "install":
+                result = self.dialog.controller.install_extension()
+                self.update_rows()
+                if result.get("installed"):
+                    color = (p["accent_ink"] if result.get("opened")
+                             else p["warn"])
+                    self._set_note(
+                        self.dialog.controller.extension_hint_text(), color)
+                else:
+                    self._set_note(
+                        result.get("error") or "安装浏览器插件失败，请重试。",
+                        p["err"])
 
         def _skip_all(self):
             self.dialog.controller.skip_components()
@@ -1741,6 +1956,14 @@ def _build_dialog(controller, parent=None):
             self._row(layout, "说话人分离模型",
                       chip=by_key["diarization"]["badge"],
                       chip_kind=by_key["diarization"]["badge_kind"])
+            plugin_state = controller.extension_status()
+            plugin_chip, plugin_kind = {
+                "installed": ("已安装", "ok"),
+                "skipped": ("已跳过", "muted"),
+                "missing": ("未安装", "warn"),
+            }[plugin_state]
+            self._row(layout, "浏览器插件", chip=plugin_chip,
+                      chip_kind=plugin_kind)
             self._row(layout, "运行环境", chip=by_key["environment"]["badge"],
                       chip_kind=by_key["environment"]["badge_kind"], last=True)
             self.body_layout.addWidget(card)
