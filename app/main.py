@@ -51,11 +51,16 @@ import worker
 import llm_summary
 import metadata
 import asr_config
+import bili_tools
+import cli_install
+import cli_runtime
+import cli_versions
 import providers
 import vision_understanding
 
 APP_VERSION = "2.0.0"
 SERVICE_ID = "video-asr"
+# 启动后的版本检查延迟：先让首屏与数据库就绪，再在后台访问两个版本接口。
 # 生产环境默认关闭交互式 API 文档；桌面壳/开发环境可显式打开。
 ENABLE_DOCS = os.environ.get("AIVIDEO_ENABLE_DOCS") == "1"
 
@@ -67,9 +72,14 @@ _shutdown_log = logging.getLogger("aivideo.shutdown")
 async def _lifespan(_app):
     """标准 lifespan：保留 ``_startup()`` 供既有测试/脚本直接调用。"""
     _startup()
+    # 版本检查与受控 CLI 版本对齐都放后台，不阻塞启动；停机时取消。
+    version_check = cli_versions.start_check(_data_dir())
+    cli_install.ensure_supported(_data_dir())
     try:
         yield
     finally:
+        cli_versions.stop_check(version_check)
+        bili_tools.reset_login_state()
         worker.shutdown()
 
 
@@ -140,7 +150,9 @@ SETUP_SETTING_KEYS = {"privacy_accepted", "copyright_accepted", "setup_completed
 INT_SETTING_KEYS = {"token_budget_per_task"}
 INT_SETTING_MAX = 10_000_000
 # 需要区间校验的整数设置键及取值上下限（闭区间）。
-RANGED_INT_SETTING_KEYS = {"subs_font_size": (12, 28), "subs_bg_opacity": (0, 100)}
+RANGED_INT_SETTING_KEYS = {"subs_font_size": (12, 28),
+                           "subs_font_size_fullscreen": (12, 48),
+                           "subs_bg_opacity": (0, 100)}
 SEARCH_PROVIDER_KEYS = ("", "deepseek")
 
 # 插件配对相关设置只能由专用端点维护：通用 PUT 直接改写等于绕过配对与一次性配对码。
@@ -732,6 +744,29 @@ def system_info():
     }
 
 
+def _cli_updates_with_install(payload):
+    """给版本缓存补上“受支持版本/受控副本版本/安装中”三个只读字段。
+
+    ``update_available`` 仍表示“本机版本 vs 上游最新版”，语义不变；这里只浅拷贝
+    顶层与各平台字典，绝不给缓存文件本身写入扩展字段。
+    """
+    result = dict(payload) if isinstance(payload, dict) else {}
+    for platform in cli_install.PLATFORMS:
+        entry = result.get(platform)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        entry["supported_version"] = cli_install.PINNED_VERSIONS[platform]
+        entry["managed_version"] = cli_install.managed_version(platform)
+        entry["install_in_progress"] = cli_install.install_in_progress(platform)
+        result[platform] = entry
+    return result
+
+
+@app.get("/api/system/cli-updates")
+def system_cli_updates():
+    """两个外部 CLI 的本机版本、最新版与兼容/升级提示（只读缓存）。"""
+    return _cli_updates_with_install(cli_versions.current(_data_dir()))
+
+
 @app.get("/api/system/environment")
 def system_environment():
     """完整运行环境体检（GPU/CUDA/FFmpeg/工具/模型），全部离线执行。"""
@@ -773,7 +808,71 @@ def system_storage_cleanup(req: StorageCleanupReq | None = None):
 @app.get("/api/douyin/official/status")
 def douyin_official_status():
     """官方 CLI 安装与登录状态；未安装/未登录也返回 200 与中文指引。"""
-    return douyin_official.status()
+    return douyin_official.status(data_dir=_data_dir())
+
+
+# 作品发现结果的进程内缓存：同键 (source, count, max_time) 在 TTL 内直接复用，
+# 并用逐键锁做单飞，避免两个 tab 并发时重复启动约 11 秒的 CLI 调用。
+_DOUYIN_WORKS_TTL_SECONDS = 120.0
+_douyin_works_cache = {}
+_douyin_works_locks = {}
+_douyin_works_guard = threading.Lock()
+_douyin_works_generation = 0
+
+
+def _douyin_works_key(source, count, max_time):
+    return (str(source), int(count),
+            None if max_time is None else int(max_time))
+
+
+def _douyin_works_key_lock(key):
+    with _douyin_works_guard:
+        lock = _douyin_works_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _douyin_works_locks[key] = lock
+        return lock
+
+
+def _douyin_works_cache_clear():
+    """登录身份变化后必须清空，避免把上一个账号的作品返回给新账号。"""
+    global _douyin_works_generation
+    with _douyin_works_guard:
+        _douyin_works_generation += 1
+        _douyin_works_cache.clear()
+
+
+def _douyin_works_generation_value():
+    with _douyin_works_guard:
+        return _douyin_works_generation
+
+
+def _douyin_works_cache_get(key, now=None):
+    moment = time.monotonic() if now is None else now
+    with _douyin_works_guard:
+        entry = _douyin_works_cache.get(key)
+        if entry is None:
+            return None
+        expires_at, payload = entry
+        if expires_at <= moment:
+            _douyin_works_cache.pop(key, None)
+            return None
+        return dict(payload)
+
+
+def _douyin_works_cache_put(key, payload, now=None, generation=None):
+    moment = time.monotonic() if now is None else now
+    expires_at = moment + float(_DOUYIN_WORKS_TTL_SECONDS)
+    with _douyin_works_guard:
+        if (generation is not None and
+                generation != _douyin_works_generation):
+            return False
+        stale = [item for item, (expiry, _) in _douyin_works_cache.items()
+                 if expiry <= moment]
+        for item in stale:
+            _douyin_works_cache.pop(item, None)
+        _douyin_works_cache[key] = (expires_at, dict(payload))
+        return True
 
 
 @app.get("/api/douyin/official/works")
@@ -798,22 +897,45 @@ def douyin_official_works(source: str = "own", count: str = "10",
         if max_time_value < 0:
             raise HTTPException(
                 400, "max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
-    try:
-        return douyin_official.list_works(source, count_value,
-                                          max_time=max_time_value)
-    except douyin_official.NotInstalledError as exc:
-        raise HTTPException(503, str(exc))
-    except douyin_official.AuthRequiredError as exc:
-        raise HTTPException(503, str(exc))
-    except douyin_official.OfficialCliError as exc:
-        raise HTTPException(502, str(exc))
+    key = _douyin_works_key(source, count_value, max_time_value)
+    generation = _douyin_works_generation_value()
+    cached = _douyin_works_cache_get(key)
+    if cached is not None:
+        cached["from_cache"] = True
+        return cached
+    with _douyin_works_key_lock(key):
+        cached = _douyin_works_cache_get(key)
+        if cached is not None:
+            cached["from_cache"] = True
+            return cached
+        try:
+            result = douyin_official.list_works(
+                source, count_value, max_time=max_time_value)
+        except douyin_official.IncompatibleCliError as exc:
+            raise HTTPException(503, str(exc))
+        except douyin_official.NotInstalledError as exc:
+            raise HTTPException(503, str(exc))
+        except douyin_official.AuthRequiredError as exc:
+            raise HTTPException(503, str(exc))
+        except douyin_official.OfficialCliError as exc:
+            raise HTTPException(502, str(exc))
+        payload = dict(result)
+        payload["from_cache"] = False
+        _douyin_works_cache_put(key, payload, generation=generation)
+        return payload
 
 
 @app.post("/api/douyin/official/login/begin")
 def douyin_official_login_begin():
     """扫码登录第一步：已登录返回 logged_in，待扫码返回二维码 data URL。"""
     try:
-        return douyin_official.login_begin()
+        result = douyin_official.login_begin()
+        if result.get("state") == "logged_in":
+            _douyin_works_cache_clear()
+            cli_runtime.invalidate("douyin")
+        return result
+    except douyin_official.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
     except douyin_official.NotInstalledError as exc:
         raise HTTPException(503, str(exc))
     except douyin_official.OfficialCliError as exc:
@@ -829,11 +951,268 @@ def douyin_official_login_complete():
     """扫码登录状态查询；加锁保证同一时刻只查一次。"""
     try:
         with _douyin_login_lock:
-            return douyin_official.login_complete()
+            result = douyin_official.login_complete()
+        if result.get("state") == "logged_in":
+            _douyin_works_cache_clear()
+            cli_runtime.invalidate("douyin")
+        return result
+    except douyin_official.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
     except douyin_official.NotInstalledError as exc:
         raise HTTPException(503, str(exc))
     except douyin_official.OfficialCliError as exc:
         raise HTTPException(502, str(exc))
+
+
+@app.post("/api/douyin/official/logout")
+def douyin_official_logout():
+    """退出官方 CLI 登录态；调用方需确认后再触发。"""
+    try:
+        result = douyin_official.logout()
+        _douyin_works_cache_clear()
+        cli_runtime.invalidate("douyin")
+        return result
+    except douyin_official.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except douyin_official.OfficialCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+# ------------------------------------------------------------------ 受控 CLI 一键安装
+# 只安装/更新本软件自己的受控副本（%LOCALAPPDATA%\AIVideoStudio\external-cli），
+# 用户经 winget/官方渠道自装的副本绝不被静默改写。
+def _reset_cli_caches(platform):
+    """安装/登录变化后清空探测、状态与作业缓存，避免读到旧副本或旧账号。"""
+    adapter = douyin_official if platform == "douyin" else bili_tools
+    try:
+        adapter.reset_probe_cache()
+        adapter.reset_status_cache()
+    except Exception:
+        pass
+    try:
+        cli_runtime.invalidate(platform)
+    except Exception:
+        pass
+
+
+def _cli_install_start(platform):
+    """一键安装共用入口：进行中 409，安装失败 502，其余返回状态快照。"""
+    try:
+        result = cli_install.request_install(platform)
+    except cli_install.InstallBusyError as exc:
+        raise HTTPException(409, str(exc))
+    except cli_install.InstallError as exc:
+        raise HTTPException(502, str(exc))
+    _reset_cli_caches(platform)
+    return result
+
+
+@app.post("/api/douyin/official/install")
+def douyin_official_install():
+    """一键安装受控 douyin-open-cli 副本（锁定的支持版本）。"""
+    return _cli_install_start("douyin")
+
+
+@app.get("/api/douyin/official/install/progress")
+def douyin_official_install_progress():
+    """受控 douyin-open-cli 安装进度（只读）。"""
+    return cli_install.progress("douyin")
+
+
+# ------------------------------------------------------------------ B站外部 CLI 发现通道
+# 社区工具 bili-tools（命令名 bit）只做只读发现：收藏夹、观看历史、稍后再看与
+# 链接解析；没有写操作，也不提供媒体直链，媒体仍由本机下载管线获取。凭据由 bit
+# 自己保存在 %APPDATA%\bit\cookies.json，本服务不读取该文件，也不代登录。
+def _bili_int_param(value, name, minimum, maximum=None):
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        number = None
+    if number is None or number < minimum or (
+            maximum is not None and number > maximum):
+        if maximum is None:
+            raise HTTPException(400, "%s 必须是 ≥%d 的整数" % (name, minimum))
+        raise HTTPException(400, "%s 必须是 %d-%d 的整数" % (
+            name, minimum, maximum))
+    return number
+
+
+@app.get("/api/bili/status")
+def bili_status():
+    """bit 安装与登录状态；未安装/未登录也返回 200 与中文指引。"""
+    return bili_tools.status(data_dir=_data_dir())
+
+
+@app.post("/api/bili/login/begin")
+def bili_login_begin():
+    """启动 bit 扫码登录：已登录返回 logged_in，否则返回二维码 data URL。"""
+    try:
+        result = bili_tools.login_begin()
+        if result.get("state") == "logged_in":
+            cli_runtime.invalidate("bili")
+        return result
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.get("/api/bili/login/complete")
+def bili_login_complete():
+    """扫码登录状态查询；适配器内部串行锁保证同一时刻只查一次。"""
+    try:
+        result = bili_tools.login_complete()
+        if result.get("state") == "logged_in":
+            cli_runtime.invalidate("bili")
+        return result
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.post("/api/bili/logout")
+def bili_logout():
+    """退出 bit 登录态；调用方需确认后再触发。"""
+    try:
+        result = bili_tools.logout()
+        cli_runtime.invalidate("bili")
+        return result
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.post("/api/bili/install")
+def bili_install():
+    """一键安装受控 bit 副本（锁定的支持版本）。"""
+    return _cli_install_start("bili")
+
+
+@app.get("/api/bili/install/progress")
+def bili_install_progress():
+    """受控 bit 安装进度（只读）。"""
+    return cli_install.progress("bili")
+
+
+@app.get("/api/bili/folders")
+def bili_folders():
+    """收藏夹列表；只读发现，不创建任务。"""
+    try:
+        return bili_tools.folders()
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.AuthRequiredError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.get("/api/bili/fav")
+def bili_fav(media_id: str = "", page: str = "1"):
+    """收藏夹内容；page 从 1 起。"""
+    media_id = (media_id or "").strip()
+    if not media_id:
+        raise HTTPException(400, "media_id 不能为空")
+    page_value = _bili_int_param(page, "page", 1)
+    try:
+        return bili_tools.fav_contents(media_id, page=page_value)
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.AuthRequiredError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.get("/api/bili/history")
+def bili_history(limit: str = "30"):
+    """观看历史（archive 分类）；limit 范围 1-100。"""
+    limit_value = _bili_int_param(limit, "limit", 1, 100)
+    try:
+        return bili_tools.history(limit_value)
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.AuthRequiredError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.get("/api/bili/later")
+def bili_later():
+    """稍后再看列表；只读发现，不创建任务。"""
+    try:
+        return bili_tools.later()
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.AuthRequiredError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.get("/api/bili/resolve")
+def bili_resolve(text: str = ""):
+    """解析 URL/BV/b23.tv 短链为视频条目；只读，不创建任务。"""
+    text = (text or "").strip()
+    if not text:
+        raise HTTPException(400, "text 不能为空")
+    try:
+        return bili_tools.resolve(text)
+    except bili_tools.IncompatibleCliError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.AuthRequiredError as exc:
+        raise HTTPException(503, str(exc))
+    except bili_tools.BiliCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+# ------------------------------------------------------------------ 外部 CLI 异步作业
+# 每次 CLI 调用都要起子进程并初始化 SDK（实测冷启动约 10 秒）。同步端点会把
+# 等待压在前端请求上，因此新增作业端点：POST 立即返回 job_id，GET 轮询状态；
+# 同键单飞去重、成功结果按平台缓存，登录/退出时由上面的登录端点失效。
+class CliJobReq(BaseModel):
+    platform: str
+    action: str = "works"
+    source: str | None = None
+    count: int | None = None
+    max_time: int | None = None
+
+
+@app.post("/api/cli-jobs", status_code=202)
+def cli_job_create(req: CliJobReq):
+    """提交只读发现作业；非法参数 400，缓存命中直接返回 done 快照。"""
+    try:
+        return cli_runtime.submit(
+            req.platform, action=req.action, source=req.source,
+            count=req.count, max_time=req.max_time)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/cli-jobs/{job_id}")
+def cli_job_get(job_id: str):
+    """作业快照：running/done/error；未知或过期 404。"""
+    payload = cli_runtime.snapshot(job_id)
+    if payload is None:
+        raise HTTPException(404, "作业不存在或已过期")
+    return payload
 
 
 # ------------------------------------------------------------------ 停止服务

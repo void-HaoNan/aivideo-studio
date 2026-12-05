@@ -119,7 +119,7 @@ aivideo-cli api GET /api/videos/0123456789ab/cover -o D:\out\cover.jpg
 | GET | `/api/entity-overview` | `entity-overview` | 全库实体归并 |
 | GET | `/api/app/events` | `events` | 全局 SSE：心跳 + `app_shutdown` |
 | GET | `/api/settings` | `settings get` | 密钥以掩码返回 |
-| PUT | `/api/settings` | `settings set --yes` | 体 `{"values": {...}}`；清密钥用值 `"__CLEAR__"`；`setup_completed`/`privacy_accepted`/`copyright_accepted` 由向导写入，不接受通用写入；`subs_overflow` 已废止，写入按未知键返回 400 |
+| PUT | `/api/settings` | `settings set --yes` | 体 `{"values": {...}}`；字幕字号拆分为预览 `subs_font_size`（12–28，默认 15）与全屏 `subs_font_size_fullscreen`（12–48，默认 25）；清密钥用值 `"__CLEAR__"`；`setup_completed`/`privacy_accepted`/`copyright_accepted` 由向导写入，不接受通用写入；`subs_overflow` 已废止，写入按未知键返回 400 |
 | GET | `/api/providers` | `settings providers` | 总结服务商预设 |
 | GET | `/api/search-providers` | `settings search-providers` | 检索服务商清单 |
 | GET | `/api/summary-templates` | `settings templates` | 总结模板 |
@@ -130,18 +130,52 @@ aivideo-cli api GET /api/videos/0123456789ab/cover -o D:\out\cover.jpg
 | POST | `/api/settings/models` | `settings models` | 上游 `/models` 列表；不属付费门禁 |
 | POST | `/api/settings/extension-token` | `settings extension-token` | 一次性插件配对码；返回值敏感 |
 | POST | `/api/extension/pair` | —（浏览器插件） | 体 `{token, upgrade}`，一次性配对；免应用令牌 |
-| GET | `/api/douyin/official/status` | `douyin status` | 官方 CLI 安装/登录状态；只读，未安装/未登录也返回 200 与中文 `hint` |
+| GET | `/api/douyin/official/status` | `douyin status` | 官方 CLI 安装/登录状态；只读，未安装/未登录也返回 200 与中文 `hint`；含 `account_id`（open_id）、`cli_version`、`compatible`、`update_available`（读缓存） |
 | POST | `/api/douyin/official/login/begin` | `douyin login-begin` | 无请求体；已登录 `{"state":"logged_in"}`，待扫码 `{"state":"pending","qr_data_url","qr_image_path","expires_at","retry_after_seconds"}`；未安装 503，二维码读取/CLI 失败 502 |
 | GET | `/api/douyin/official/login/complete` | `douyin login-complete` | 串行查询一次；`state` 为 `logged_in`/`pending`/`expired`/`error`，`pending` 透传 `retry_after_seconds`；未安装 503，CLI 失败 502 |
 | GET | `/api/douyin/official/works` | `douyin works` | 参数 `source=own|favorites`、`count=1..30`、可选 `max_time`（上一页 `next_max_time`，单位随来源）；返回 `items`、`has_more`、`next_max_time`；未安装/未登录 503，CLI 失败 502，参数非法 400 |
+| POST | `/api/douyin/official/logout` | `douyin logout --yes` | 调用官方 CLI 退出并清除本机凭据；破坏会话，CLI 侧需 `--yes`（缺时退出码 5 且零请求）；返回 `{"ok": true}`，未安装 503，CLI 失败 502 |
+| GET | `/api/bili/status` | `bili status` | 外部工具 bit 安装/登录状态；只读，未安装/未登录也返回 200 与中文 `hint`（含 winget 安装与 `bit auth login` 指引）；含 `account_id`（uid）、`cli_version`、`compatible`、`update_available`（读缓存） |
+| GET | `/api/bili/folders` | `bili folders` | 收藏夹列表；返回 `items[]`（`media_id`、`title`、`count`）；未安装/未登录 503，CLI 失败 502 |
+| GET | `/api/bili/fav` | `bili fav` | 参数 `media_id`（必填）、`page=1..`（默认 1）；返回 `media_id`、`page`、`items[]`、`has_more`、`next_page`；未安装/未登录 503，CLI 失败 502，参数非法 400 |
+| GET | `/api/bili/history` | `bili history` | 参数 `limit=1..100`（默认 30）；返回 `items[]`、`limit`、`has_more`、`next_page`；未安装/未登录 503，CLI 失败 502，参数非法 400 |
+| GET | `/api/bili/later` | `bili later` | 稍后再看列表；返回 `items[]`；未安装/未登录 503，CLI 失败 502 |
+| GET | `/api/bili/resolve` | `bili resolve` | 参数 `text`（URL、BV 号或 b23.tv 短链，必填）；返回 `{"item": {...}}`；未安装/未登录 503，CLI 失败 502，参数非法 400 |
+| POST | `/api/bili/login/begin` | —（前端调用） | 启动 `bit auth login` 后台子进程并返回二维码；与抖音同形：`{"state":"logged_in"}` 或 `{"state":"pending","qr_data_url","expires_at","retry_after_seconds"}`；未安装 503 |
+| GET | `/api/bili/login/complete` | —（前端调用） | 串行查询登录结果；`state` 为 `logged_in`/`pending`/`expired`/`error`，附 `detail` 与 `retry_after_seconds`；未安装 503 |
+| POST | `/api/bili/logout` | `bili logout --yes` | 调用 `bit auth logout` 清除本机凭据；破坏会话，CLI 侧需 `--yes`；返回 `{"ok": true}`，未安装 503，CLI 失败 502 |
+| POST | `/api/douyin/official/install` | —（前端一键安装） | 安装/更新抖音受控副本到锁定版本；返回 `{"state":"installing|installed","version":"1.0.12"}`；进行中 409；需 `X-App-Token` |
+| GET | `/api/douyin/official/install/progress` | —（前端轮询） | `{"state":"idle|downloading|installing|done|error","version","downloaded_bytes","total_bytes","error"}`；`total_bytes` 未知时为 `null` |
+| POST | `/api/bili/install` | —（前端一键安装） | 安装/更新 B站受控副本到锁定版本；返回同上，`version` 为 `1.0.4`；进行中 409 |
+| GET | `/api/bili/install/progress` | —（前端轮询） | 返回同上的安装进度结构 |
+| GET | `/api/system/cli-updates` | `system cli-updates` | 只读返回 `checked_at` 与两平台 `installed`、`version`、`latest`、`update_available`、`compatible`、`install_url`，以及 `supported_version`、`managed_version`（无受控副本为 `null`）、`install_in_progress`；启动时异步检查并缓存 |
 
 抖音官方通道（`/api/douyin/official/*`）只读发现，不创建任务、不需要合规门禁：
 官方 CLI 没有媒体直链或下载能力，取到作品 ID 与分享 URL 后媒体仍走本机 Edge 管线。
+`POST /api/douyin/official/install` 与 `GET /api/douyin/official/install/progress`
+只写入 `%LOCALAPPDATA%\AIVideoStudio\external-cli\douyin-open-cli` 的受控副本，
+下载必须通过 SHA256 校验，缺校验和或不匹配即失败关闭；不覆盖用户自装副本。
 
 扫码登录按 `login/begin` → 展示二维码 → 串行轮询 `login/complete` 的顺序执行；
 `qr_image_path` 是官方 CLI 返回的本地文件原样路径，供 Agent 转告用户扫码，
 不要把它当媒体地址或写入日志。`login/complete` 由后端加锁，保证同一时刻只查一次
 pending，避免并发轮询同一授权。
+
+### B站外部 CLI 发现通道
+
+`/api/bili/*` 只读调用用户自行安装并登录的社区工具 bili-tools（命令名 `bit`），
+不提供写操作，也不下载媒体；拿到 `url` 后仍用 `videos add` 导入。凭据由 bit 自己
+保存在 `%APPDATA%\bit\cookies.json`，服务端不读取该文件。登录/切换账号由应用前端调用
+`POST /api/bili/login/begin` 与 `GET /api/bili/login/complete`，扫码必须由用户本人完成；
+`POST /api/bili/logout` 只清除本机凭据，不代用户重新登录。
+
+- 列表与条目字段是容错解析：列表探测 `data.items`/`data.list`/`data.medias` 等常见键，
+  视频条目探测 `bvid`/`bv_id`、`title`/`name`、`author`/`owner.name`、`duration`/`length`、
+  `cover`/`pic`、`pubdate`/`ctime`，缺失字段容忍；`bit fav show` 分页按 `--page N` 传参。
+- 错误：未安装 503（`hint` 含 `winget install QwerProg.bili-tools`），未登录 503
+  （`hint` 含 `bit auth login`），`bit` 调用失败 502，`media_id`/`page`/`limit`/`text`
+  非法 400；`/api/bili/status` 始终返回 200，以 `hint` 说明状态。
+- 字段假设待用户安装 bit 后按真实输出联调校准。
 
 ### 字幕翻译作业快照
 

@@ -22,6 +22,7 @@ for path in (ROOT, os.path.join(ROOT, "app")):
         sys.path.insert(0, path)
 
 import db
+import cli_versions
 import douyin_official
 import main
 
@@ -101,6 +102,59 @@ FAVORITES_PAYLOAD = {
     },
 }
 
+# 真实收藏夹包络：user favorites 的列表字段是 ``Items``（不是 video list 的
+# ``AwemeList``）；条目里的 ``RelatedUserInfo.BaseInfo.Nickname`` 是作者昵称，
+# 收藏夹里的昵称不能当成当前登录账号。
+FAVORITES_ITEMS_PAYLOAD = {
+    "err_no": 0,
+    "err_msg": "",
+    "log_id": "20261205120100ITEMS1",
+    "data": {
+        "Cursor": 1700000000000000000,
+        "HasMore": True,
+        "ItemIds": [7400000000000000001],
+        "Items": [
+            {
+                "ItemInfo": {
+                    "BaseInfo": {
+                        "Id": 7400000000000000001,
+                        "ItemTitle": "收藏作品A",
+                        "CreateTime": 1690000400,
+                    },
+                    "ShareInfo": {
+                        "Url": "https://www.douyin.com/video/"
+                               "7400000000000000001",
+                    },
+                },
+                "RelatedUserInfo": {
+                    "BaseInfo": {"Nickname": "收藏作者甲"},
+                },
+            },
+        ],
+        "AwemeList": VIDEO_LIST_PAYLOAD["data"]["AwemeList"][:1],
+    },
+}
+
+# 自有作品包络：首个非空 RelatedUserInfo.BaseInfo.Nickname 即本人昵称。
+NICKNAME_VIDEO_LIST_PAYLOAD = {
+    "err_no": 0,
+    "err_msg": "",
+    "data": {
+        "Cursor": 1700000000000,
+        "HasMore": False,
+        "AwemeList": [
+            {"ItemInfo": {"BaseInfo": {"Id": 7300000000000000001,
+                                       "ItemTitle": "我的作品",
+                                       "CreateTime": 1690000000}},
+             "RelatedUserInfo": {"BaseInfo": {"Nickname": "创作者甲"}}},
+            {"ItemInfo": {"BaseInfo": {"Id": 7300000000000000002,
+                                       "ItemTitle": "第二条",
+                                       "CreateTime": 1690000100}},
+             "RelatedUserInfo": {"BaseInfo": {"Nickname": "另一个昵称"}}},
+        ],
+    },
+}
+
 AUTH_OK_PAYLOAD = {
     "logged_in": True,
     "credential_status": "valid",
@@ -150,12 +204,14 @@ def _login_runner(proc=None, error=None):
 class FakeRunner:
     """可注入 runner：argv[1:] 决定返回哪份预置响应。"""
 
-    def __init__(self, version=None, auth=None, business=None, error=None):
+    def __init__(self, version=None, auth=None, business=None, error=None,
+                 logout=None):
         self.version = version if version is not None else _proc(
             {"ok": True, "data": {"version": "1.0.12"}})
         self.auth = auth
         self.business = business
         self.error = error
+        self.logout = logout
         self.calls = []
 
     def __call__(self, argv, timeout=30):
@@ -167,6 +223,8 @@ class FakeRunner:
             return self.version
         if tail == ["auth", "status"]:
             return self.auth
+        if tail[:2] == ["auth", "logout"]:
+            return self.logout
         if callable(self.business):
             return self.business(argv, timeout)
         return self.business
@@ -174,9 +232,47 @@ class FakeRunner:
 
 class CliPathTests(unittest.TestCase):
     def test_which_hit_wins(self):
-        self.assertEqual(
-            douyin_official.cli_path(which=lambda name: r"C:\bin\douyin-open-cli.exe"),
-            r"C:\bin\douyin-open-cli.exe")
+        with tempfile.TemporaryDirectory(prefix="douyin-cli-") as temp:
+            self.assertEqual(
+                douyin_official.cli_path(
+                    env={"LOCALAPPDATA": temp},
+                    which=lambda name: r"C:\bin\douyin-open-cli.exe"),
+                r"C:\bin\douyin-open-cli.exe")
+
+    def test_managed_copy_wins_over_path_and_default_location(self):
+        with tempfile.TemporaryDirectory(prefix="douyin-cli-") as temp:
+            managed = os.path.join(temp, "AIVideoStudio", "external-cli",
+                                   "douyin-open-cli", "douyin-open-cli.exe")
+            os.makedirs(os.path.dirname(managed))
+            with open(managed, "wb") as file:
+                file.write(b"stub")
+            self.assertEqual(
+                douyin_official.cli_path(
+                    env={"LOCALAPPDATA": temp},
+                    which=lambda name: r"C:\bin\douyin-open-cli.exe"),
+                managed)
+
+    def test_env_override_wins_over_managed_copy(self):
+        with tempfile.TemporaryDirectory(prefix="douyin-cli-") as temp:
+            managed = os.path.join(temp, "AIVideoStudio", "external-cli",
+                                   "douyin-open-cli", "douyin-open-cli.exe")
+            os.makedirs(os.path.dirname(managed))
+            with open(managed, "wb") as file:
+                file.write(b"stub")
+            self.assertEqual(
+                douyin_official.cli_path(
+                    env={"LOCALAPPDATA": temp,
+                         "AIVIDEO_DOUYIN_CLI": r"C:\tools\douyin-open-cli.exe"},
+                    which=lambda name: r"C:\bin\douyin-open-cli.exe"),
+                r"C:\tools\douyin-open-cli.exe")
+
+    def test_managed_copy_missing_falls_back_to_path(self):
+        with tempfile.TemporaryDirectory(prefix="douyin-cli-") as temp:
+            self.assertEqual(
+                douyin_official.cli_path(
+                    env={"LOCALAPPDATA": temp},
+                    which=lambda name: r"C:\bin\douyin-open-cli.exe"),
+                r"C:\bin\douyin-open-cli.exe")
 
     def test_localappdata_default_install_location(self):
         with tempfile.TemporaryDirectory(prefix="douyin-cli-") as temp:
@@ -354,6 +450,142 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(data["logged_in"])
         self.assertIn("手动粘贴链接", data["hint"])
 
+    def test_status_exposes_account_id_and_version_fields(self):
+        runner = FakeRunner(
+            version={"returncode": 0, "stdout": "douyin-open-cli 1.0.12\n",
+                     "stderr": ""},
+            auth=_proc(_envelope({
+                "logged_in": True,
+                "credential_status": "valid",
+                "open_id": "open-123",
+                "missing_scopes": [],
+            })))
+        data = douyin_official.status(runner=runner, path="cli-status")
+        self.assertEqual(data["account_id"], "open-123")
+        self.assertEqual(data["display_account"],
+                         "已授权账号（OpenID open-123）")
+        self.assertEqual(data["cli_version"], "1.0.12")
+        self.assertTrue(data["compatible"])
+        self.assertFalse(data["update_available"])
+
+    def test_status_display_account_masks_long_open_id(self):
+        runner = FakeRunner(auth=_proc(_envelope({
+            "logged_in": True,
+            "credential_status": "valid",
+            "open_id": "_000fyjVabcdefghij8EK",
+            "missing_scopes": [],
+        })))
+        data = douyin_official.status(runner=runner, path="cli-mask")
+        self.assertEqual(data["account_id"], "_000fyjVabcdefghij8EK")
+        self.assertEqual(data["display_account"],
+                         "已授权账号（OpenID _000fyjV…j8EK）")
+
+    def test_status_display_account_is_none_when_logged_out(self):
+        runner = FakeRunner(auth=_proc(_envelope({"logged_in": False})))
+        data = douyin_official.status(runner=runner, path="cli-logged-out")
+        self.assertIsNone(data["account_id"])
+        self.assertIsNone(data["display_account"])
+
+    def test_status_reads_managed_copy_after_one_click_install(self):
+        with tempfile.TemporaryDirectory(prefix="douyin-managed-") as temp:
+            managed = os.path.join(temp, "AIVideoStudio", "external-cli",
+                                   "douyin-open-cli", "douyin-open-cli.exe")
+            os.makedirs(os.path.dirname(managed))
+            with open(managed, "wb") as file:
+                file.write(b"stub")
+            runner = FakeRunner(
+                version={"returncode": 0,
+                         "stdout": "douyin-open-cli 1.0.12\n", "stderr": ""},
+                auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": temp}):
+                data = douyin_official.status(runner=runner)
+        self.assertTrue(data["installed"])
+        self.assertEqual(data["cli_version"], "1.0.12")
+        self.assertEqual(runner.calls[0]["argv"][0], managed)
+
+    def test_status_reads_update_available_from_cache(self):
+        temp = tempfile.TemporaryDirectory(prefix="douyin-version-cache-")
+        self.addCleanup(temp.cleanup)
+        cli_versions.write_cache(temp.name, cli_versions.build_payload(
+            {"douyin": "1.0.12", "bili": "1.0.4"},
+            {"douyin": "1.0.13", "bili": "1.0.4"}, now=1700000000))
+        runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        data = douyin_official.status(runner=runner, path="cli",
+                                      data_dir=temp.name)
+        self.assertTrue(data["update_available"])
+
+    def test_major_version_out_of_range_degrades_but_status_stays_ok(self):
+        runner = FakeRunner(
+            version={"returncode": 0, "stdout": "douyin-open-cli 2.0.0\n",
+                     "stderr": ""},
+            auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        data = douyin_official.status(runner=runner, path="cli-v2")
+        self.assertEqual(data["cli_version"], "2.0.0")
+        self.assertFalse(data["compatible"])
+        self.assertIn("Edge", data["hint"])
+
+        business = FakeRunner(
+            version={"returncode": 0, "stdout": "douyin-open-cli 2.0.0\n",
+                     "stderr": ""},
+            business=_proc(_envelope(VIDEO_LIST_PAYLOAD)))
+        with self.assertRaises(douyin_official.IncompatibleCliError) as caught:
+            douyin_official.list_works("own", 3, runner=business,
+                                       path="cli-v2")
+        message = str(caught.exception)
+        self.assertIn("大版本不兼容", message)
+        self.assertIn("手动粘贴链接导入不受影响", message)
+
+    def test_incompatible_blocks_login_begin(self):
+        runner = FakeRunner(
+            version={"returncode": 0, "stdout": "douyin-open-cli 2.0.0\n",
+                     "stderr": ""},
+            auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        douyin_official.status(runner=runner, path="cli-v3")
+        with self.assertRaises(douyin_official.IncompatibleCliError):
+            douyin_official.login_begin(runner=runner, path="cli-v3")
+
+    def test_known_incompatible_is_rechecked_with_current_runner(self):
+        old = FakeRunner(
+            version={"returncode": 0, "stdout": "douyin-open-cli 2.0.0\n",
+                     "stderr": ""},
+            auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        douyin_official.status(runner=old, path="cli-recheck")
+        current = FakeRunner(business=_proc(_envelope(VIDEO_LIST_PAYLOAD)))
+        result = douyin_official.list_works("own", 3, runner=current,
+                                            path="cli-recheck",
+                                            now_ms=1700000000000)
+        self.assertEqual(result["items"][0]["item_id"],
+                         "7300000000000000001")
+        self.assertEqual(current.calls[0]["argv"],
+                         ["cli-recheck", "--version"])
+
+
+class LogoutTests(unittest.TestCase):
+    def test_logout_calls_auth_logout_and_returns_ok(self):
+        runner = FakeRunner(logout=_proc(_envelope({"logged_out": True})))
+        self.assertEqual(
+            douyin_official.logout(runner=runner, path="cli"), {"ok": True})
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["cli", "auth", "logout"])
+
+    def test_logout_when_already_logged_out_still_ok(self):
+        runner = FakeRunner(logout=_proc(_envelope(
+            AUTH_REQUIRED_PAYLOAD, ok=False,
+            error={"code": "AUTH_REQUIRED"})))
+        self.assertEqual(
+            douyin_official.logout(runner=runner, path="cli"), {"ok": True})
+
+    def test_logout_not_installed_raises(self):
+        with self.assertRaises(douyin_official.NotInstalledError):
+            douyin_official.logout(path="")
+
+    def test_logout_cli_failure_is_reported(self):
+        runner = FakeRunner(logout=_proc(_envelope(
+            {"err_no": 500, "err_msg": "server error"}, ok=False,
+            error={"code": "SERVER_ERROR", "message": "server error"})))
+        with self.assertRaises(douyin_official.CliCallError):
+            douyin_official.logout(runner=runner, path="cli")
+
 
 class ListWorksTests(unittest.TestCase):
     def _works(self, payload, source="own", count=3, now_ms=1700000000000):
@@ -394,6 +626,48 @@ class ListWorksTests(unittest.TestCase):
         self.assertEqual(runner.calls[0]["argv"],
                          ["cli", "user", "favorites", "--count", "1",
                           "--max-time", "1700000000000000"])
+
+    def test_favorites_items_envelope_is_recognized(self):
+        result, runner = self._works(FAVORITES_ITEMS_PAYLOAD,
+                                     source="favorites", count=5)
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["items"][0]["item_id"],
+                         "7400000000000000001")
+        self.assertEqual(result["items"][0]["title"], "收藏作品A")
+        self.assertEqual(result["items"][0]["url"],
+                         "https://www.douyin.com/video/7400000000000000001")
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["next_max_time"], 1700000000000000000)
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["cli", "user", "favorites", "--count", "5",
+                          "--max-time", "1700000000000000"])
+
+    def test_items_takes_precedence_over_awemelist(self):
+        payload = dict(FAVORITES_ITEMS_PAYLOAD)
+        payload["data"] = dict(FAVORITES_ITEMS_PAYLOAD["data"])
+        payload["data"]["AwemeList"] = [
+            {"ItemInfo": {"BaseInfo": {"Id": 7300000000000000001}}}]
+        result, _ = self._works(payload, source="favorites", count=5)
+        self.assertEqual([item["item_id"] for item in result["items"]],
+                         ["7400000000000000001"])
+
+    def test_own_works_nickname_is_extracted(self):
+        sdk = douyin_official
+        sdk.forget_nickname("cli")
+        self.addCleanup(sdk.forget_nickname, "cli")
+        result, _ = self._works(NICKNAME_VIDEO_LIST_PAYLOAD)
+        self.assertEqual(result.get("account_nickname"), "创作者甲")
+        self.assertEqual(sdk.known_nickname("cli"), "创作者甲")
+
+    def test_favorites_nickname_is_not_taken_as_own_account(self):
+        sdk = douyin_official
+        sdk.forget_nickname("cli-fav-nick")
+        runner = FakeRunner(business=_proc(_envelope(FAVORITES_ITEMS_PAYLOAD)))
+        result = douyin_official.list_works("favorites", 5, runner=runner,
+                                            path="cli-fav-nick",
+                                            now_ms=1700000000000)
+        self.assertNotIn("account_nickname", result)
+        self.assertIsNone(sdk.known_nickname("cli-fav-nick"))
 
     def test_explicit_max_time_is_passed_through_in_native_unit(self):
         runner = FakeRunner(business=_proc(_envelope(VIDEO_LIST_PAYLOAD)))
@@ -454,6 +728,178 @@ class ListWorksTests(unittest.TestCase):
     def test_not_installed_before_running(self):
         with self.assertRaises(douyin_official.NotInstalledError):
             douyin_official.list_works("own", 5, path="")
+
+
+class DisplayAccountTests(unittest.TestCase):
+    def test_nickname_takes_precedence(self):
+        self.assertEqual(
+            douyin_official.display_account("open-1", "创作者甲"),
+            "已授权账号（昵称：创作者甲）")
+
+    def test_fallback_keeps_masked_open_id(self):
+        self.assertEqual(
+            douyin_official.display_account("open-1"),
+            "已授权账号（OpenID open-1）")
+        self.assertEqual(douyin_official.display_account(""), None)
+
+
+class StatusNicknameTests(unittest.TestCase):
+    def setUp(self):
+        douyin_official.reset_status_cache()
+        self.addCleanup(douyin_official.reset_status_cache)
+        self.addCleanup(douyin_official.forget_nickname, "cli-nick-status")
+
+    def test_status_uses_remembered_nickname(self):
+        douyin_official.remember_nickname("创作者甲", "cli-nick-status")
+        runner = FakeRunner(auth=_proc(_envelope({
+            "logged_in": True, "open_id": "open-1", "missing_scopes": []})))
+        data = douyin_official.status(runner=runner, path="cli-nick-status")
+        self.assertEqual(data["account_id"], "open-1")
+        self.assertEqual(data["nickname"], "创作者甲")
+        self.assertEqual(data["display_account"],
+                         "已授权账号（昵称：创作者甲）")
+
+    def test_status_reads_nickname_from_auth_payload(self):
+        runner = FakeRunner(auth=_proc(_envelope({
+            "logged_in": True, "open_id": "open-2",
+            "nickname": "账号昵称", "missing_scopes": []})))
+        data = douyin_official.status(runner=runner, path="cli-nick-auth")
+        self.assertEqual(data["nickname"], "账号昵称")
+        self.assertEqual(data["display_account"],
+                         "已授权账号（昵称：账号昵称）")
+
+
+class ProbeCliTests(unittest.TestCase):
+    def setUp(self):
+        douyin_official.reset_probe_cache()
+        self.addCleanup(douyin_official.reset_probe_cache)
+
+    def test_ready_version_is_cached_per_process(self):
+        runner = FakeRunner()
+        with mock.patch.object(douyin_official, "default_runner", runner):
+            first = douyin_official.probe_cli("cli-probe")
+            second = douyin_official.probe_cli("cli-probe")
+        self.assertEqual(first, {"state": "ready", "version": "1.0.12"})
+        self.assertEqual(second, first)
+        self.assertEqual([call["argv"] for call in runner.calls],
+                         [["cli-probe", "--version"]])
+
+    def test_timeout_is_checking_not_missing(self):
+        error = subprocess.TimeoutExpired(["cli-timeout"], 5)
+        with mock.patch.object(douyin_official, "default_runner",
+                               side_effect=error):
+            result = douyin_official.probe_cli("cli-timeout")
+        self.assertEqual(result["state"], "checking")
+        self.assertIsNone(result["version"])
+
+    def test_locked_file_is_checking(self):
+        with mock.patch.object(douyin_official, "default_runner",
+                               side_effect=OSError("file in use")):
+            result = douyin_official.probe_cli("cli-locked")
+        self.assertEqual(result["state"], "checking")
+
+    def test_missing_executable(self):
+        with mock.patch.object(douyin_official, "default_runner",
+                               side_effect=FileNotFoundError("missing")):
+            result = douyin_official.probe_cli("cli-missing")
+        self.assertEqual(result, {"state": "missing", "version": None})
+
+    def test_nonzero_version_flag_still_ready(self):
+        runner = FakeRunner(version={"returncode": 1, "stdout": "",
+                                     "stderr": "unknown flag"})
+        result = douyin_official.probe_cli("cli-nonzero", runner=runner)
+        self.assertEqual(result, {"state": "ready", "version": None})
+
+    def test_injected_runner_bypasses_cache(self):
+        runner = FakeRunner()
+        douyin_official.probe_cli("cli-injected", runner=runner)
+        douyin_official.probe_cli("cli-injected", runner=runner)
+        self.assertEqual(len(runner.calls), 2,
+                         "注入 runner 时必须每次真实探测，避免测试间串味")
+
+
+class StatusCheckingTests(unittest.TestCase):
+    def setUp(self):
+        douyin_official.reset_probe_cache()
+        douyin_official.reset_status_cache()
+        self.addCleanup(douyin_official.reset_probe_cache)
+        self.addCleanup(douyin_official.reset_status_cache)
+        self.temp = tempfile.TemporaryDirectory(prefix="douyin-checking-")
+        self.addCleanup(self.temp.cleanup)
+
+    def test_probe_transient_failure_is_checking(self):
+        error = subprocess.TimeoutExpired(["cli-transient"], 5)
+        with mock.patch.object(douyin_official, "default_runner",
+                               side_effect=error) as runner:
+            data = douyin_official.status(path="cli-transient",
+                                          data_dir=self.temp.name)
+        self.assertTrue(data["installed"])
+        self.assertTrue(data["checking"])
+        self.assertFalse(data["logged_in"])
+        self.assertIn("检查", data["hint"])
+        self.assertEqual(runner.call_count, 1,
+                         "检查中不应继续执行 auth status")
+
+    def test_managed_replacement_is_checking_not_missing(self):
+        with mock.patch.object(douyin_official.cli_install,
+                               "install_in_progress", return_value=True):
+            data = douyin_official.status(path="", data_dir=self.temp.name)
+        self.assertFalse(data["installed"])
+        self.assertTrue(data["checking"])
+        self.assertIn("正在", data["hint"])
+        self.assertNotEqual(data["hint"], douyin_official.INSTALL_HINT)
+
+    def test_install_progress_state_fallback(self):
+        with mock.patch.object(douyin_official.cli_install,
+                               "install_in_progress", return_value=False), \
+                mock.patch.object(douyin_official.cli_install, "progress",
+                                  return_value={"state": "installing"}):
+            data = douyin_official.status(path="", data_dir=self.temp.name)
+        self.assertTrue(data["checking"])
+
+    def test_idle_missing_still_reports_not_installed(self):
+        with mock.patch.object(douyin_official.cli_install,
+                               "install_in_progress", return_value=False), \
+                mock.patch.object(douyin_official.cli_install, "progress",
+                                  return_value={"state": "idle"}):
+            data = douyin_official.status(path="", data_dir=self.temp.name)
+        self.assertFalse(data["installed"])
+        self.assertFalse(data["checking"])
+        self.assertEqual(data["hint"], douyin_official.INSTALL_HINT)
+
+
+class StatusCacheTests(unittest.TestCase):
+    def setUp(self):
+        douyin_official.reset_status_cache()
+        douyin_official.reset_probe_cache()
+        self.addCleanup(douyin_official.reset_status_cache)
+        self.addCleanup(douyin_official.reset_probe_cache)
+        self.temp = tempfile.TemporaryDirectory(prefix="douyin-status-cache-")
+        self.addCleanup(self.temp.cleanup)
+
+    def _status(self, path):
+        return douyin_official.status(path=path, data_dir=self.temp.name)
+
+    def test_second_call_is_served_from_cache(self):
+        runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        with mock.patch.object(douyin_official, "default_runner", runner):
+            first = self._status("cli-status-cache")
+            second = self._status("cli-status-cache")
+        self.assertFalse(first["from_cache"])
+        self.assertTrue(second["from_cache"])
+        self.assertEqual(second["logged_in"], True)
+        self.assertEqual([call["argv"] for call in runner.calls],
+                         [["cli-status-cache", "--version"],
+                          ["cli-status-cache", "auth", "status"]])
+
+    def test_logout_invalidates_status_cache(self):
+        runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)),
+                            logout=_proc(_envelope({"logged_out": True})))
+        with mock.patch.object(douyin_official, "default_runner", runner):
+            self._status("cli-status-logout")
+            douyin_official.logout(path="cli-status-logout")
+            after = self._status("cli-status-logout")
+        self.assertFalse(after["from_cache"])
 
 
 class LoginBeginTests(unittest.TestCase):
@@ -663,10 +1109,14 @@ class OfficialStatusEndpointTests(_ApiBase):
             status, payload = self._get("/api/douyin/official/status")
         self.assertEqual(status, 200)
         self.assertEqual(payload, expected)
-        called.assert_called_once_with()
+        called.assert_called_once_with(data_dir=main._data_dir())
 
 
 class OfficialWorksEndpointTests(_ApiBase):
+    def setUp(self):
+        super().setUp()
+        main._douyin_works_cache_clear()
+
     def test_requires_app_token(self):
         status, _ = self._get("/api/douyin/official/works", authorized=False)
         self.assertEqual(status, 403)
@@ -681,7 +1131,7 @@ class OfficialWorksEndpointTests(_ApiBase):
             status, payload = self._get("/api/douyin/official/works",
                                         b"source=favorites&count=5")
         self.assertEqual(status, 200)
-        self.assertEqual(payload, expected)
+        self.assertEqual(payload, dict(expected, from_cache=False))
         called.assert_called_once_with("favorites", 5, max_time=None)
 
     def test_defaults_to_own_and_ten(self):
@@ -701,9 +1151,155 @@ class OfficialWorksEndpointTests(_ApiBase):
                 "/api/douyin/official/works",
                 b"source=own&count=10&max_time=1700000000123")
         self.assertEqual(status, 200)
-        self.assertEqual(payload, expected)
+        self.assertEqual(payload, dict(expected, from_cache=False))
         called.assert_called_once_with("own", 10,
                                        max_time=1700000000123)
+
+    def test_cache_hit_skips_cli_and_marks_from_cache(self):
+        expected = {"items": [{"item_id": "1", "title": "标题",
+                               "url": "https://www.douyin.com/video/1",
+                               "create_time": 1690000000}],
+                    "has_more": False}
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=expected) as called:
+            first_status, first = self._get(
+                "/api/douyin/official/works", b"source=own&count=30")
+            second_status, second = self._get(
+                "/api/douyin/official/works", b"source=own&count=30")
+        self.assertEqual(first_status, 200)
+        self.assertEqual(second_status, 200)
+        self.assertFalse(first["from_cache"])
+        self.assertTrue(second["from_cache"])
+        self.assertEqual(second["items"], expected["items"])
+        called.assert_called_once_with("own", 30, max_time=None)
+
+    def test_cache_expires_and_refetches(self):
+        expected = {"items": [], "has_more": False}
+        with mock.patch.object(main, "_DOUYIN_WORKS_TTL_SECONDS", 0.01), \
+                mock.patch.object(douyin_official, "list_works",
+                                  return_value=expected) as called:
+            _, first = self._get(
+                "/api/douyin/official/works", b"source=own&count=30")
+            time.sleep(0.03)
+            _, second = self._get(
+                "/api/douyin/official/works", b"source=own&count=30")
+        self.assertFalse(first["from_cache"])
+        self.assertFalse(second["from_cache"])
+        self.assertEqual(called.call_count, 2)
+
+    def test_same_key_single_flight(self):
+        payload = {"items": [], "has_more": False}
+        entered = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def slow_list_works(*args, **kwargs):
+            calls.append((args, kwargs))
+            entered.set()
+            self.assertTrue(release.wait(5), "单飞测试未能及时释放")
+            return payload
+
+        results = {}
+
+        def worker(name):
+            results[name] = main.douyin_official_works(
+                "own", "30", None)
+
+        with mock.patch.object(douyin_official, "list_works",
+                               side_effect=slow_list_works):
+            first = threading.Thread(target=worker, args=("first",))
+            second = threading.Thread(target=worker, args=("second",))
+            first.start()
+            self.assertTrue(entered.wait(5), "首个 CLI 调用未开始")
+            second.start()
+            time.sleep(0.1)
+            release.set()
+            first.join(5)
+            second.join(5)
+
+        self.assertEqual(len(calls), 1, "同键并发只允许一次 CLI 调用")
+        self.assertEqual(
+            sorted(value["from_cache"] for value in results.values()),
+            [False, True])
+
+    def test_cli_failure_is_not_cached(self):
+        error = douyin_official.CliCallError("官方 CLI 执行失败")
+        with mock.patch.object(douyin_official, "list_works",
+                               side_effect=error) as called:
+            first_status, _ = self._get("/api/douyin/official/works")
+            second_status, _ = self._get("/api/douyin/official/works")
+        self.assertEqual(first_status, 502)
+        self.assertEqual(second_status, 502)
+        self.assertEqual(called.call_count, 2, "失败结果不得写入缓存")
+
+    def test_in_flight_result_is_not_cached_after_logout_clear(self):
+        payload = {"items": [], "has_more": False}
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_list_works(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5), "在途缓存测试未能及时释放")
+            return payload
+
+        result = {}
+
+        def worker():
+            result["value"] = main.douyin_official_works(
+                "own", "30", None)
+
+        with mock.patch.object(douyin_official, "list_works",
+                               side_effect=slow_list_works):
+            thread = threading.Thread(target=worker)
+            thread.start()
+            self.assertTrue(entered.wait(5), "CLI 调用未开始")
+            main._douyin_works_cache_clear()
+            release.set()
+            thread.join(5)
+
+        self.assertFalse(result["value"]["from_cache"])
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=payload) as called:
+            _, fresh = self._get("/api/douyin/official/works",
+                                 b"source=own&count=30")
+        self.assertFalse(fresh["from_cache"],
+                         "清理后不得复用登出前启动的在途结果")
+        called.assert_called_once()
+
+    def test_logout_clears_works_cache(self):
+        payload = {"items": [], "has_more": False}
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=payload):
+            self._get("/api/douyin/official/works", b"source=own&count=30")
+            _, cached = self._get("/api/douyin/official/works",
+                                  b"source=own&count=30")
+        self.assertTrue(cached["from_cache"])
+        with mock.patch.object(douyin_official, "logout",
+                               return_value={"ok": True}):
+            status, _ = self._post("/api/douyin/official/logout")
+        self.assertEqual(status, 200)
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=payload) as called:
+            _, fresh = self._get("/api/douyin/official/works",
+                                 b"source=own&count=30")
+        self.assertFalse(fresh["from_cache"])
+        called.assert_called_once()
+
+    def test_successful_login_clears_works_cache(self):
+        payload = {"items": [], "has_more": False}
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=payload):
+            self._get("/api/douyin/official/works", b"source=own&count=30")
+        with mock.patch.object(douyin_official, "login_begin",
+                               return_value={"state": "logged_in"}):
+            status, _ = self._post("/api/douyin/official/login/begin")
+        self.assertEqual(status, 200)
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=payload) as called:
+            _, fresh = self._get("/api/douyin/official/works",
+                                 b"source=own&count=30")
+        self.assertFalse(fresh["from_cache"])
+        called.assert_called_once()
 
     def test_invalid_max_time_is_400_without_cli_call(self):
         for value in (b"abc", b"-1", b"1.5", b""):
@@ -875,6 +1471,58 @@ class OfficialLoginEndpointTests(_ApiBase):
         self.assertEqual([status for status, _ in results], [200, 200])
         self.assertEqual(state["calls"], 2)
         self.assertEqual(state["max_active"], 1)
+
+
+class OfficialLogoutEndpointTests(_ApiBase):
+    def test_requires_app_token(self):
+        status, _ = self._post("/api/douyin/official/logout",
+                               authorized=False)
+        self.assertEqual(status, 403)
+
+    def test_returns_ok(self):
+        with mock.patch.object(douyin_official, "logout",
+                               return_value={"ok": True}) as called:
+            status, payload = self._post("/api/douyin/official/logout")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True})
+        called.assert_called_once_with()
+
+    def test_not_installed_is_503(self):
+        with mock.patch.object(
+                douyin_official, "logout",
+                side_effect=douyin_official.NotInstalledError("请先安装")):
+            status, payload = self._post("/api/douyin/official/logout")
+        self.assertEqual(status, 503)
+        self.assertIn("安装", payload["detail"])
+
+    def test_cli_failure_is_502(self):
+        with mock.patch.object(
+                douyin_official, "logout",
+                side_effect=douyin_official.CliCallError("退出失败")):
+            status, payload = self._post("/api/douyin/official/logout")
+        self.assertEqual(status, 502)
+        self.assertIn("退出失败", payload["detail"])
+
+
+class OfficialIncompatibleEndpointTests(_ApiBase):
+    def test_channel_endpoints_return_503_with_chinese_hint(self):
+        cases = (
+            ("GET", "/api/douyin/official/works", douyin_official.list_works),
+            ("POST", "/api/douyin/official/login/begin",
+             douyin_official.login_begin),
+            ("GET", "/api/douyin/official/login/complete",
+             douyin_official.login_complete),
+        )
+        for method, path, target in cases:
+            with self.subTest(path=path):
+                with mock.patch.object(
+                        douyin_official, target.__name__,
+                        side_effect=douyin_official.IncompatibleCliError(
+                            douyin_official.INCOMPATIBLE_HINT)):
+                    status, payload = self._request(method, path)
+                self.assertEqual(status, 503)
+                self.assertIn("大版本不兼容", payload["detail"])
+                self.assertIn("手动粘贴链接导入不受影响", payload["detail"])
 
 
 if __name__ == "__main__":

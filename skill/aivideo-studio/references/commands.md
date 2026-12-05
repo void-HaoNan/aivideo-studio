@@ -37,7 +37,7 @@ aivideo-cli --version
 
 | 旗标 / 退出码 | 适用命令 | 语义 |
 | --- | --- | --- |
-| `--yes` | `videos add`、`videos batch`、`upload`、`videos delete`、`videos reprocess`、`videos continue`、`videos qa clear`（别名 `videos clear`）、`videos speaker clear`、`storage cleanup`、`settings set`、`terms set`、`terms add`、`models download`、`models local-download`、`stop`、`skill-install`（仅覆盖内容不同的目标时） | 确认执行破坏性或写入型操作；`add`/`batch`/`upload` 不加时走 dry-run（退出码 0），其余不加时退出码 5 |
+| `--yes` | `videos add`、`videos batch`、`upload`、`videos delete`、`videos reprocess`、`videos continue`、`videos qa clear`（别名 `videos clear`）、`videos speaker clear`、`storage cleanup`、`settings set`、`terms set`、`terms add`、`models download`、`models local-download`、`stop`、`skill-install`（仅覆盖内容不同的目标时）、`douyin logout`、`bili logout` | 确认执行破坏性或写入型操作；`add`/`batch`/`upload` 不加时走 dry-run（退出码 0），其余不加时退出码 5 |
 | `--yes-cost` | `videos summarize`、`videos qa ask`（别名 `videos ask`）、`videos translate run`、`videos entity-links refresh`、`settings test`、`settings test-search`、`settings test-asr`、`settings test-vision` | 确认会真实调用云端/搜索服务、可能计费；缺少时退出码 5 |
 | 退出码 `4` | `videos add`、`videos continue`、`videos batch` | 命中 `awaiting_confirm`（超长视频）；stderr 带 `task_id`/`task_ids`，人工确认后执行 `videos continue <vid> --yes` |
 | 退出码 `5` | 非 dry-run 的 `--yes`/`--yes-cost` 命令 | 缺少 `--yes` 或 `--yes-cost`；仅这些破坏性/付费门禁零请求 |
@@ -49,6 +49,13 @@ aivideo-cli --version
 - 退出码 4 的复查：`videos add` / `videos continue` 在响应状态不明确时会再查 timeline；`videos batch` 同步模式会再查任务列表。长视频也可能在异步下载后才进入 `awaiting_confirm`，需 `watch` / `get` 观察。
 - `settings models`、`videos ocr`、`setup-wizard accept` 不在门禁内：`settings models` 只列上游模型，`videos ocr` 改全局 OCR 开关，`setup-wizard accept` 是用户声明动作。
 - `douyin login-begin`、`douyin login-complete`、`douyin status`、`douyin works` 不在门禁内：都是只读授权/发现调用，不创建任务、不下载媒体。
+- `douyin logout`、`bili logout` 属破坏会话，必须 `--yes`：清除外部 CLI 的本机登录凭据，
+  之后需要用户本人重新扫码/登录，agent 不得代登录。
+- `bili status`、`bili folders`、`bili fav`、`bili history`、`bili later`、`bili resolve` 不在门禁内：
+  只读调用外部工具 `bit`，不创建任务、不下载媒体，也不提供任何写操作。
+- `system cli-updates` 只读版本缓存，不改配置、不在门禁内；安装/更新受控 CLI 副本只能由
+  用户在界面点击“一键安装”触发（`POST /api/douyin/official/install`、`POST /api/bili/install`），
+  CLI 不暴露安装命令。
 - `videos add` / `videos batch` 提交后，处理完成会自动触发摘要（全局 `auto_summarize_enabled` 默认开启）；
   摘要调用付费模型，提交前必须告知用户。
 
@@ -59,8 +66,13 @@ aivideo-cli
 ├── status | health | info | environment
 ├── stop [--reason REASON] --yes
 ├── storage show | cleanup
-├── douyin status | login-begin | login-complete |
+├── douyin status | login-begin | login-complete | logout --yes |
 │          works [--source own|favorites] [--count N] [--max-time CURSOR]
+├── bili status | folders | later | logout --yes |
+│        fav --media-id ID [--page N] |
+│        history [--limit N] |
+│        resolve TEXT
+├── system cli-updates
 ├── skill-install [--dest DIR] [--yes]
 ├── search <query> [--vid V] [--src asr|ocr|visual|ent|all]
 ├── parse <source>
@@ -223,14 +235,17 @@ aivideo-cli stop --yes --reason maintenance
 抖音媒体仍由本机 Edge 抓取管线获取；本组命令只读调用用户自行安装并扫码授权的官方
 `douyin-open-cli`，用于发现自有作品与收藏。官方 CLI 只有授权、`video list`、
 `video text/parse`、`user favorites`、`self update` 与 `help`，**没有媒体直链或下载能力**。
-本组不创建任务、不需要 `--yes`，也不会下载媒体；拿到 `url` 后仍用 `videos add` 导入。
+发现类命令不创建任务、不需要 `--yes`，也不会下载媒体；拿到 `url` 后仍用 `videos add` 导入。
+`logout` 属破坏会话操作，需要 `--yes`。
 
 ### `douyin status`
 
 `GET /api/douyin/official/status`，安装与登录状态；未安装/未登录也返回 200，按 `hint` 转告用户。
+响应含 `account_id`（open_id）、`cli_version`、`compatible`（主版本 `1.x`）与
+`update_available`（读启动检查缓存，无缓存为 `false`）。
 
 ```json
-{"installed": true, "logged_in": true, "cli_version": "1.0.12", "hint": "官方通道已就绪：仅用于发现自有作品与收藏；媒体获取仍走本机 Edge 抓取管线。"}
+{"installed": true, "logged_in": true, "account_id": "open_id_123", "cli_version": "1.0.12", "compatible": true, "update_available": false, "hint": "官方通道已就绪：仅用于发现自有作品与收藏；媒体获取仍走本机 Edge 抓取管线。"}
 ```
 
 ### `douyin login-begin`
@@ -284,6 +299,146 @@ aivideo-cli douyin works --source own --count 10 --max-time 1700000000123
 用 `hint` 说明状态。安装、升级与扫码授权由用户
 自行完成；失败时提示用户继续手动粘贴作品链接导入，不影响原有 Edge 路径。
 官方接口可能调整或下线，本组命令只做只读调用。
+
+### `douyin logout --yes`
+
+`POST /api/douyin/official/logout`，清除 douyin-open-cli 的本机登录凭据并退出当前账号。
+破坏会话，缺少 `--yes` 时退出码 5 且零请求；之后需要用户重新扫码授权。
+
+```powershell
+aivideo-cli douyin logout --yes
+```
+
+```json
+{"ok": true}
+```
+
+## B站外部 CLI 发现通道
+
+B站媒体仍由本机下载管线获取；本组命令只读调用用户自行安装并登录的外部社区工具
+bili-tools（命令名 `bit`，https://github.com/qwerprog/bili-tools），用于发现收藏夹、
+观看历史、稍后再看与解析链接。`bit` 不随本软件分发；用户可在界面点击“一键安装”把
+锁定版本 `1.0.4` 写入 `%LOCALAPPDATA%\AIVideoStudio\external-cli\bit`，也可在终端运行
+`winget install QwerProg.bili-tools`（或按项目说明自行安装），再运行
+`bit auth login` 本人完成登录。受控安装不会改写 winget 副本。凭据由 bit 自己保存在
+`%APPDATA%\bit\cookies.json`，本软件不读取该文件，也不会代登录。
+
+发现类命令全部只读、不需要 `--yes`：不提供收藏夹增删、点赞、投币、上传等写操作，也不
+下载媒体。拿到 `url` 后仍用 `videos add` 导入，媒体获取走本机下载管线。`logout` 会清除
+本机登录凭据，属破坏会话操作，需要 `--yes`。
+
+### `bili status`
+
+`GET /api/bili/status`，外部工具安装与登录状态；未安装/未登录也返回 200，按 `hint` 转告用户。
+响应含 `account_id`（uid）、`cli_version`、`compatible`（主版本 `1.x`）与
+`update_available`（读启动检查缓存，无缓存为 `false`）。
+
+```json
+{"installed": true, "logged_in": true, "account_id": "12345678", "cli_version": "1.0.4", "compatible": true, "update_available": false, "hint": "B站通道已就绪：仅用于只读发现收藏夹、观看历史、稍后再看与解析链接；媒体获取仍走本机下载管线。"}
+```
+
+未安装时 `hint` 给出 `winget install QwerProg.bili-tools`；未登录时给出 `bit auth login`，
+并说明凭据文件由 bit 自己维护、本软件不会读取。
+
+### `bili folders`
+
+`GET /api/bili/folders`，收藏夹列表。`media_id` 用于后续 `bili fav --media-id`。
+
+```powershell
+aivideo-cli bili folders
+```
+
+```json
+{"items": [{"media_id": "111111", "title": "默认收藏夹", "count": 3}]}
+```
+
+### `bili fav --media-id ID [--page N]`
+
+`GET /api/bili/fav`，收藏夹内容。`--media-id` 必填，取自 `bili folders`；`--page` 从 1 起，默认 1。
+`bit fav show` 的分页旗标在 README 未写明，本实现按 `--page N` 传参（第 1 页不带该旗标），
+待真实联调校准。
+
+```powershell
+aivideo-cli bili fav --media-id 111111
+aivideo-cli bili fav --media-id 111111 --page 2
+```
+
+```json
+{"media_id": "111111", "page": 1, "items": [{"bvid": "BV1xx411c7mD", "title": "视频标题", "url": "https://www.bilibili.com/video/BV1xx411c7mD", "author": "UP主", "duration": 125, "cover": "https://i0.hdslb.com/bfs/a.jpg", "pubdate": 1690000000}], "has_more": true, "next_page": 2}
+```
+
+### `bili history [--limit N]`
+
+`GET /api/bili/history`，观看历史（`bit history list --limit N -c archive`）。`--limit` 默认 30，
+范围 1-100。返回 `items`、`limit`、`has_more` 与可选的 `next_page`。
+
+```powershell
+aivideo-cli bili history
+aivideo-cli bili history --limit 5
+```
+
+```json
+{"items": [{"bvid": "BV1hh411c7mH", "title": "看过的视频", "url": "https://www.bilibili.com/video/BV1hh411c7mH", "author": "UP主", "duration": 600, "cover": null, "pubdate": 1690000000}], "limit": 5, "has_more": false, "next_page": null}
+```
+
+### `bili later`
+
+`GET /api/bili/later`，稍后再看列表。
+
+```powershell
+aivideo-cli bili later
+```
+
+```json
+{"items": [{"bvid": "BV1ll411c7mL", "title": "稍后再看", "url": "https://www.bilibili.com/video/BV1ll411c7mL", "author": "UP主", "duration": 90, "cover": null, "pubdate": null}]}
+```
+
+### `bili resolve TEXT`
+
+`GET /api/bili/resolve`，解析视频 URL、BV 号或 b23.tv 短链，返回单条归一结果。
+
+```powershell
+aivideo-cli bili resolve BV1xx411c7mD
+aivideo-cli bili resolve https://b23.tv/abc
+```
+
+```json
+{"item": {"bvid": "BV1xx411c7mD", "title": "解析标题", "url": "https://www.bilibili.com/video/BV1xx411c7mD", "author": "UP主", "duration": 300, "cover": "https://i0.hdslb.com/bfs/r.jpg", "pubdate": 1690000200}}
+```
+
+缺少可识别条目时返回 502（`bit` 未返回可解析的视频信息）；不要把它当成“视频不存在”的
+结论，按 `detail` 提示用户检查链接或改用 `videos add` 的常规解析。
+
+### `bili logout --yes`
+
+`POST /api/bili/logout`，清除 bit 保存的本机登录凭据并退出当前账号。破坏会话，
+缺少 `--yes` 时退出码 5 且零请求；之后由用户本人在终端重新 `bit auth login`。
+
+```powershell
+aivideo-cli bili logout --yes
+```
+
+```json
+{"ok": true}
+```
+
+### 字段与容错假设（待真实联调校准）
+
+`bit --json` 的信封字段表未在 README 给出，本实现按下述结构探测，缺失字段一律容忍：
+
+- 列表位置：`data.items`、`data.list`、`data.medias`、`data.media_list`、`data.medialist`、
+  `data.videos`、`data.archives`、`data.folders`、`data.favorites`、`data.favs`，允许再嵌套一层。
+- 视频条目：`bvid`/`bv_id`、`title`/`name`、`author`/`owner.name`/`upper.name`、
+  `duration`/`length`（秒或 `mm:ss`/`hh:mm:ss`）、`cover`/`pic`、`pubdate`/`ctime`；
+  条目可能再包一层 `media`/`archive`/`video`/`item` 对象；
+  缺 `bvid` 时尝试从 `url` 提取；缺 `url` 时回退 `https://www.bilibili.com/video/<bvid>`。
+- 分页：`has_more`/`hasMore`/`more`、`next_page`/`nextPage`，都没有时按当前页 +1 推断。
+- 失败：`ok=false` 或 `success=false` + `error.code`/`error.message`；登录失效使用
+  `AUTH_REQUIRED`/`NOT_LOGGED_IN` 等标记，中文“未登录/登录已失效”同样识别。
+
+错误与降级：未安装或未登录返回 503（中文 `hint` 给出 winget 安装 / `bit auth login` 指引），
+`bit` 调用失败返回 502，`media_id`/`page`/`limit`/`text` 非法返回 400；`bili status` 始终返回 200。
+安装、升级与登录由用户自行完成；失败时提示用户继续手动粘贴视频链接导入，不影响原有下载管线。
 
 ## 任务
 
@@ -664,9 +819,12 @@ aivideo-cli --timeout 600 videos translate run 0123456789ab --yes-cost
 
 | 键 | 取值 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `subs_font_size` | 12–28 的整数 | 15 | 播放器悬浮字幕字号（px） |
+| `subs_font_size` | 12–28 的整数 | 15 | 预览窗口悬浮字幕字号（px） |
+| `subs_font_size_fullscreen` | 12–48 的整数 | 25 | 全屏字幕字号（px） |
 | `subs_bg_opacity` | 0–100 的整数 | 62 | 悬浮字幕背景不透明度（%） |
 | `auto_summarize_enabled` | 布尔 | `true` | 新任务完成后是否自动生成付费摘要 |
+
+字幕字号按显示模式拆分：预览窗口用 `subs_font_size`（12–28，默认 15），全屏用 `subs_font_size_fullscreen`（12–48，默认 25），两者独立保存、互不影响。位置规则随模式变化：预览窗口字幕下移至播放预览条（贴近进度条，bottom 约 6–8px），全屏保持标准字幕位（bottom 84px），进出全屏时自动重算布局。
 
 悬浮字幕溢出固定为平滑滚动（三段曲线 + 20 字符/秒封顶 + 超速自动分段），没有对应设置项；
 `subs_overflow` 已废止，写入会按未知键返回 400。
@@ -880,6 +1038,34 @@ aivideo-cli skill-install --dest D:\agents\skills\aivideo-studio
 ```json
 {"installed": "C:\\Users\\<用户名>\\.agents\\skills\\aivideo-studio", "files": 3}
 ```
+
+## 系统与外部 CLI 版本
+
+### `system cli-updates`
+
+`GET /api/system/cli-updates`，只读返回两个外部 CLI 的安装/版本/兼容性检查结果。
+启动时后台异步检查并写入数据目录的 `cli-versions.json`，失败静默；本命令不安装、
+不升级、不改配置，也不需要 `--yes`。
+
+```powershell
+aivideo-cli system cli-updates
+```
+
+```json
+{"checked_at": "2026-12-05T00:00:00Z", "douyin": {"installed": true, "version": "1.0.12", "latest": "1.0.12", "update_available": false, "compatible": true, "install_url": "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md", "supported_version": "1.0.12", "managed_version": "1.0.12", "install_in_progress": false}, "bili": {"installed": true, "version": "1.0.4", "latest": "1.0.4", "update_available": false, "compatible": true, "install_url": "https://github.com/qwerprog/bili-tools/releases/latest", "supported_version": "1.0.4", "managed_version": null, "install_in_progress": false}}
+```
+
+- 兼容基线是主版本 `1.x`（`>=1,<2`）。`compatible=false` 表示大版本越界；此时通道端点
+  返回 503 与中文提示，提示用户安装 1.x 版本或等待软件更新，并回退手动粘贴链接导入。
+- `update_available` 只来自缓存检查结果；没有缓存时为 `false`，语义仍是相对**最新版**。
+- `supported_version` 是本软件锁定的支持版本；`managed_version` 是受控副本版本，
+  无受控副本时为 `null`；`install_in_progress` 表示受控安装是否进行中。
+- 受控安装只能由用户在界面点击“一键安装”触发：
+  `POST /api/douyin/official/install`、`POST /api/bili/install`（进行中 409），
+  进度用 `GET /api/douyin/official/install/progress` 与
+  `GET /api/bili/install/progress` 轮询。下载必须通过 SHA256 校验，缺校验和或不匹配
+  即失败关闭；只写 `%LOCALAPPDATA%\AIVideoStudio\external-cli\{douyin-open-cli|bit}`，
+  不改写用户经 winget/官方渠道自装的副本。
 
 ## 全局视图与事件
 

@@ -38,6 +38,39 @@ DIARIZATION_CANCEL = "/api/models/diarization/cancel"
 LOCAL_MODEL_DOWNLOAD = "/api/models/local/download"
 LOCAL_MODEL_PROGRESS = "/api/models/local/progress"
 LOCAL_MODEL_CANCEL = "/api/models/local/cancel"
+CLI_UPDATES_PATH = "/api/system/cli-updates"
+DOUYIN_INSTALL_PATH = "/api/douyin/official/install"
+DOUYIN_INSTALL_PROGRESS_PATH = "/api/douyin/official/install/progress"
+BILI_INSTALL_PATH = "/api/bili/install"
+BILI_INSTALL_PROGRESS_PATH = "/api/bili/install/progress"
+
+DOUYIN_INSTALL_URL = (
+    "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/"
+    "douyin-open-cli-installation-guide.md")
+BILI_INSTALL_URL = "https://github.com/qwerprog/bili-tools/releases/latest"
+
+
+def cli_updates(douyin=None, bili=None):
+    base = {
+        "checked_at": "2026-12-05T00:00:00Z",
+        "douyin": {
+            "installed": True, "version": "1.0.12", "latest": "1.0.12",
+            "update_available": False, "compatible": True,
+            "install_url": DOUYIN_INSTALL_URL,
+            "supported_version": "1.0.12", "managed_version": "1.0.12",
+            "install_in_progress": False,
+        },
+        "bili": {
+            "installed": True, "version": "1.0.4", "latest": "1.0.4",
+            "update_available": False, "compatible": True,
+            "install_url": BILI_INSTALL_URL,
+            "supported_version": "1.0.4", "managed_version": "1.0.4",
+            "install_in_progress": False,
+        },
+    }
+    base["douyin"].update(douyin or {})
+    base["bili"].update(bili or {})
+    return base
 
 
 class FakeHttp:
@@ -302,6 +335,203 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertEqual(rows["whisper"]["badge"], "检测失败")
         self.assertEqual(rows["diarization"]["badge"], "检测失败")
         self.assertTrue(controller.can_leave_step(setup_wizard.STEP_COMPONENTS))
+
+    # ------------------------------------------------------------ 外部 CLI 行
+    def _cli_item(self, payload, key):
+        controller = self.make(FakeHttp({
+            ("GET", CLI_UPDATES_PATH): [(200, payload)]}))
+        controller.load_cli_updates()
+        items = {row["key"]: row for row in controller.cli_component_items()}
+        self.assertEqual(set(items), {"cli_douyin", "cli_bili"})
+        return items[key]
+
+    def test_load_cli_updates_reads_system_endpoint(self):
+        payload = cli_updates()
+        http = FakeHttp({("GET", CLI_UPDATES_PATH): [(200, payload)]})
+        controller = self.make(http)
+        self.assertTrue(controller.load_cli_updates())
+        self.assertTrue(controller.cli_updates_loaded)
+        self.assertEqual(controller.cli_updates["douyin"]["version"], "1.0.12")
+        self.assertEqual(http.calls[0]["url"], BASE + CLI_UPDATES_PATH)
+        self.assertEqual(http.calls[0]["headers"].get("X-App-Token"), TOKEN)
+
+    def test_load_cli_updates_failure_does_not_raise(self):
+        controller = self.make(FakeHttp({
+            ("GET", CLI_UPDATES_PATH): [(500, {"detail": "boom"})]}))
+        self.assertFalse(controller.load_cli_updates())
+        self.assertTrue(controller.cli_updates_error)
+        item = {row["key"]: row for row in controller.cli_component_items()}[
+            "cli_douyin"]
+        self.assertEqual(item["badge"], "检测失败")
+        self.assertIn(DOUYIN_INSTALL_URL, item["detail"])
+
+    def test_cli_rows_not_installed_show_official_link_and_install_command(self):
+        item = self._cli_item(cli_updates(douyin={
+            "installed": False, "version": "", "latest": "1.0.12",
+            "update_available": False}), "cli_douyin")
+        self.assertEqual(item["badge"], "未安装")
+        self.assertEqual(item["badge_kind"], "warn")
+        self.assertEqual(item["detail_kind"], "warn")
+        self.assertIn(DOUYIN_INSTALL_URL, item["detail"])
+        self.assertIn("安装", item["detail"])
+        self.assertEqual(item["install_url"], DOUYIN_INSTALL_URL)
+        self.assertEqual(item["action"], "刷新")
+        self.assertTrue(item["action_enabled"])
+
+        bili = self._cli_item(cli_updates(bili={
+            "installed": False, "version": "", "latest": "1.0.4",
+            "update_available": False}), "cli_bili")
+        self.assertIn(BILI_INSTALL_URL, bili["detail"])
+        self.assertIn("winget install QwerProg.bili-tools", bili["detail"])
+
+    def test_cli_rows_update_available_is_yellow_warning(self):
+        item = self._cli_item(cli_updates(bili={
+            "version": "1.0.4", "latest": "1.1.0",
+            "update_available": True}), "cli_bili")
+        self.assertEqual(item["badge"], "新版可用")
+        self.assertEqual(item["badge_kind"], "warn")
+        self.assertEqual(item["detail_kind"], "warn")
+        self.assertIn("建议更新", item["detail"])
+        self.assertIn("1.0.4", item["detail"])
+        self.assertIn("1.1.0", item["detail"])
+
+    def test_cli_rows_incompatible_is_red_and_points_to_manual_import(self):
+        item = self._cli_item(cli_updates(douyin={
+            "version": "2.0.0", "latest": "2.0.0",
+            "update_available": False, "compatible": False}), "cli_douyin")
+        self.assertEqual(item["badge"], "版本不兼容")
+        self.assertEqual(item["badge_kind"], "err")
+        self.assertEqual(item["detail_kind"], "err")
+        self.assertIn("1.x", item["detail"])
+        self.assertIn("手动粘贴", item["detail"])
+        self.assertIn("2.0.0", item["detail"])
+
+    def test_cli_rows_installed_current_is_green(self):
+        item = self._cli_item(cli_updates(), "cli_bili")
+        self.assertEqual(item["badge"], "已安装")
+        self.assertEqual(item["badge_kind"], "ok")
+        self.assertIn("1.0.4", item["detail"])
+
+    def test_start_cli_install_posts_and_polls_progress_to_done(self):
+        responses = {
+            ("GET", CLI_UPDATES_PATH): [
+                (200, cli_updates(douyin={
+                    "installed": False, "version": "", "managed_version": None})),
+                (200, cli_updates()),
+            ],
+            ("POST", DOUYIN_INSTALL_PATH): [
+                (200, {"state": "installing", "version": "1.0.12"})],
+            ("GET", DOUYIN_INSTALL_PROGRESS_PATH): [
+                (200, {"state": "downloading", "version": "1.0.12",
+                       "downloaded_bytes": 50, "total_bytes": 100,
+                       "error": None}),
+                (200, {"state": "done", "version": "1.0.12",
+                       "downloaded_bytes": 100, "total_bytes": 100,
+                       "error": None}),
+            ],
+        }
+        controller = self.make(FakeHttp(responses))
+        controller.load_cli_updates()
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertEqual(item["install_action"], "一键安装")
+        self.assertTrue(item["install_visible"])
+        self.assertFalse(item["install_enabled"] is False)
+        self.assertIn("安装本软件支持版本 1.0.12", item["install_tip"])
+
+        self.assertTrue(controller.start_cli_install("douyin"))
+        self.assertTrue(controller.cli_install_active("douyin"))
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertFalse(item["install_enabled"], "安装进行中必须禁用按钮")
+        self.assertIsNotNone(item["progress"])
+        self.assertIn("下载", item["progress_detail"])
+
+        state = controller.poll_cli_install("douyin")
+        self.assertEqual(state["state"], "downloading")
+        self.assertEqual(state["downloaded_bytes"], 50)
+        self.assertEqual(state["total_bytes"], 100)
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertEqual(item["progress"], 50.0)
+        self.assertIn("下载", item["progress_detail"])
+
+        state = controller.poll_cli_install("douyin")
+        self.assertEqual(state["state"], "done")
+        self.assertFalse(controller.cli_install_active("douyin"))
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertEqual(item["badge"], "已安装")
+        self.assertIn("1.0.12", item["detail"])
+        self.assertFalse(item["install_visible"],
+                         "受控版本等于支持版本后必须隐藏安装按钮")
+        self.assertIsNone(item["progress"])
+
+    def test_cli_install_failure_exposes_error_and_retry(self):
+        responses = {
+            ("GET", CLI_UPDATES_PATH): [
+                (200, cli_updates(bili={
+                    "installed": False, "version": "",
+                    "managed_version": None}))],
+            ("POST", BILI_INSTALL_PATH): [
+                (200, {"state": "installing", "version": "1.0.4"})],
+            ("GET", BILI_INSTALL_PROGRESS_PATH): [
+                (200, {"state": "error", "version": "1.0.4",
+                       "downloaded_bytes": 8, "total_bytes": 100,
+                       "error": "SHA256 校验失败"})],
+        }
+        controller = self.make(FakeHttp(responses))
+        controller.load_cli_updates()
+        self.assertTrue(controller.start_cli_install("bili"))
+        state = controller.poll_cli_install("bili")
+        self.assertEqual(state["state"], "error")
+        self.assertIn("SHA256 校验失败", state["error"])
+        self.assertFalse(controller.cli_install_active("bili"))
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_bili"]
+        self.assertEqual(item["install_action"], "重试安装")
+        self.assertTrue(item["install_enabled"])
+        self.assertIn("SHA256 校验失败", item["detail"])
+        self.assertIsNone(item["progress"])
+
+    def test_load_cli_updates_adopts_in_progress_install(self):
+        responses = {
+            ("GET", CLI_UPDATES_PATH): [
+                (200, cli_updates(douyin={
+                    "installed": False, "version": "",
+                    "managed_version": None,
+                    "install_in_progress": True}))],
+            ("GET", DOUYIN_INSTALL_PROGRESS_PATH): [
+                (200, {"state": "downloading", "version": "1.0.12",
+                       "downloaded_bytes": 20, "total_bytes": 100,
+                       "error": None})],
+        }
+        controller = self.make(FakeHttp(responses))
+        controller.load_cli_updates()
+        self.assertTrue(controller.any_cli_install_active(),
+                        "cli-updates 报告安装中时必须接管轮询")
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertFalse(item["install_enabled"])
+        self.assertIsNotNone(item["progress"])
+        state = controller.poll_cli_install("douyin")
+        self.assertEqual(state["state"], "downloading")
+        self.assertEqual(controller.cli_install_state["douyin"]["downloaded_bytes"], 20)
+
+    def test_external_install_offers_switch_to_supported_version(self):
+        responses = {
+            ("GET", CLI_UPDATES_PATH): [
+                (200, cli_updates(douyin={
+                    "installed": True, "version": "1.0.10",
+                    "latest": "1.0.10", "managed_version": None}))],
+        }
+        controller = self.make(FakeHttp(responses))
+        controller.load_cli_updates()
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertEqual(item["install_action"], "一键切换到支持版本")
+        self.assertTrue(item["install_visible"])
+        self.assertIn("安装本软件支持版本 1.0.12", item["install_tip"])
 
     def test_skip_components_advances_without_requests(self):
         http = FakeHttp()
@@ -995,8 +1225,9 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6 import QtWidgets
+        from PySide6 import QtCore, QtWidgets
         cls.QtWidgets = QtWidgets
+        cls.QtCore = QtCore
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make(self, responses=None, load_settings=True, **kwargs):
@@ -1014,6 +1245,7 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
             ("GET", SETTINGS_PATH): [(200, SETTINGS)],
             ("GET", ENVIRONMENT_PATH): [(200, ENV_READY)],
             ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
+            ("GET", CLI_UPDATES_PATH): [(200, cli_updates())],
         }
         responses.update(extra or {})
         return responses
@@ -1089,6 +1321,123 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertEqual(badges[1], "未下载")
         self.assertEqual(badges[2], "未安装")
         self.assertEqual(badges[3], "已就绪")
+
+    def test_components_page_shows_two_external_cli_rows(self):
+        controller, dialog = self.make(self.base_responses())
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        self.assertEqual(page.row_count(), 4)
+        self.assertEqual(page.cli_row_count(), 2)
+        rows = {row.data["key"]: row for row in page.cli_rows}
+        self.assertEqual(set(rows), {"cli_douyin", "cli_bili"})
+        self.assertIn("douyin-open-cli", rows["cli_douyin"].title_label.text())
+        self.assertIn("bit", rows["cli_bili"].title_label.text())
+        for row in page.cli_rows:
+            self.assertEqual((row.action_button.width(),
+                              row.action_button.height()), (96, 32))
+            self.assertEqual(row.action_button.text(), "刷新")
+            self.assertEqual(row.badge_text(), "已安装")
+
+    def test_cli_row_link_is_selectable_and_refresh_requeries(self):
+        first = cli_updates(douyin={
+            "installed": False, "version": "", "latest": "1.0.12",
+            "update_available": False})
+        second = cli_updates(douyin={
+            "version": "1.0.12", "latest": "1.0.13",
+            "update_available": True})
+        responses = self.base_responses({
+            ("GET", CLI_UPDATES_PATH): [(200, first), (200, second)]})
+        controller, dialog = self.make(responses)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = {item.data["key"]: item for item in page.cli_rows}["cli_douyin"]
+        self.assertEqual(row.badge_text(), "未安装")
+        self.assertIn(DOUYIN_INSTALL_URL, row.meta_label.text())
+        flags = row.meta_label.textInteractionFlags()
+        self.assertTrue(flags & self.QtCore.Qt.TextInteractionFlag
+                        .TextSelectableByMouse,
+                        "外部 CLI 链接必须可选文本以便复制")
+
+        row.action_button.click()
+        self.assertEqual(row.badge_text(), "新版可用")
+        self.assertIn("建议更新", row.meta_label.text())
+        cli_calls = [call for call in controller._http.calls
+                     if urlsplit(call["url"]).path == CLI_UPDATES_PATH]
+        self.assertEqual(len(cli_calls), 2, "刷新按钮必须重新请求版本检查")
+
+    def test_cli_row_incompatible_is_red(self):
+        payload = cli_updates(bili={
+            "version": "2.0.0", "latest": "2.0.0",
+            "update_available": False, "compatible": False})
+        responses = self.base_responses({
+            ("GET", CLI_UPDATES_PATH): [(200, payload)]})
+        controller, dialog = self.make(responses)
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        row = {item.data["key"]: item for item in page.cli_rows}["cli_bili"]
+        self.assertEqual(row.badge_text(), "版本不兼容")
+        self.assertEqual(row.data["badge_kind"], "err")
+        self.assertEqual(row.data["detail_kind"], "err")
+        self.assertIn("手动粘贴", row.meta_label.text())
+
+    def test_cli_row_one_click_install_shows_progress_and_updates_version(self):
+        first = cli_updates(douyin={
+            "installed": False, "version": "", "managed_version": None})
+        responses = self.base_responses({
+            ("GET", CLI_UPDATES_PATH): [(200, first), (200, cli_updates())],
+            ("POST", DOUYIN_INSTALL_PATH): [
+                (200, {"state": "installing", "version": "1.0.12"})],
+            ("GET", DOUYIN_INSTALL_PROGRESS_PATH): [
+                (200, {"state": "downloading", "version": "1.0.12",
+                       "downloaded_bytes": 50, "total_bytes": 100,
+                       "error": None}),
+                (200, {"state": "done", "version": "1.0.12",
+                       "downloaded_bytes": 100, "total_bytes": 100,
+                       "error": None}),
+            ],
+        })
+        controller, dialog = self.make(responses)
+        self.accept_first_page(dialog)
+        dialog.next()
+        self.app.processEvents()
+        page = dialog.currentPage()
+        row = {item.data["key"]: item for item in page.cli_rows}["cli_douyin"]
+        self.assertTrue(row.install_button.isVisible(),
+                        "未安装时必须显示一键安装按钮")
+        self.assertEqual((row.install_button.width(),
+                          row.install_button.height()), (96, 32))
+        self.assertEqual(row.install_button.text(), "一键安装")
+        self.assertIn("安装本软件支持版本 1.0.12",
+                      row.install_button.toolTip())
+        self.assertEqual(page.cli_row_count(), 2)
+        self.assertEqual(page.row_count(), 4)
+
+        row.install_button.click()
+        posts = [call for call in controller._http.calls
+                 if call["method"] == "POST"
+                 and urlsplit(call["url"]).path == DOUYIN_INSTALL_PATH]
+        self.assertEqual(len(posts), 1)
+        self.assertFalse(row.install_button.isEnabled(),
+                         "安装进行中必须禁用一键安装按钮")
+
+        dialog._poll_download()
+        self.app.processEvents()
+        self.assertTrue(row.progress.isVisible(), "下载中必须显示进度条")
+        self.assertIn("下载", row.progress_detail.text())
+
+        dialog._poll_download()
+        self.app.processEvents()
+        self.assertEqual(row.badge_text(), "已安装")
+        self.assertIn("1.0.12", row.meta_label.text())
+        self.assertFalse(row.install_button.isVisible(),
+                         "受控版本等于支持版本后必须隐藏安装按钮")
+        self.assertFalse(row.progress.isVisible())
+        self.assertEqual(page.cli_row_count(), 2, "其他 CLI 行必须保留")
+        self.assertTrue(page.scroll.widgetResizable(),
+                        "滚动区行为不得改变")
 
     def test_component_rows_and_footer_button_sizes(self):
         controller, dialog = self.make(self.base_responses())
@@ -1488,6 +1837,49 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         dialog.reject()
         self.assertTrue(controller.cancelled)
         self.assertIn(("POST", DIARIZATION_CANCEL), http.methods())
+
+
+class ManagedCliInstallDocsTest(unittest.TestCase):
+    """文档必须与受控安装策略、端点和新增字段保持一致。"""
+
+    @classmethod
+    def setUpClass(cls):
+        def read(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+                return f.read()
+        cls.external = read("skill", "aivideo-studio", "references",
+                            "external-clis.md")
+        cls.api = read("skill", "aivideo-studio", "references", "api.md")
+        cls.commands = read("skill", "aivideo-studio", "references",
+                            "commands.md")
+        cls.readme = read("README.md")
+        cls.skill = read("skill", "aivideo-studio", "SKILL.md")
+
+    def test_external_clis_documents_managed_copy_policy(self):
+        for token in ("1.0.12", "1.0.4", "%LOCALAPPDATA%",
+                      "external-cli", "SHA256", "受控", "外部安装",
+                      "失败关闭"):
+            self.assertIn(token, self.external,
+                          "external-clis.md 缺少受控安装策略：%s" % token)
+        self.assertIn("douyin-open-cli\\", self.external)
+        self.assertIn("bit", self.external)
+
+    def test_api_and_commands_document_install_endpoints_and_fields(self):
+        for doc in (self.api, self.commands):
+            for token in ("/api/douyin/official/install",
+                          "/api/douyin/official/install/progress",
+                          "/api/bili/install",
+                          "/api/bili/install/progress",
+                          "supported_version", "managed_version",
+                          "install_in_progress"):
+                self.assertIn(token, doc,
+                              "接口文档缺少受控安装契约：%s" % token)
+
+    def test_readme_and_skill_mention_one_click_install(self):
+        for doc in (self.readme, self.skill):
+            self.assertIn("一键安装", doc)
+            self.assertIn("受控", doc)
+            self.assertIn("支持版本", doc)
 
 
 if __name__ == "__main__":

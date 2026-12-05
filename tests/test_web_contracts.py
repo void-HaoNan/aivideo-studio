@@ -1077,7 +1077,8 @@ class SubtitleOverflowContractTest(unittest.TestCase):
     def test_appearance_settings_are_loaded_saved_and_drafted(self):
         draft = self.src[self.src.index("const SETTINGS_DRAFT_FIELDS=["):
                          self.src.index("];", self.src.index("const SETTINGS_DRAFT_FIELDS=["))]
-        for selector in ("#setSubsFontSize", "#setSubsBgOpacity"):
+        for selector in ("#setSubsFontSize", "#setSubsFontSizeFullscreen",
+                         "#setSubsBgOpacity"):
             self.assertIn(selector, draft)
         self.assertNotIn("#setSubsOverflow", draft,
                          "溢出模式下拉框已删除，草稿字段不得残留")
@@ -1085,6 +1086,7 @@ class SubtitleOverflowContractTest(unittest.TestCase):
         self.assertIn("applySubsSettings(s)", load)
         save = _arrow_block(self.src, '$("#setSave").onclick=async()=>{')
         self.assertIn("subs_font_size:", save)
+        self.assertIn("subs_font_size_fullscreen:", save)
         self.assertIn("subs_bg_opacity:", save)
         self.assertNotIn("subs_overflow", save,
                          "保存载荷不得携带已删除的 subs_overflow")
@@ -1093,12 +1095,30 @@ class SubtitleOverflowContractTest(unittest.TestCase):
                          "保存设置不得重置当前任务的字幕/译文字开关")
         apply = _function_block(self.src, "function applySubsSettings(source,opts={}){")
         self.assertIn("subsState.fontSize=", apply)
+        self.assertIn("subsState.fullscreenFontSize=", apply)
         self.assertIn("subsState.bgOpacity=", apply)
         self.assertNotIn("subsState.overflow=", apply)
         self.assertIn("Math.min(28", apply)
+        self.assertIn("Math.min(48", apply)
         self.assertIn("Math.min(100", apply)
         self.assertIn("playerSettingsApply({subs:true})", apply,
                       "保存后必须把新外观实时应用到当前播放器")
+
+    def test_subtitle_layout_switches_between_preview_and_fullscreen(self):
+        block = _function_block(self.src, "function initChaptersAndSubs(ctx){")
+        self.assertIn("document.fullscreenElement", block,
+                      "字幕布局必须按全屏状态分流")
+        self.assertIn("subsState.fullscreenFontSize", block,
+                      "全屏必须使用独立字号")
+        self.assertIn('"84px"', block, "全屏保持标准字幕位")
+        self.assertIn('"8px"', block, "预览窗口字幕贴近预览进度条")
+        self.assertIn('addEventListener("fullscreenchange"', block)
+        self.assertIn('addEventListener("seeked"', block)
+        self.assertIn("ResizeObserver", block)
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as file:
+            css = re.sub(r"\s+", "", file.read())
+        self.assertRegex(css, r"\.player-subs\{[^}]*bottom:8px")
+        self.assertRegex(css, r"\.player-wrap:fullscreen\.player-subs\{[^}]*bottom:84px")
 
     def test_save_live_applies_translation_without_resetting_toggles(self):
         save = _arrow_block(self.src, '$("#setSave").onclick=async()=>{')
@@ -1572,18 +1592,21 @@ class InputIdentityAndModelPickerContractTest(unittest.TestCase):
         self.assertIn("AI 总结密钥说明", self.html)
         self.assertIn("豆包密钥说明", self.html)
 
-    def test_provider_and_model_controls_use_selects_and_manual_relay_entry(self):
+    def test_provider_and_model_controls_use_selects_and_fetched_list_only(self):
         provider = self._tag("select", "setProvider")
         model = self._tag("select", "setModel")
         self.assertIn('name="provider"', provider)
         self.assertIn('name="model"', model)
         self.assertIn('id="setModelFetch"', self.html)
         self.assertIn("获取模型列表", self.html)
-        manual = self._tag("input", "setModelManual")
-        self.assertIn('autocomplete="off"', manual)
-        self.assertIn('spellcheck="false"', manual)
-        self.assertIn('id="setModelAdd"', self.html)
-        self.assertIn("手动添加模型 ID", self.html)
+        self.assertIn('id="setModelHint"', self.html)
+        self.assertIn("请先获取模型列表", self.html)
+        for token in ('id="setModelManual"', 'id="setModelAdd"',
+                      "手动添加模型 ID"):
+            self.assertNotIn(token, self.html,
+                             "自动获取已覆盖全部模型，手动添加入口必须删除")
+        self.assertNotIn('id="setModelManual"', self.src)
+        self.assertNotIn('id="setModelAdd"', self.src)
 
     def test_provider_presets_are_fetched_and_include_domestic_providers(self):
         self.assertIn('api("/api/providers")', self.src,
@@ -1596,7 +1619,12 @@ class InputIdentityAndModelPickerContractTest(unittest.TestCase):
         self.assertIn('$("#setBase").value=preset.api_base', handler,
                       "切换服务商必须自动填 API 地址")
         self.assertIn("setModelOptions(", handler,
-                      "切换服务商必须自动填默认主模型")
+                      "切换服务商应回到真实列表空态，等待用户获取")
+        for token in ("preset.models", "preset.default_model", "default_model"):
+            self.assertNotIn(token, handler,
+                             "切换服务商不得再注入预设旗舰模型")
+        self.assertNotIn("preset.models&&preset.models.length", self.src,
+                         "必须删除按预设注入模型列表的硬编码回退")
         init = _function_block(self.src, "async function loadSettings(){")
         self.assertIn("renderProviderOptions(", init)
         self.assertIn("setModelValue(", init,
@@ -1632,9 +1660,30 @@ class InputIdentityAndModelPickerContractTest(unittest.TestCase):
         self.assertIn("setModelOptions(", block)
         self.assertIn("normalizeModelIds(", block)
         self.assertIn("toast(", block, "获取模型结果必须走 toast")
-        add = _arrow_block(self.src, '$("#setModelAdd").onclick=()=>{')
-        self.assertIn("setModelValue(", add)
-        self.assertIn("toast(", add, "手动添加模型结果必须走 toast")
+        self.assertIn("setModelOptions([],", block,
+                      "空列表必须回到禁用占位，避免静默改配置")
+        self.assertNotIn("setModelValue(", block,
+                         "获取列表路径不得再手动追加模型")
+        self.assertNotIn("setModelAdd", self.src)
+
+    def test_model_options_keep_actual_order_and_annotate_current_config(self):
+        block = _function_block(self.src, "function setModelOptions(models,selected){")
+        self.assertIn("normalizeModelIds(models)", block)
+        self.assertIn("ids.map(", block,
+                      "下拉选项必须按接口返回顺序生成")
+        self.assertNotIn("sort(", block,
+                         "模型顺序由后端按顺位返回，前端不得重排")
+        self.assertIn("!ids.includes(current)", block)
+        self.assertIn("（当前配置）", block,
+                      "不在真实列表中的当前配置必须标注")
+        self.assertIn("unshift(", block,
+                      "当前配置项只能置顶补充，不能覆盖真实列表顺序")
+        self.assertIn("sel.disabled", block)
+        self.assertIn("请先获取模型列表", block)
+        self.assertIn("updateModelHint", block,
+                      "空态必须给出获取模型列表的引导")
+        hint = _function_block(self.src, "function updateModelHint(show){")
+        self.assertIn("#setModelHint", hint)
 
     def test_model_css_keeps_tools_inline_without_feedback_rows(self):
         with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as file:
@@ -1642,6 +1691,8 @@ class InputIdentityAndModelPickerContractTest(unittest.TestCase):
         self.assertRegex(css, r"\.field-inline\{[^}]*display:flex")
         self.assertRegex(css, r"\.field-inline input\{[^}]*flex:1")
         self.assertRegex(css, r"#setModelFetch\{[^}]*width:100%")
+        self.assertNotIn("#setModelAdd", css,
+                         "手动添加按钮样式必须随入口一起删除")
         for element_id in ("modelMsg", "providerMsg", "setModelMsg"):
             self.assertNotIn('id="%s"' % element_id, self.html,
                              "模型/服务商反馈应使用 toast，不得新增文档流提示行")
@@ -1816,8 +1867,8 @@ class SettingsPageStructureContractTest(unittest.TestCase):
             "setSpeakerAutoName", "setTokenBudget", "darkToggle",
         ],
         "models": [
-            "setProvider", "setModel", "setBase", "setModelFetch", "setModelManual",
-            "setModelAdd", "setKey", "setKeyClear", "setTest",
+            "setProvider", "setModel", "setBase", "setModelFetch",
+            "setKey", "setKeyClear", "setTest",
             "setAsrBackend", "asrCloudBox", "asrLanguageField", "setAsrLanguage",
             "asrLanguageHint", "setAsrKey", "setAsrKeyClear", "setAsrTest",
             "termsEditor", "termsText", "termsCount", "termsSave",
@@ -1847,7 +1898,6 @@ class SettingsPageStructureContractTest(unittest.TestCase):
         "setProvider": "provider",
         "setModel": "model",
         "setBase": "api_base",
-        "setModelManual": "model_manual",
         "setKey": "summary_api_key",
         "setAsrLanguage": "asr_doubao_language",
         "setAsrKey": "doubao_api_key",
@@ -1857,7 +1907,7 @@ class SettingsPageStructureContractTest(unittest.TestCase):
         "setSearchKey": "search_api_key",
     }
     IMMEDIATE_ACTIONS = [
-        "setModelFetch", "setModelAdd", "setKeyClear", "setTest",
+        "setModelFetch", "setKeyClear", "setTest",
         "setAsrKeyClear", "setAsrTest", "setVisionKeyClear", "setVisionTest",
         "setSearchKeyClear", "setSearchTest", "termsSave", "envRefresh",
         "diaDownload", "storageCleanup", "setupWizardReopen", "sponsorConfirm",
@@ -2038,8 +2088,8 @@ class SettingsPageStructureContractTest(unittest.TestCase):
         expected = {
             "settingsDetailSummary": [
                 'id="setProvider"', 'id="setModel"', 'id="setBase"',
-                'id="setModelFetch"', 'id="setModelManual"', 'id="setModelAdd"',
-                'id="setKey"', 'id="setKeyClear"', 'id="setTest"',
+                'id="setModelFetch"', 'id="setKey"', 'id="setKeyClear"',
+                'id="setTest"',
             ],
             "settingsDetailAsr": [
                 'id="setAsrBackend"', 'id="asrCloudBox"', 'id="setAsrLanguage"',
@@ -2248,13 +2298,36 @@ class DouyinOfficialImportContractTest(unittest.TestCase):
         self.assertIn("cli_version", ready)
 
     def test_works_endpoint_passes_source_and_count(self):
-        block = _function_block(self.src, "async function loadDouyinWorks(source){")
-        self.assertIn("/api/douyin/official/works?source=", block)
-        self.assertIn("count=10", block)
+        block = _function_block(
+            self.src, "async function douyinFetchWorks(source,cursor=null){")
+        self.assertIn('platform:"douyin"', block)
+        self.assertIn('action:"works"', block)
+        self.assertIn("source:wanted", block)
+        self.assertIn("count:DOUYIN_PAGE_SIZE", block)
+        self.assertIn("const DOUYIN_PAGE_SIZE=30;", self.src)
         self.assertIn("own", self.src)
         self.assertIn("favorites", self.src)
-        self.assertIn("e.status===503", block)
+        # 旧后端兜底仍走同步发现端点，且共享同一套 source/count 参数
+        fallback = _function_block(
+            self.src, "async function douyinFetchWorksSync(source,cursor=null){")
+        self.assertIn("/api/douyin/official/works?source=", fallback)
+        self.assertIn("count=${DOUYIN_PAGE_SIZE}", fallback)
+        failure = _function_block(self.src, "function douyinFailureText(kind,e){")
+        self.assertIn("auth login", failure)
         self.assertIn("未命名作品", self.src)
+
+    def test_tabs_prefetch_in_parallel_and_reuse_cache(self):
+        prefetch = _function_block(
+            self.src, "async function douyinPrefetchBoth(){")
+        self.assertIn("Promise.allSettled", prefetch,
+                      "双 tab 必须并发发起而不是串行 await")
+        self.assertIn("douyinFetchWorks", prefetch)
+        self.assertIn("douyinCache", self.src)
+        self.assertIn('["own","favorites"]', prefetch)
+        render = _function_block(
+            self.src, "function douyinRenderCached(source){")
+        self.assertIn("douyinAppendRows", render)
+        self.assertIn("douyinNextMaxTime", render)
 
     def test_item_row_renders_title_time_and_import_button(self):
         block = _function_block(self.src, "function douyinItemRow(item,index){")
@@ -2272,37 +2345,65 @@ class DouyinOfficialImportContractTest(unittest.TestCase):
         self.assertNotIn("/api/videos", block, "创建请求只能由现有 #go 流程发出")
 
     def test_login_begin_posts_and_maps_the_qr_payload(self):
-        block = _function_block(self.src, "async function douyinLoginBegin(){")
-        self.assertIn('api("/api/douyin/official/login/begin",{method:"POST"}', block)
+        platforms = _arrow_block(self.src, "const ACCOUNT_PLATFORMS={")
+        for token in ("/api/douyin/official/login/begin",
+                      "/api/bili/login/begin",
+                      "/api/douyin/official/login/complete",
+                      "/api/bili/login/complete",
+                      "/api/douyin/official/logout",
+                      "/api/bili/logout"):
+            self.assertIn(token, platforms, "平台映射缺少 %s" % token)
+        block = _function_block(
+            self.src, "async function accountLoginBegin(platform,opts={}){")
+        self.assertIn("api(p.begin,{method:\"POST\"}", block)
         self.assertIn("qr_data_url", block, "必须消费后端 data URL 二维码")
         self.assertIn("data:image/", block, "只接受 data URL 图片")
         self.assertIn("expires_at", block)
         self.assertIn("retry_after_seconds", block)
-        self.assertIn("douyinLoginOpen()", block)
-        self.assertIn("logged_in", block, "已登录时必须直接进入作品列表")
+        self.assertIn("accountLoginOpen(platform)", block)
+        self.assertIn("logged_in", block, "已登录时必须直接进入完成态")
 
     def test_login_complete_polls_serially_with_retry_floor(self):
-        poll = _function_block(self.src, "async function douyinLoginPoll(seq){")
-        self.assertIn("/api/douyin/official/login/complete", poll)
+        poll = _function_block(self.src, "async function accountLoginPoll(seq){")
+        self.assertIn("api(p.complete", poll)
         self.assertIn("seq!==st.seq", poll, "迟到的登录查询不得覆盖新会话")
         self.assertIn("retry_after_seconds", poll, "pending 必须透传重试间隔")
-        self.assertIn("douyinLoginSchedule", poll)
+        self.assertIn("accountLoginSchedule", poll)
         schedule = _function_block(
-            self.src, "function douyinLoginSchedule(seq,ms){")
+            self.src, "function accountLoginSchedule(seq,ms){")
         self.assertIn("setTimeout", schedule, "轮询必须串行：上一次结束后再排下一次")
         self.assertIn("Math.max(2000", schedule, "轮询间隔下限 2 秒")
         self.assertIn("clearTimeout", schedule)
         self.assertNotIn("setInterval", poll, "登录查询不得并发轮询")
 
     def test_works_consumes_next_max_time_and_appends_pages(self):
-        block = _function_block(self.src, "async function loadDouyinWorks(source){")
-        self.assertIn("douyinCursor", block, "分页游标必须取自响应 next_max_time")
-        self.assertIn("has_more", block)
+        block = _function_block(
+            self.src, "async function douyinFetchWorks(source,cursor=null){")
+        self.assertIn("max_time:cursor", block,
+                      "加载更多必须把 next_max_time 作为作业游标")
+        self.assertIn("count:DOUYIN_PAGE_SIZE", block)
+        state = _function_block(self.src, "function douyinCacheState(payload,error){")
+        self.assertIn("douyinCursor", state, "分页游标必须取自响应 next_max_time")
+        self.assertIn("has_more", state)
         more = _function_block(self.src, "async function douyinLoadMore(){")
-        self.assertIn("max_time=", more, "加载更多必须带上 next_max_time 游标")
-        self.assertIn("count=10", more)
-        self.assertIn("douyinCursor", more)
+        self.assertIn("nextMaxTime", more)
         self.assertIn("douyinWorksSeq", more, "加载更多不得覆盖新一次列表加载")
+        self.assertIn("douyinFetchWorks", more)
+
+    def test_account_display_prefers_display_account_and_keeps_title(self):
+        display = _function_block(
+            self.src, "function douyinDisplayAccount(status){")
+        self.assertIn("display_account", display)
+        short = _function_block(
+            self.src, "function shortAccountId(value){")
+        self.assertIn("slice(0,8)", short)
+        self.assertIn("slice(-4)", short)
+        self.assertIn("title=", self.src)
+        row = _function_block(self.src, "function renderAccountRow(platform){")
+        self.assertIn("display_account", row)
+        self.assertIn("shortAccountId", row)
+        card = _function_block(self.src, "function douyinShowAccount(show,status){")
+        self.assertIn("title", card)
 
     def test_batch_import_reuses_single_add_flow_and_reports_progress(self):
         block = _function_block(self.src, "async function douyinImportSelected(){")
@@ -2317,19 +2418,48 @@ class DouyinOfficialImportContractTest(unittest.TestCase):
         self.assertIn('$("#go").onclick=()=>submitVideoUrl()', self.src)
 
     def test_login_polling_is_cleared_on_cancel_task_switch_and_shutdown(self):
-        clear = _function_block(self.src, "function douyinLoginClearTimers(){")
+        clear = _function_block(self.src, "function accountLoginClearTimers(){")
         self.assertIn("clearTimeout", clear)
         self.assertIn("clearInterval", clear)
-        cancel = _function_block(self.src, "function douyinLoginStop(){")
-        self.assertIn("douyinLoginClearTimers()", cancel)
+        cancel = _function_block(self.src, "function accountLoginStop(){")
+        self.assertIn("accountLoginClearTimers()", cancel)
         self.assertIn("dialog.close()", cancel)
+        all_off = _function_block(self.src, "function accountCancelAll(){")
+        self.assertIn("accountConfirmCancel()", all_off,
+                      "清理必须关闭待确认的切换/退出框")
+        self.assertIn("accountLoginStop()", all_off)
         select = _function_block(self.src, "async function select(id, opts={}){")
-        self.assertIn("douyinLoginCancel()", select, "切换任务必须清理扫码轮询")
+        self.assertIn("accountCancelAll()", select, "切换任务必须清理扫码轮询")
         stop = _function_block(self.src, "function stopAllAppActivity(){")
-        self.assertIn("douyinLoginStop()", stop, "终态页必须清理扫码轮询")
+        self.assertIn("accountCancelAll()", stop, "终态页必须清理扫码轮询")
         self.assertIn("douyinImportSeq", stop, "终态页必须中断批量导入")
-        self.assertIn('$("#douyinLoginCancel").onclick', self.src)
+        self.assertIn('$("#accountLoginCancel").onclick', self.src)
         self.assertIn('addEventListener("close"', self.src)
+
+    def test_switch_and_logout_are_confirmed_before_clearing_session(self):
+        block = _function_block(self.src, "async function accountSwitch(platform){")
+        self.assertIn("accountConfirmOpen", block)
+        self.assertIn("退出将清除本机该平台登录态", block)
+        self.assertIn("accountLogoutRequest", block)
+        self.assertIn("accountLoginBegin", block)
+        self.assertLess(block.index("accountLogoutRequest"),
+                        block.index("accountLoginBegin"),
+                        "切换账号必须先退出再获取新二维码")
+        logout = _function_block(self.src, "async function accountLogout(platform){")
+        self.assertIn("accountConfirmOpen", logout)
+        self.assertIn("accountLogoutRequest", logout)
+
+    def test_cli_updates_are_fetched_at_startup_and_rendered(self):
+        block = _function_block(self.src, "async function loadCliUpdates(force=false){")
+        self.assertIn("/api/system/cli-updates", block)
+        self.assertIn("cliUpdatesLoaded", block)
+        self.assertIn("update_available", self.src)
+        self.assertIn("新版 ", self.src)
+        self.assertIn("CLI 大版本不兼容", self.src)
+        startup = self.src[self.src.index("loadList(); loadSettings();"):]
+        self.assertIn("loadCliUpdates();", startup,
+                      "启动时必须拉一次版本检查")
+        self.assertIn("loadBiliStatus();", startup)
 
 
 class AppTokenContractTest(unittest.TestCase):
@@ -2428,6 +2558,17 @@ class TranslateFeedbackContractTest(unittest.TestCase):
                       "加载态必须由 CSS 提供旋转指示器")
         self.assertRegex(css, r"\.pc-btn\.loading::after\{[^}]*var\(--accent\)")
         self.assertIn("@keyframesspin", css)
+        self.assertIn("width:12px", css, "spinner 必须是 12px 内嵌圆环")
+        self.assertIn("height:12px", css)
+        self.assertNotIn("inset:-3px", css,
+                         "spinner 不得使用负 inset 溢出按钮盒")
+        self.assertNotIn("pcPulse", self.css,
+                         "外圈光晕呼吸动画必须删除")
+        self.assertNotIn("@keyframespcPulse", css)
+        loading = re.search(r"\.pc-btn\.loading\{([^}]*)\}", css)
+        self.assertIsNotNone(loading)
+        self.assertIn("padding", loading.group(1),
+                      "加载态必须预留内边距，避免文字与 spinner 重叠")
 
     def test_translation_poll_is_cleaned_up_with_the_view(self):
         reset = self._block("function resetTranslationCache(){")
@@ -2445,6 +2586,178 @@ class TranslateFeedbackContractTest(unittest.TestCase):
         start = self.src.index(header)
         end = self.src.index("\n}\n", start) + 3
         return self.src[start:end]
+
+
+class CliManagedInstallContractTest(unittest.TestCase):
+    """平台账号卡一键安装（受控副本）的前端静态契约。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = _read_source()
+        with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_install_endpoints_and_progress_are_consumed(self):
+        self.assertIn("/api/douyin/official/install", self.src)
+        self.assertIn("/api/bili/install", self.src)
+        self.assertIn("/api/douyin/official/install/progress", self.src)
+        self.assertIn("/api/bili/install/progress", self.src)
+        start = _function_block(
+            self.src, "async function accountInstallStart(platform){")
+        self.assertIn('method:"POST"', start)
+        self.assertIn("409", start,
+                      "409 表示已有安装进行中，应接管轮询而不是报错")
+        poll = _function_block(
+            self.src, "function accountInstallPoll(platform,seq){")
+        self.assertIn("setTimeout", poll, "安装进度必须串行轮询")
+        self.assertIn("st.seq", poll)
+
+    def test_supported_and_managed_versions_drive_the_button(self):
+        for token in ("supported_version", "managed_version",
+                      "install_in_progress"):
+            self.assertIn(token, self.src)
+        render = _function_block(self.src, "function renderAccountRow(platform){")
+        self.assertIn("cli_install", render)
+        install_pos = render.index('["cli_install"')
+        guide_pos = render.index('["install","安装指引"]')
+        self.assertLess(install_pos, guide_pos,
+                        "一键安装必须排在安装指引之前")
+        self.assertIn("一键切换到支持版本", self.src)
+        self.assertIn("安装本软件支持版本", self.src)
+
+    def test_failure_state_exposes_retry_label_and_error(self):
+        render = _function_block(self.src, "function renderAccountRow(platform){")
+        self.assertIn("cli_install", render)
+        self.assertIn("重试安装", self.src)
+        self.assertIn("st.state===\"error\"", self.src)
+        status = _function_block(
+            self.src, "function renderAccountInstallStatus(platform,installed,updates){")
+        self.assertIn("error", status)
+        self.assertIn("downloaded", status)
+
+    def test_card_markup_has_note_progress_and_retry_elements(self):
+        for platform in ("douyin", "bili"):
+            self.assertIn('id="accountInstallNote-%s"' % platform, self.html)
+            self.assertIn('id="accountInstallProgress-%s"' % platform, self.html)
+            self.assertIn('id="accountInstallText-%s"' % platform, self.html)
+            self.assertIn('id="accountInstallBar-%s"' % platform, self.html)
+        self.assertRegex(self.css, r"\.account-install-note\{")
+        self.assertRegex(self.css, r"\.account-install-progress\{")
+        self.assertRegex(self.css, r"\.account-install-progress \.dl-bar\{")
+
+
+class CliJobAndDiscoveryContractTest(unittest.TestCase):
+    """CLI 发现作业、设置一键安装与导出菜单 hover-intent 的静态契约。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = _read_source()
+        with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_jobs_endpoint_posts_shared_contract_then_polls_every_second(self):
+        block = _function_block(self.src, "async function cliJobRun(options){")
+        self.assertIn('api("/api/cli-jobs"', block)
+        self.assertIn("method:\"POST\"", block)
+        for key in ("platform:task.platform", "action:task.action", "source:task.source"):
+            self.assertIn(key, block)
+        self.assertIn("/api/cli-jobs/${encodeURIComponent(task.jobId)}", block)
+        self.assertIn("const CLI_JOB_POLL_MS=1000", self.src)
+        self.assertIn("CLI_JOB_POLL_MS", block)
+        self.assertIn('||"running"', block)
+        self.assertIn("status===\"error\"", block)
+        self.assertIn("initialState===\"done\"", block,
+                      "POST 直接返回 done 快照（后端缓存命中）必须立即渲染")
+        self.assertIn("queued", self.src, "作业阶段必须映射成可读中文")
+        self.assertIn("CLI_JOB_STAGE_LABELS", self.src)
+
+    def test_running_text_reports_elapsed_seconds_and_terminal_stops_polling(self):
+        loading = _function_block(self.src, "function douyinLoadingText(source,task,state){")
+        self.assertIn("正在读取", loading)
+        self.assertIn("已用", loading)
+        self.assertIn("cliJobElapsedSeconds(task,state)", loading)
+        self.assertIn("state.stage", loading, "running 阶段必须进入进度文案")
+        self.assertIn("秒", loading)
+        self.assertIn("settle({ok:true,result:cliJobResult(state),raw:state})", self.src)
+        self.assertIn("cliJobTasks.delete(task.id)", self.src)
+
+    def test_cache_ttl_matches_backend_platform_windows(self):
+        self.assertIn("const DOUYIN_CACHE_TTL_MS=120000", self.src)
+        self.assertIn("const BILI_CACHE_TTL_MS=60000", self.src)
+        source = _function_block(self.src, "function douyinSelectSource(source){")
+        self.assertIn("douyinCacheFresh(cached)", source)
+        bili = _function_block(self.src, "function biliSelectSource(source){")
+        self.assertIn("biliCacheFresh(cached)", bili)
+        self.assertIn("dataset.fromCache", self.src,
+                      "from_cache 必须进入渲染状态，而不是丢弃字段")
+        self.assertIn("from_cache", self.src)
+
+    def test_both_discovery_lists_send_platform_and_source_to_jobs(self):
+        dy = _function_block(self.src, "async function douyinFetchWorks(source,cursor=null){")
+        self.assertIn('platform:"douyin"', dy)
+        self.assertIn('action:"works"', dy)
+        self.assertIn("count:DOUYIN_PAGE_SIZE", dy)
+        self.assertIn("max_time:cursor", dy)
+        bili = _function_block(self.src, "async function biliFetchWorks(source){")
+        self.assertIn('platform:"bili"', bili)
+        self.assertIn('action:"works"', bili)
+        self.assertIn("count:BILI_PAGE_SIZE", bili)
+        self.assertNotIn("max_time", bili,
+                         "作业层的 B站契约不提供翻页游标")
+        self.assertIn('const BILI_SOURCES=["history","later"]', self.src,
+                      "B站作业只支持 history/later（收藏夹需先选夹）")
+        for source in ("favorites", "history", "later"):
+            self.assertIn('"%s"' % source, self.src)
+
+    def test_discovery_jobs_are_cancelled_on_task_switch_and_terminal_page(self):
+        select = _function_block(self.src, "async function select(id, opts={}){")
+        self.assertIn("cliJobCancelAll()", select)
+        stop = _function_block(self.src, "function stopAllAppActivity(){")
+        self.assertIn("cliJobCancelAll()", stop)
+        invalidate = _function_block(self.src, "function douyinInvalidateCache(){")
+        self.assertIn('cliJobCancelPlatform("douyin")', invalidate)
+        bili_invalidate = _function_block(self.src, "function biliInvalidateCache(){")
+        self.assertIn('cliJobCancelPlatform("bili")', bili_invalidate)
+
+    def test_account_action_click_cannot_close_settings_after_innerhtml_rebuild(self):
+        self.assertIn("!document.body.contains(e.target)", self.src,
+                      "外侧点击判定必须忽略已脱离 DOM 的账号动作 target")
+        self.assertIn('e.target.closest("[data-account-action]")', self.src)
+        self.assertIn("if(ev&&typeof ev.stopPropagation===\"function\")ev.stopPropagation();",
+                      self.src)
+        row = _function_block(self.src, "function renderAccountRow(platform){")
+        self.assertIn("activeAction", row)
+        self.assertIn("focus({preventScroll:true})", row)
+
+    def test_export_menu_has_200ms_hover_intent_and_keeps_other_close_paths(self):
+        self.assertIn("const EXPORT_MENU_HOVER_DELAY=200", self.src)
+        self.assertIn("function scheduleExportHoverClose(){", self.src)
+        self.assertIn("function cancelExportHoverClose(){", self.src)
+        self.assertRegex(self.src, r'#exportMenu"\)\.addEventListener\("mouseenter"')
+        self.assertRegex(self.src, r'#exportMenu"\)\.addEventListener\("mouseleave"')
+        self.assertRegex(self.src, r'#exportBtn"\)\.addEventListener\("mouseleave"')
+        self.assertIn("closeExportMenu(true)", self.src)
+        # 外侧点击、Esc 与 Tab 路径保留
+        self.assertIn("document.addEventListener(\"click\",e=>{", self.src)
+        self.assertIn('if(e.key==="Escape"){ e.preventDefault(); e.stopPropagation(); closeExportMenu(true); return; }',
+                      self.src)
+        self.assertIn('if(e.key==="Tab")closeExportMenu(true);', self.src)
+
+    def test_bili_discovery_card_shares_the_douyin_layout_and_styles(self):
+        for element_id in ("biliCard", "biliStatus", "biliActions",
+                           "biliHistory", "biliLater", "biliBody", "biliList",
+                           "biliEnd", "biliSelectAll",
+                           "biliImportSelected", "biliProgress"):
+            self.assertIn('id="%s"' % element_id, self.html,
+                          "B站发现列表缺少 #%s" % element_id)
+        self.assertRegex(self.css, r"\.bili-import\{[^}]*position:relative")
+        self.assertIn("function biliItemRow(", self.src)
+        self.assertIn("douyin-item-select", _function_block(
+            self.src, "function biliItemRow(item,index){"))
 
 
 class EnvironmentAndShutdownCopyContractTest(unittest.TestCase):

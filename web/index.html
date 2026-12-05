@@ -58,6 +58,10 @@
     <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从抖音账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
     <div class="douyin-panel glass-panel" role="group" aria-label="从抖音账号导入">
       <p class="douyin-status" id="douyinStatus" role="status" aria-live="polite">正在检查抖音官方 CLI…</p>
+      <div class="douyin-account" id="douyinAccountBar" hidden>
+        <span class="douyin-account-id" id="douyinAccountId"></span>
+        <button class="btn ghost douyin-account-switch" id="douyinAccountSwitch" type="button">切换账号</button>
+      </div>
       <div class="douyin-tabs" id="douyinActions" role="tablist" aria-label="抖音作品来源" hidden>
         <button class="btn ghost douyin-tab" id="douyinOwn" type="button" role="tab" aria-selected="true" aria-controls="douyinBody"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 我的作品</button>
         <button class="btn ghost douyin-tab" id="douyinFav" type="button" role="tab" aria-selected="false" aria-controls="douyinBody"><svg class="ico sm" aria-hidden="true"><use href="#i-plus"/></svg> 我的收藏</button>
@@ -74,6 +78,32 @@
           <button class="btn douyin-import-selected" id="douyinImportSelected" type="button" disabled>导入所选 (0)</button>
         </div>
         <p class="douyin-progress" id="douyinProgress" role="status" aria-live="polite" hidden></p>
+      </div>
+    </div>
+  </details>
+  <details class="douyin-import bili-import" id="biliCard">
+    <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从 B站账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+    <div class="douyin-panel glass-panel" role="group" aria-label="从 B站账号导入">
+      <p class="douyin-status" id="biliStatus" role="status" aria-live="polite">正在检查 B站 CLI…</p>
+      <div class="douyin-account" id="biliAccountBar" hidden>
+        <span class="douyin-account-id" id="biliAccountId"></span>
+        <button class="btn ghost douyin-account-switch" id="biliAccountSwitch" type="button">切换账号</button>
+      </div>
+      <div class="douyin-tabs" id="biliActions" role="tablist" aria-label="B站内容来源" hidden>
+        <button class="btn ghost douyin-tab" id="biliHistory" type="button" role="tab" aria-selected="true" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 观看历史</button>
+        <button class="btn ghost douyin-tab" id="biliLater" type="button" role="tab" aria-selected="false" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-play"/></svg> 稍后再看</button>
+      </div>
+      <button class="btn ghost douyin-login-btn" id="biliLogin" type="button" hidden><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 扫码登录</button>
+      <div class="douyin-body" id="biliBody" role="tabpanel" aria-labelledby="biliHistory" hidden>
+        <div class="douyin-list" id="biliList" role="list" aria-live="polite"></div>
+        <div class="douyin-more-row">
+          <p class="douyin-end" id="biliEnd" role="status" hidden>已全部加载</p>
+        </div>
+        <div class="douyin-batch" id="biliBatch" hidden>
+          <button class="btn ghost douyin-select-all" id="biliSelectAll" type="button" aria-pressed="false" disabled>全选</button>
+          <button class="btn douyin-import-selected" id="biliImportSelected" type="button" disabled>导入所选 (0)</button>
+        </div>
+        <p class="douyin-progress" id="biliProgress" role="status" aria-live="polite" hidden></p>
       </div>
     </div>
   </details>
@@ -132,7 +162,10 @@
       <div class="field"><label for="setTranslateLang">字幕翻译语言</label><select id="setTranslateLang" name="translate_target_language"><option value="zh">简体中文</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option></select></div>
       <div class="setting-row"><label class="switch" for="setAutoTranslate">打开任务时显示译文 <input type="checkbox" id="setAutoTranslate" /></label><button class="hint-icon" type="button" data-tip="字幕语种与翻译语言不同时，在原文下方显示一行译文。翻译使用 AI 总结模型，同一任务只翻译一次。" aria-label="译文说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="setting-row"><label class="switch" for="setAutoSubs">打开任务时显示悬浮字幕 <input type="checkbox" id="setAutoSubs" /></label><button class="hint-icon" type="button" data-tip="在播放器画面底部显示当前字幕，全屏时同样可见。播放器控制条上的“译文 / 字幕”按钮只对当次生效。" aria-label="悬浮字幕说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
-      <div class="field"><label for="setSubsFontSize">字幕字号（px）</label><input id="setSubsFontSize" name="subs_font_size" type="number" min="12" max="28" step="1" value="15" inputmode="numeric" /></div>
+      <div class="field-row">
+        <div class="field"><label for="setSubsFontSize">预览窗口字幕字号（px）</label><input id="setSubsFontSize" name="subs_font_size" type="number" min="12" max="28" step="1" value="15" inputmode="numeric" /></div>
+        <div class="field"><label for="setSubsFontSizeFullscreen">全屏字幕字号（px）</label><input id="setSubsFontSizeFullscreen" name="subs_font_size_fullscreen" type="number" min="12" max="48" step="1" value="25" inputmode="numeric" /></div>
+      </div>
       <div class="field"><label for="setSubsBgOpacity">字幕背景不透明度 <output id="setSubsBgOpacityValue" for="setSubsBgOpacity">62%</output></label><input id="setSubsBgOpacity" name="subs_bg_opacity" type="range" min="0" max="100" step="1" value="62" /></div>
     </div>
 
@@ -158,7 +191,7 @@
       </div>
       <div class="field"><label for="setBase">API 地址</label><input id="setBase" name="api_base" value="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false" /></div>
       <button class="btn ghost" id="setModelFetch" type="button">获取模型列表</button>
-      <div class="field"><label for="setModelManual">手动添加模型 ID</label><div class="field-inline"><input id="setModelManual" name="model_manual" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="中转站模型 ID" /><button class="btn ghost" id="setModelAdd" type="button">添加</button></div></div>
+      <div class="hintline" id="setModelHint">请先获取模型列表：点击上方“获取模型列表”按钮，下拉只显示实际获取到的模型。</div>
       <div class="field"><div class="field-label"><label for="setKey">AI 总结 API Key</label><button class="hint-icon" type="button" id="keyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="AI 总结密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setKey" name="summary_api_key" type="password" autocomplete="current-password" placeholder="sk-..." /></div>
       <div class="btn-pair">
         <button class="btn ghost keyclear" id="setKeyClear" type="button">清除密钥</button>
@@ -271,6 +304,43 @@
       <div class="storage-box">
         <div class="env-status" id="storageStats" role="status">正在统计磁盘占用…</div>
         <button class="btn ghost" id="storageCleanup" type="button">清理已完成任务的原视频、音频与抽帧（保留字幕与总结）</button>
+      </div>
+    </div>
+
+    <div class="sec accent sec-base">平台账号</div>
+    <div class="card account-card" id="accountCard">
+      <p class="hintline">抖音与 B站通道都调用你本机已安装的 CLI；本软件只读调用，不代登录、不读取凭据文件。</p>
+      <div class="account-row" id="accountRow-douyin">
+        <div class="account-head">
+          <span class="account-name">抖音</span>
+          <span class="account-badge" id="accountBadge-douyin">检测中…</span>
+          <span class="account-update" id="accountUpdate-douyin" hidden></span>
+        </div>
+        <div class="account-meta" id="accountMeta-douyin"></div>
+        <p class="account-incompat" id="accountIncompat-douyin" role="alert" hidden></p>
+        <div class="account-actions" id="accountActions-douyin"></div>
+        <p class="account-install-note" id="accountInstallNote-douyin" hidden></p>
+        <div class="account-install-progress" id="accountInstallProgress-douyin" hidden>
+          <div class="dl-bar" aria-hidden="true"><i id="accountInstallBar-douyin"></i></div>
+          <p class="account-install-progress-text" id="accountInstallText-douyin" role="status"></p>
+        </div>
+        <div class="account-install" id="accountInstall-douyin" hidden></div>
+      </div>
+      <div class="account-row" id="accountRow-bili">
+        <div class="account-head">
+          <span class="account-name">B站</span>
+          <span class="account-badge" id="accountBadge-bili">检测中…</span>
+          <span class="account-update" id="accountUpdate-bili" hidden></span>
+        </div>
+        <div class="account-meta" id="accountMeta-bili"></div>
+        <p class="account-incompat" id="accountIncompat-bili" role="alert" hidden></p>
+        <div class="account-actions" id="accountActions-bili"></div>
+        <p class="account-install-note" id="accountInstallNote-bili" hidden></p>
+        <div class="account-install-progress" id="accountInstallProgress-bili" hidden>
+          <div class="dl-bar" aria-hidden="true"><i id="accountInstallBar-bili"></i></div>
+          <p class="account-install-progress-text" id="accountInstallText-bili" role="status"></p>
+        </div>
+        <div class="account-install" id="accountInstall-bili" hidden></div>
       </div>
     </div>
 
@@ -444,17 +514,26 @@
   </div>
 </dialog>
 
-<dialog class="app-dialog douyin-login-dialog glass-panel" id="douyinLoginDialog" aria-labelledby="douyinLoginTitle" aria-describedby="douyinLoginHint">
-  <h2 id="douyinLoginTitle">扫码登录抖音</h2>
-  <div class="douyin-qr" id="douyinQrBox">
-    <img class="douyin-qr-img" id="douyinQrImage" alt="抖音登录二维码" width="220" height="220" />
+<dialog class="app-dialog account-login-dialog glass-panel" id="accountLoginDialog" aria-labelledby="accountLoginTitle" aria-describedby="accountLoginHint">
+  <h2 id="accountLoginTitle">扫码登录</h2>
+  <div class="account-qr" id="accountQrBox">
+    <img class="account-qr-img" id="accountQrImage" alt="登录二维码" width="220" height="220" />
   </div>
-  <p class="dialog-description douyin-login-hint" id="douyinLoginHint">请用抖音扫一扫扫描下方二维码完成登录</p>
-  <p class="douyin-login-countdown" id="douyinLoginCountdown" role="status" aria-live="polite"></p>
-  <p class="douyin-login-error" id="douyinLoginError" role="alert" hidden></p>
+  <p class="dialog-description account-login-hint" id="accountLoginHint">请用对应 App 扫一扫扫描下方二维码完成登录</p>
+  <p class="account-login-countdown" id="accountLoginCountdown" role="status" aria-live="polite"></p>
+  <p class="account-login-error" id="accountLoginError" role="alert" hidden></p>
   <div class="dialog-actions">
-    <button class="btn ghost" id="douyinLoginRetry" type="button" hidden>重新获取二维码</button>
-    <button class="btn ghost" id="douyinLoginCancel" type="button" autofocus>取消</button>
+    <button class="btn ghost" id="accountLoginRetry" type="button" hidden>重新获取二维码</button>
+    <button class="btn ghost" id="accountLoginCancel" type="button" autofocus>取消</button>
+  </div>
+</dialog>
+
+<dialog class="app-dialog" id="accountConfirmDialog" aria-labelledby="accountConfirmTitle" aria-describedby="accountConfirmMessage">
+  <h2 id="accountConfirmTitle">切换账号</h2>
+  <p class="dialog-description" id="accountConfirmMessage">退出将清除本机该平台登录态。</p>
+  <div class="dialog-actions">
+    <button class="btn ghost" id="accountConfirmCancel" type="button">取消</button>
+    <button class="btn danger" id="accountConfirmOk" type="button">确认</button>
   </div>
 </dialog>
 

@@ -8,6 +8,9 @@
 未安装或未授权时返回结构化降级信息，不影响用户继续手动粘贴作品链接导入。
 所有函数都支持注入 ``runner``，便于离线测试；默认 runner 只调用本机 CLI，
 不访问网络，也不会打印令牌或凭据。
+
+账号会话只包含扫码登录（``login_begin`` / ``login_complete``）与退出登录
+（``logout``）；内容侧仍是只读发现，不写任何抖音数据。
 """
 import base64
 import json
@@ -16,11 +19,18 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+
+import cli_install
+import cli_versions
 
 CLI_NAME = "douyin-open-cli"
 DEFAULT_TIMEOUT = 30
 CREATE_NO_WINDOW = 0x08000000
+
+SUPPORTED_MAJOR = cli_versions.SUPPORTED_MAJOR
+INCOMPATIBLE_HINT = cli_versions.INCOMPATIBLE_HINT
 
 SOURCES = ("own", "favorites")
 REQUIRED_SCOPES = frozenset({
@@ -36,6 +46,9 @@ PENDING_STATUSES = frozenset({
 })
 EXPIRED_STATUSES = frozenset({"expired", "timeout", "timed_out"})
 DEFAULT_RETRY_SECONDS = 2
+PROBE_TIMEOUT = 5.0
+PROBE_CACHE_TTL_SECONDS = 30.0
+STATUS_CACHE_TTL_SECONDS = 10.0
 
 INSTALL_HINT = (
     "未检测到抖音官方命令行工具 douyin-open-cli。请按官方文档安装（Windows 默认"
@@ -52,6 +65,9 @@ FALLBACK_HINT = (
     "抓取管线完成。")
 READY_HINT = (
     "官方通道已就绪：仅用于发现自有作品与收藏；媒体获取仍走本机 Edge 抓取管线。")
+CHECKING_HINT = (
+    "正在检查或更新抖音官方 CLI，请稍候；检查完成后会自动恢复读取，"
+    "也可继续手动粘贴作品链接导入。")
 
 _AUTH_MARKERS = (
     "AUTH_REQUIRED",
@@ -65,7 +81,6 @@ _AUTH_MARKERS = (
     "需要重新登录",
     "重新扫码",
 )
-_VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?")
 _SECRET_PATTERN = re.compile(
     r"(?i)\b(access_token|refresh_token|token|secret|authorization|password)"
     r"\s*[:=]\s*[\"']?([^\s\"',}]+)")
@@ -89,6 +104,184 @@ class CliCallError(OfficialCliError):
     category = "cli_error"
 
 
+class IncompatibleCliError(OfficialCliError):
+    category = "incompatible"
+
+
+# 已探测到的 CLI 版本按可执行路径缓存：数据端点据此做兼容门禁，不再额外调用
+# 一次 --version（避免每次请求多起一个进程）。
+_KNOWN_VERSIONS = {}
+
+
+def remember_cli_version(version, path):
+    if version and path:
+        _KNOWN_VERSIONS[str(path)] = str(version)
+
+
+def known_cli_version(path=None):
+    return _KNOWN_VERSIONS.get(str(path or ""))
+
+
+# 昵称只来自自有作品条目的 RelatedUserInfo.BaseInfo.Nickname；收藏夹里的昵称
+# 是原作者的，不能冒充当前登录账号。按可执行文件路径登记，登出时清除。
+_KNOWN_NICKNAMES = {}
+_NICKNAME_LOCK = threading.RLock()
+
+
+def remember_nickname(nickname, path=None):
+    text = str(nickname or "").strip()
+    key = str(path or "")
+    if not text or not key:
+        return
+    with _NICKNAME_LOCK:
+        changed = _KNOWN_NICKNAMES.get(key) != text
+        _KNOWN_NICKNAMES[key] = text
+    if changed:
+        # 昵称刚被作品列表发现时，让下一次 status 立即展示，而不是等 TTL。
+        reset_status_cache()
+
+
+def known_nickname(path=None):
+    with _NICKNAME_LOCK:
+        return _KNOWN_NICKNAMES.get(str(path or ""))
+
+
+def forget_nickname(path=None):
+    with _NICKNAME_LOCK:
+        _KNOWN_NICKNAMES.pop(str(path or ""), None)
+
+
+# --version 探测：只看文件是否存在不足以判断 CLI 可用。注入 runner 时（测试）
+# 每次都真实探测，避免不同假 runner 之间串味；真实 runner 的结果按进程缓存。
+_PROBE_CACHE = {}
+_PROBE_LOCK = threading.RLock()
+_STATUS_CACHE = {}
+_STATUS_LOCK = threading.RLock()
+
+
+def reset_probe_cache():
+    with _PROBE_LOCK:
+        _PROBE_CACHE.clear()
+
+
+def reset_status_cache():
+    with _STATUS_LOCK:
+        _STATUS_CACHE.clear()
+
+
+def _parse_version_output(text):
+    text = str(text or "").strip()
+    if not text:
+        return None
+    if text.startswith("{"):
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            candidates = [payload.get("version")]
+            if isinstance(data, dict):
+                candidates.append(data.get("version"))
+            elif isinstance(data, str):
+                candidates.append(data)
+            for candidate in candidates:
+                parts = cli_versions.parse_version(candidate)
+                if parts is not None:
+                    return cli_versions.format_version(parts)
+            return None
+    parts = cli_versions.parse_version(text)
+    return cli_versions.format_version(parts) if parts is not None else None
+
+
+def probe_cli(path, runner=None, timeout=PROBE_TIMEOUT, force=False):
+    """执行 ``<exe> --version`` 判定 CLI 可用性。
+
+    返回 ``{"state": "ready"|"checking"|"missing", "version": ...}``：
+    能启动即 ready（版本可能解析不出）；超时、文件被占用等瞬时失败判
+    checking，绝不误报未安装；只有文件不存在/无法启动才判 missing。
+    """
+    exe = str(path or "").strip()
+    if not exe:
+        return {"state": "missing", "version": None}
+    cacheable = runner is None
+    moment = time.monotonic()
+    key = os.path.normcase(exe)
+    if cacheable and not force:
+        with _PROBE_LOCK:
+            entry = _PROBE_CACHE.get(key)
+            if entry is not None and entry[0] > moment:
+                return dict(entry[1])
+    runner = default_runner if runner is None else runner
+    try:
+        result = runner([exe, "--version"], timeout)
+    except FileNotFoundError:
+        outcome = {"state": "missing", "version": None}
+    except (subprocess.TimeoutExpired, TimeoutError):
+        outcome = {"state": "checking", "version": None}
+    except (OSError, subprocess.SubprocessError):
+        outcome = {"state": "checking", "version": None}
+    else:
+        _returncode, stdout, stderr = _unpack(result)
+        # 能启动就说明已安装；--version 不支持的 CLI 也只是版本未知，
+        # 继续走 auth status，不能因为版本旗标失败就判“未安装”。
+        outcome = {"state": "ready",
+                   "version": _parse_version_output(stdout or stderr)}
+    # missing 不缓存：用户可能刚在另一个终端装好，下一次 status 应立即看到。
+    if cacheable and outcome["state"] != "missing":
+        with _PROBE_LOCK:
+            _PROBE_CACHE[key] = (
+                moment + PROBE_CACHE_TTL_SECONDS, dict(outcome))
+    return outcome
+
+
+def _install_pending(platform):
+    try:
+        if cli_install.install_in_progress(platform):
+            return True
+        state = (cli_install.progress(platform) or {}).get("state")
+    except Exception:
+        return False
+    return state in ("downloading", "installing")
+
+
+def _status_cache_key(exe, data_dir):
+    root = os.path.abspath(data_dir) if data_dir else ""
+    return (str(exe or ""), root)
+
+
+def _status_cache_get(key, now=None):
+    moment = time.monotonic() if now is None else now
+    with _STATUS_LOCK:
+        entry = _STATUS_CACHE.get(key)
+        if entry is None or entry[0] <= moment:
+            _STATUS_CACHE.pop(key, None)
+            return None
+        return dict(entry[1])
+
+
+def _status_cache_put(key, payload, now=None):
+    moment = time.monotonic() if now is None else now
+    with _STATUS_LOCK:
+        _STATUS_CACHE[key] = (
+            moment + STATUS_CACHE_TTL_SECONDS, dict(payload))
+
+
+def _ensure_compatible(path=None, runner=None):
+    exe = cli_path() if path is None else path
+    version = known_cli_version(exe) if exe else None
+    if not version:
+        return
+    if runner is not None and not cli_versions.is_compatible(version):
+        # 进程内已知越界时用本次调用的 runner 复核一次，避免旧状态卡死新版本；
+        # 兼容时零额外调用。
+        fresh = _cli_version(exe, runner)
+        if fresh is not None:
+            version = fresh
+    if version and not cli_versions.is_compatible(version):
+        raise IncompatibleCliError(INCOMPATIBLE_HINT)
+
+
 def _safe_text(value, limit=300):
     """单行化、脱敏并截断 CLI 输出，避免把凭据或超长报文带给前端。"""
     text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
@@ -97,9 +290,19 @@ def _safe_text(value, limit=300):
 
 
 def cli_path(env=None, which=None):
-    """返回 douyin-open-cli 可执行文件路径；找不到时返回空字符串。"""
+    """返回 douyin-open-cli 可执行文件路径；找不到时返回空字符串。
+
+    优先级：``AIVIDEO_DOUYIN_CLI`` 显式覆盖 → 本软件受控副本（一键安装）→
+    PATH → 官方默认安装位置。用户自装的副本只在受控副本存在时被让位，绝不改写。
+    """
     env = os.environ if env is None else env
     which = shutil.which if which is None else which
+    override = (env.get("AIVIDEO_DOUYIN_CLI") or "").strip()
+    if override:
+        return override
+    managed = cli_install.managed_cli_path("douyin", env=env)
+    if managed:
+        return managed
     for name in (CLI_NAME, CLI_NAME + ".exe"):
         found = which(name)
         if found:
@@ -231,10 +434,12 @@ def _qr_data_url(raw_path):
 
 def login_begin(runner=None, path=None):
     """启动扫码登录；已登录直接返回，待扫码时返回二维码 data URL 与轮询参数。"""
+    _ensure_compatible(path, runner)
     envelope = run_cli(["auth", "login", "--begin"], runner=runner, path=path)
     data = _payload_data(envelope)
     status = _status_text(data)
     if status in LOGGED_IN_STATUSES:
+        reset_status_cache()
         return {"state": "logged_in"}
     if status in PENDING_STATUSES:
         raw_path = data.get("qr_image_path") or data.get("qr_path") or ""
@@ -257,6 +462,7 @@ def login_begin(runner=None, path=None):
 
 def login_complete(runner=None, path=None):
     """串行查询一次扫码结果，返回 logged_in/pending/expired/error 四态之一。"""
+    _ensure_compatible(path, runner)
     try:
         envelope = run_cli(["auth", "login", "--complete"],
                            runner=runner, path=path)
@@ -267,6 +473,7 @@ def login_complete(runner=None, path=None):
     detail = _error_message(envelope) or _safe_text(
         data.get("message") or data.get("err_msg"))
     if status in LOGGED_IN_STATUSES:
+        reset_status_cache()
         return {"state": "logged_in", "detail": detail or "登录成功"}
     if status in PENDING_STATUSES:
         return {
@@ -329,79 +536,190 @@ def run_cli(args, timeout=DEFAULT_TIMEOUT, runner=None, path=None):
     return payload
 
 
-def _version_text(value):
-    text = str(value or "").strip()
-    match = _VERSION_PATTERN.search(text)
-    if match:
-        return match.group(0)
-    return text.splitlines()[0][:64] if text else None
-
-
 def _cli_version(exe, runner=None):
-    runner = default_runner if runner is None else runner
-    try:
-        result = runner([exe, "--version"], 10)
-    except (subprocess.SubprocessError, OSError, TimeoutError):
-        return None
-    _returncode, stdout, stderr = _unpack(result)
-    text = (stdout or stderr or "").strip()
+    version = cli_versions.detect_version(exe, runner)
+    remember_cli_version(version, exe)
+    return version
+
+
+def _account_id(data):
+    for key in ("open_id", "openid", "openId", "account_id"):
+        value = data.get(key)
+        if value not in (None, ""):
+            return str(value).strip() or None
+    user = data.get("user")
+    if isinstance(user, dict):
+        for key in ("open_id", "openid", "openId"):
+            value = user.get(key)
+            if value not in (None, ""):
+                return str(value).strip() or None
+    return None
+
+
+def mask_account_id(value, head=8, tail=4):
+    """长账号 ID 只保留前 8 位与后 4 位，短 ID 原样返回。"""
+    text = str(value or "").strip()
     if not text:
+        return ""
+    if len(text) <= head + tail:
+        return text
+    return text[:head] + "…" + text[-tail:]
+
+
+def display_account(account_id, nickname=None):
+    """返回可读的授权账号文案；有真实昵称时优先展示，否则回退掩码 OpenID。"""
+    nick = str(nickname or "").strip()
+    if nick:
+        return "已授权账号（昵称：%s）" % nick
+    masked = mask_account_id(account_id)
+    if not masked:
         return None
-    if text.startswith("{"):
-        try:
-            payload = json.loads(text)
-        except ValueError:
-            payload = None
-        if isinstance(payload, dict):
-            data = payload.get("data")
-            candidates = [payload.get("version")]
-            if isinstance(data, dict):
-                candidates.append(data.get("version"))
-            elif isinstance(data, str):
-                candidates.append(data)
-            for candidate in candidates:
-                if candidate:
-                    return _version_text(candidate)
-    return _version_text(text)
+    return "已授权账号（OpenID %s）" % masked
 
 
-def status(runner=None, path=None):
-    """官方通道状态；未安装不抛错，返回 installed=False 与中文指引。"""
-    exe = cli_path() if path is None else path
+def _nickname_from_status(data):
+    """auth status 可能带昵称；缺省时由作品条目登记池补位。"""
+    if not isinstance(data, dict):
+        return None
+    nodes = [data]
+    for key in ("user", "UserInfo", "RelatedUserInfo"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            nodes.append(value)
+            base = value.get("BaseInfo")
+            if isinstance(base, dict):
+                nodes.append(base)
+    for node in nodes:
+        for name_key in ("Nickname", "nickname", "NickName", "nick_name",
+                         "name"):
+            value = node.get(name_key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+def _not_installed_payload(update_available, checking=False,
+                           hint=INSTALL_HINT, version=None):
+    return {"installed": False, "checking": checking, "logged_in": False,
+            "cli_version": version, "account_id": None,
+            "display_account": None, "nickname": None,
+            "compatible": cli_versions.is_compatible(version),
+            "update_available": update_available, "hint": hint}
+
+
+def _checking_payload(update_available, installed=False, version=None):
+    return {"installed": bool(installed), "checking": True, "logged_in": False,
+            "cli_version": version, "account_id": None,
+            "display_account": None, "nickname": None,
+            "compatible": cli_versions.is_compatible(version),
+            "update_available": update_available, "hint": CHECKING_HINT}
+
+
+def _status_payload(runner, exe, update_available):
     if not exe:
-        return {"installed": False, "logged_in": False,
-                "cli_version": None, "hint": INSTALL_HINT}
-    version = _cli_version(exe, runner)
+        if _install_pending("douyin"):
+            return _checking_payload(update_available)
+        return _not_installed_payload(update_available)
+    probe = probe_cli(exe, runner)
+    if probe["state"] == "missing":
+        if _install_pending("douyin"):
+            return _checking_payload(update_available)
+        return _not_installed_payload(update_available)
+    version = probe["version"] or known_cli_version(exe)
+    compatible = cli_versions.is_compatible(version)
+    if probe["state"] == "checking":
+        # 超时/文件被占用等瞬时失败：保持“检查中”，不误报未安装。
+        return _checking_payload(update_available, installed=True,
+                                 version=version)
+    if version:
+        remember_cli_version(version, exe)
     try:
         envelope = run_cli(["auth", "status"], runner=runner, path=exe)
     except NotInstalledError:
-        return {"installed": False, "logged_in": False,
-                "cli_version": None, "hint": INSTALL_HINT}
+        if _install_pending("douyin"):
+            return _checking_payload(update_available)
+        return _not_installed_payload(update_available)
     except AuthRequiredError:
-        return {"installed": True, "logged_in": False,
-                "cli_version": version, "hint": LOGIN_HINT}
+        return {"installed": True, "checking": False, "logged_in": False,
+                "cli_version": version, "account_id": None,
+                "display_account": None, "nickname": None,
+                "compatible": compatible,
+                "update_available": update_available, "hint": LOGIN_HINT}
     except OfficialCliError as exc:
-        return {"installed": True, "logged_in": False,
-                "cli_version": version,
+        return {"installed": True, "checking": False, "logged_in": False,
+                "cli_version": version, "account_id": None,
+                "display_account": None, "nickname": None,
+                "compatible": compatible,
+                "update_available": update_available,
                 "hint": "抖音官方 CLI 状态检查失败：%s；%s" % (
                     _safe_text(exc), FALLBACK_HINT)}
 
     data = envelope.get("data")
     data = data if isinstance(data, dict) else {}
     if not bool(data.get("logged_in")):
-        return {"installed": True, "logged_in": False,
-                "cli_version": version, "hint": LOGIN_HINT}
+        return {"installed": True, "checking": False, "logged_in": False,
+                "cli_version": version, "account_id": None,
+                "display_account": None, "nickname": None,
+                "compatible": compatible,
+                "update_available": update_available, "hint": LOGIN_HINT}
     missing = data.get("missing_scopes")
     missing = [str(scope) for scope in missing] if isinstance(missing, list) else []
     missing_required = [scope for scope in missing if scope in REQUIRED_SCOPES]
     if missing_required:
-        return {"installed": True, "logged_in": False,
-                "cli_version": version,
+        return {"installed": True, "checking": False, "logged_in": False,
+                "cli_version": version, "account_id": None,
+                "display_account": None, "nickname": None,
+                "compatible": compatible,
+                "update_available": update_available,
                 "hint": "授权缺少必要权限（%s）。请运行 douyin-open-cli auth login "
                         "重新扫码授权；也可继续手动粘贴作品链接导入。" %
                         "、".join(missing_required)}
-    return {"installed": True, "logged_in": True,
-            "cli_version": version, "hint": READY_HINT}
+    account_id = _account_id(data)
+    nickname = _nickname_from_status(data) or known_nickname(exe)
+    if nickname:
+        remember_nickname(nickname, exe)
+    return {"installed": True, "checking": False, "logged_in": True,
+            "cli_version": version, "account_id": account_id,
+            "display_account": display_account(account_id, nickname),
+            "nickname": nickname,
+            "compatible": compatible,
+            "update_available": update_available, "hint": READY_HINT}
+
+
+def status(runner=None, path=None, data_dir=None):
+    """官方通道状态；未安装不抛错，返回 installed=False 与中文指引。
+
+    同时给出账号标识、CLI 版本、主版本兼容性与缓存里的升级提示。
+    真实 runner 的状态检测按 10 秒 TTL 缓存（注入 runner 时不缓存，保证测试
+    确定性）；CLI 正在安装/替换的瞬间返回 ``checking=True`` 而不是未安装。
+    """
+    update_available = cli_versions.update_available("douyin", data_dir)
+    exe = cli_path() if path is None else path
+    cacheable = runner is None
+    key = _status_cache_key(exe, data_dir)
+    if cacheable:
+        cached = _status_cache_get(key)
+        if cached is not None:
+            cached["from_cache"] = True
+            return cached
+    payload = _status_payload(runner, exe, update_available)
+    payload.setdefault("from_cache", False)
+    # 检查中/未安装都是瞬时态，不写缓存：安装或外部安装完成后下一次请求立即恢复。
+    if cacheable and payload.get("installed") and not payload.get("checking"):
+        _status_cache_put(key, payload)
+    return payload
+
+
+def logout(runner=None, path=None):
+    """退出官方通道登录态；已退出（AUTH_REQUIRED）也按幂等成功处理。"""
+    try:
+        run_cli(["auth", "logout"], runner=runner, path=path)
+    except AuthRequiredError:
+        pass
+    exe = cli_path() if path is None else path
+    forget_nickname(exe)
+    reset_status_cache()
+    return {"ok": True}
 
 
 def _item_from_entry(entry):
@@ -441,6 +759,29 @@ def _item_from_entry(entry):
             "create_time": create_time}
 
 
+def _nickname_from_entry(entry):
+    """从作品条目的 RelatedUserInfo/UserInfo 里取昵称；无则返回 None。"""
+    if not isinstance(entry, dict):
+        return None
+    nodes = [entry]
+    info = entry.get("ItemInfo")
+    if isinstance(info, dict):
+        nodes.append(info)
+    for node in nodes:
+        for key in ("RelatedUserInfo", "UserInfo"):
+            value = node.get(key)
+            if not isinstance(value, dict):
+                continue
+            base = value.get("BaseInfo")
+            if not isinstance(base, dict):
+                base = value
+            for name_key in ("Nickname", "NickName", "nickname", "Name"):
+                nickname = base.get(name_key)
+                if isinstance(nickname, str) and nickname.strip():
+                    return nickname.strip()
+    return None
+
+
 def _cursor_value(value):
     if isinstance(value, bool):
         raise ValueError("max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
@@ -464,6 +805,7 @@ def list_works(source, count, runner=None, path=None, now_ms=None,
     """
     if source not in SOURCES:
         raise ValueError("source 只支持 own 或 favorites")
+    _ensure_compatible(path, runner)
     try:
         count = int(count)
     except (TypeError, ValueError):
@@ -497,13 +839,29 @@ def list_works(source, count, runner=None, path=None, now_ms=None,
 
     inner = data.get("data")
     inner = inner if isinstance(inner, dict) else {}
+    # ``user favorites`` 的列表字段是 Items；``video list`` 用 AwemeList。
+    # 两者都识别，Items 优先，避免真实收藏夹包络永远读成空列表。
+    entries = []
+    for key in ("Items", "items"):
+        value = inner.get(key)
+        if isinstance(value, list) and value:
+            entries = value
+            break
+    if not entries:
+        entries = inner.get("AwemeList") or []
     items = []
-    for entry in inner.get("AwemeList") or []:
+    nickname = None
+    exe = cli_path() if path is None else path
+    for entry in entries:
         if not isinstance(entry, dict):
             continue
+        if source == "own" and nickname is None:
+            nickname = _nickname_from_entry(entry)
         item = _item_from_entry(entry)
         if item:
             items.append(item)
+    if nickname:
+        remember_nickname(nickname, exe)
     has_more = bool(inner.get("HasMore"))
     next_max_time = None
     if has_more:
@@ -513,5 +871,8 @@ def list_works(source, count, runner=None, path=None, now_ms=None,
                 next_max_time = int(raw_cursor)
             except (TypeError, ValueError):
                 next_max_time = None
-    return {"items": items, "has_more": has_more,
-            "next_max_time": next_max_time}
+    result = {"items": items, "has_more": has_more,
+              "next_max_time": next_max_time}
+    if nickname:
+        result["account_nickname"] = nickname
+    return result

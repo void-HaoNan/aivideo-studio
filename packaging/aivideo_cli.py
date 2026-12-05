@@ -127,6 +127,8 @@ def build_parser():
     _add_yes_flag(cleanup)
 
     _add_douyin(sub)
+    _add_bili(sub)
+    _add_system(sub)
 
     _leaf(sub, "search", "全文搜索 GET /api/search", cmd_search) \
         .add_argument("query", help="搜索关键词")
@@ -256,6 +258,66 @@ def _add_douyin(sub):
                        metavar="CURSOR",
                        help="分页游标：上一页返回的 next_max_time，原样传回；"
                             "own 单位毫秒、favorites 单位微秒")
+    logout = _leaf(
+        dsub, "logout",
+        "退出抖音账号 POST /api/douyin/official/logout（破坏会话，会清除 "
+        "douyin-open-cli 本机凭据；需 --yes，之后重新扫码登录）",
+        cmd_douyin_logout)
+    _add_yes_flag(logout, help_text=(
+        "确认退出抖音账号并清除 douyin-open-cli 的本机登录凭据；"
+        "缺少时退出码 5"))
+
+
+def _add_bili(sub):
+    bili = _group(
+        sub, "bili",
+        "B站外部 CLI bit（bili-tools）只读发现（收藏夹/历史/稍后再看/链接解析）；"
+        "外部工具需你自行 winget install QwerProg.bili-tools 安装并 "
+        "bit auth login 登录；媒体仍走本机下载管线")
+    bsub = bili.add_subparsers(dest="bili_command", metavar="ACTION")
+    bsub.required = True
+    _leaf(bsub, "status",
+          "bit 安装/登录状态 GET /api/bili/status"
+          "（未安装/未登录也返回 200，按 hint 转告用户）", cmd_bili_status)
+    _leaf(bsub, "folders",
+          "收藏夹列表 GET /api/bili/folders（只读，不创建任务）",
+          cmd_bili_folders)
+    fav = _leaf(bsub, "fav",
+                "收藏夹内容 GET /api/bili/fav（只读，不创建任务）",
+                cmd_bili_fav)
+    fav.add_argument("--media-id", required=True, metavar="ID",
+                     help="收藏夹 media_id，取自 bili folders")
+    fav.add_argument("--page", type=int, default=1,
+                     help="页码，从 1 起（默认 1）")
+    history = _leaf(bsub, "history",
+                    "观看历史 GET /api/bili/history（只读，不创建任务）",
+                    cmd_bili_history)
+    history.add_argument("--limit", type=int, default=30,
+                         help="条数 1-100（默认 30）")
+    _leaf(bsub, "later",
+          "稍后再看 GET /api/bili/later（只读，不创建任务）", cmd_bili_later)
+    resolve = _leaf(bsub, "resolve",
+                    "解析视频链接 GET /api/bili/resolve（只读，不创建任务）",
+                    cmd_bili_resolve)
+    resolve.add_argument("text", help="视频 URL、BV 号或 b23.tv 短链")
+    logout = _leaf(
+        bsub, "logout",
+        "退出 B站账号 POST /api/bili/logout（破坏会话，会清除 bit 本机凭据；"
+        "需 --yes；外部工具由用户自行安装，本软件不代登录）",
+        cmd_bili_logout)
+    _add_yes_flag(logout, help_text=(
+        "确认退出 B站账号并清除 bit 的本机登录凭据；缺少时退出码 5"))
+
+
+def _add_system(sub):
+    system = _group(
+        sub, "system",
+        "系统与外部 CLI 版本检查（只读）；外部 CLI 不由本软件安装或升级")
+    ssub = system.add_subparsers(dest="system_command", metavar="ACTION")
+    ssub.required = True
+    _leaf(ssub, "cli-updates",
+          "外部 CLI 版本/兼容性检查 GET /api/system/cli-updates"
+          "（只读，读取启动时缓存）", cmd_system_cli_updates)
 
 
 def _add_videos(sub):
@@ -803,6 +865,50 @@ def cmd_douyin_works(args, ctx):
         params["max_time"] = args.max_time
     return ctx.client().json(
         "GET", "/api/douyin/official/works", params=params)
+
+
+def cmd_douyin_logout(args, ctx):
+    _require_yes(args, "douyin logout",
+                 "会清除 douyin-open-cli 的本机登录凭据并终止当前账号会话。")
+    return ctx.client().json("POST", "/api/douyin/official/logout")
+
+
+def cmd_bili_status(args, ctx):
+    return ctx.client().json("GET", "/api/bili/status")
+
+
+def cmd_bili_folders(args, ctx):
+    return ctx.client().json("GET", "/api/bili/folders")
+
+
+def cmd_bili_fav(args, ctx):
+    return ctx.client().json(
+        "GET", "/api/bili/fav",
+        params={"media_id": args.media_id, "page": args.page})
+
+
+def cmd_bili_history(args, ctx):
+    return ctx.client().json("GET", "/api/bili/history",
+                             params={"limit": args.limit})
+
+
+def cmd_bili_later(args, ctx):
+    return ctx.client().json("GET", "/api/bili/later")
+
+
+def cmd_bili_resolve(args, ctx):
+    return ctx.client().json("GET", "/api/bili/resolve",
+                             params={"text": args.text})
+
+
+def cmd_bili_logout(args, ctx):
+    _require_yes(args, "bili logout",
+                 "会清除 bit 保存的本机登录凭据并终止当前账号会话。")
+    return ctx.client().json("POST", "/api/bili/logout")
+
+
+def cmd_system_cli_updates(args, ctx):
+    return ctx.client().json("GET", "/api/system/cli-updates")
 
 
 def cmd_stop(args, ctx):

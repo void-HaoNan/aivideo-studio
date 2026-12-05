@@ -599,6 +599,14 @@ class SubtitleOverflowDesignContractTest(unittest.TestCase):
         self.assertIn('min="12"', font.group(0))
         self.assertIn('max="28"', font.group(0))
         self.assertIn('value="15"', font.group(0))
+        fullscreen = re.search(
+            r'<input[^>]*id="setSubsFontSizeFullscreen"[^>]*>', HTML)
+        self.assertIsNotNone(fullscreen, "缺少全屏字幕字号输入框")
+        self.assertIn('name="subs_font_size_fullscreen"', fullscreen.group(0))
+        self.assertIn('type="number"', fullscreen.group(0))
+        self.assertIn('min="12"', fullscreen.group(0))
+        self.assertIn('max="48"', fullscreen.group(0))
+        self.assertIn('value="25"', fullscreen.group(0))
         opacity = re.search(r'<input[^>]*id="setSubsBgOpacity"[^>]*>', HTML)
         self.assertIsNotNone(opacity, "缺少字幕背景透明度滑杆")
         self.assertIn('name="subs_bg_opacity"', opacity.group(0))
@@ -1018,13 +1026,18 @@ class LinkAndModelPickerLayoutContractTest(unittest.TestCase):
             "AI 总结与豆包密钥必须使用独立 label，避免密码管理器串填")
 
     def test_model_tools_are_compact_inline_controls(self):
-        for token in ('id="setModelFetch"', 'id="setModelManual"', 'id="setModelAdd"'):
-            self.assertIn(token, HTML)
+        self.assertIn('id="setModelFetch"', HTML)
+        for token in ('id="setModelManual"', 'id="setModelAdd"',
+                      "手动添加模型 ID"):
+            self.assertNotIn(token, HTML,
+                             "自动获取已覆盖全部模型，手动添加入口必须删除")
+        self.assertIn('id="setModelHint"', HTML)
+        self.assertIn("请先获取模型列表", HTML)
         self.assertRegex(CSS, r"\.field-inline\{[^}]*display:flex")
         self.assertRegex(CSS, r"\.field-inline\{[^}]*gap:var\(--s2\)")
         self.assertRegex(CSS, r"\.field-inline input\{[^}]*flex:1")
         self.assertRegex(CSS, r"#setModelFetch\{[^}]*width:100%")
-        self.assertRegex(CSS, r"\.field-inline \.btn\{[^}]*flex:none")
+        self.assertNotIn("#setModelAdd", CSS)
 
     def test_model_picker_feedback_never_adds_an_inline_status_row(self):
         for element_id in ("setModelMsg", "modelStatus", "providerStatus",
@@ -1032,7 +1045,8 @@ class LinkAndModelPickerLayoutContractTest(unittest.TestCase):
             self.assertNotIn('id="%s"' % element_id, HTML,
                              "模型选择反馈只允许 toast，不得新增布局节点")
         self.assertIn('toast(`已获取 ${models.length} 个模型`', JS)
-        self.assertIn('toast("已添加模型："', JS)
+        self.assertNotIn('已添加模型：', JS,
+                         "手动添加入口已删除，不得保留对应提示")
 
 
 class DescriptionExpandContractTest(unittest.TestCase):
@@ -1099,7 +1113,7 @@ class DouyinScanLoginAndBatchLayoutTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.card = _by_id(DOCUMENT, "douyinCard")
-        cls.dialog = _by_id(DOCUMENT, "douyinLoginDialog")
+        cls.dialog = _by_id(DOCUMENT, "accountLoginDialog")
 
     def test_qr_modal_reuses_the_existing_dialog_shell(self):
         self.assertIsNotNone(self.dialog, "缺少扫码登录模态框")
@@ -1108,22 +1122,22 @@ class DouyinScanLoginAndBatchLayoutTest(unittest.TestCase):
                       "扫码模态框必须沿用现有 dialog 外观")
         self.assertIn("aria-labelledby", self.dialog.attrs)
         self.assertIn("aria-describedby", self.dialog.attrs)
-        qr = _by_id(DOCUMENT, "douyinQrImage")
+        qr = _by_id(DOCUMENT, "accountQrImage")
         self.assertIsNotNone(qr)
         self.assertEqual(qr.tag, "img")
         self.assertIn("二维码", qr.attrs.get("alt", ""))
-        hint = _by_id(DOCUMENT, "douyinLoginHint")
+        hint = _by_id(DOCUMENT, "accountLoginHint")
         text = _normalized_text(hint)
         self.assertIn("扫一扫", text)
         self.assertIn("二维码", text)
         self.assertIn("登录", text)
-        countdown = _by_id(DOCUMENT, "douyinLoginCountdown")
+        countdown = _by_id(DOCUMENT, "accountLoginCountdown")
         self.assertEqual(countdown.attrs.get("role"), "status")
         self.assertIn("aria-live", countdown.attrs)
-        retry = _by_id(DOCUMENT, "douyinLoginRetry")
+        retry = _by_id(DOCUMENT, "accountLoginRetry")
         self.assertIn("重新获取二维码", _normalized_text(retry))
         self.assertIn("hidden", retry.attrs, "重试按钮只在过期/失败后出现")
-        cancel = _by_id(DOCUMENT, "douyinLoginCancel")
+        cancel = _by_id(DOCUMENT, "accountLoginCancel")
         self.assertIn("取消", _normalized_text(cancel))
         self.assertIn("autofocus", cancel.attrs, "打开模态框后焦点应落在可操作按钮上")
 
@@ -1174,16 +1188,148 @@ class DouyinScanLoginAndBatchLayoutTest(unittest.TestCase):
         self.assertRegex(CSS, r'\.douyin-tab\[aria-selected="true"\]\{[^}]*var\(--accent')
         self.assertRegex(CSS, r"\.douyin-item\.failed\{[^}]*var\(--err\)")
         self.assertRegex(CSS, r"\.douyin-item-select\{[^}]*accent-color:var\(--accent\)")
-        self.assertRegex(CSS, r"\.douyin-qr\{[^}]*display:flex")
-        self.assertRegex(CSS, r"\.douyin-qr-img\{[^}]*width:")
+        self.assertRegex(CSS, r"\.account-qr\{[^}]*display:flex")
+        self.assertRegex(CSS, r"\.account-qr-img\{[^}]*width:")
         self.assertRegex(CSS, r"\.douyin-more\{")
         self.assertRegex(CSS, r"\.douyin-end\{")
         self.assertRegex(CSS, r"\.douyin-progress\{")
-        self.assertRegex(CSS, r"\.douyin-login-countdown\{")
-        self.assertNotRegex(HTML, r'id="douyinLoginDialog"[^>]*\sstyle=')
+        self.assertRegex(CSS, r"\.account-login-countdown\{")
+        self.assertNotRegex(HTML, r'id="accountLoginDialog"[^>]*\sstyle=')
 
 
-class CarouselAndPreviewLayoutTest(unittest.TestCase):
+class BiliDiscoveryCardLayoutTest(unittest.TestCase):
+    """B站发现列表复用抖音卡片版式，走同一套作业/分页/批量导入控件。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.card = _by_id(DOCUMENT, "biliCard")
+
+    def test_card_is_a_header_dropdown_with_two_source_tabs(self):
+        self.assertIsNotNone(self.card, "缺少“从 B站账号导入”折叠卡片")
+        self.assertEqual(self.card.tag, "details")
+        self.assertEqual(self.card.parent.tag, "header")
+        tabs = _by_id(DOCUMENT, "biliActions")
+        self.assertIsNotNone(tabs)
+        self.assertEqual(tabs.attrs.get("role"), "tablist")
+        expected = {"biliHistory": "观看历史", "biliLater": "稍后再看"}
+        for element_id, label in expected.items():
+            tab = _by_id(DOCUMENT, element_id)
+            self.assertIsNotNone(tab, "缺少 #%s" % element_id)
+            self.assertEqual(tab.attrs.get("role"), "tab")
+            self.assertIn(label, _normalized_text(tab))
+        self.assertEqual(_by_id(DOCUMENT, "biliHistory").attrs.get("aria-selected"),
+                         "true")
+        self.assertEqual(_by_id(DOCUMENT, "biliLater").attrs.get("aria-selected"),
+                         "false")
+        self.assertIsNone(_by_id(DOCUMENT, "biliFav"),
+                          "作业层不提供 B站收藏夹来源，界面不得保留无效 tab")
+
+    def test_body_has_list_pagination_batch_progress_and_login(self):
+        body = _by_id(DOCUMENT, "biliBody")
+        self.assertEqual(body.attrs.get("role"), "tabpanel")
+        self.assertIn("hidden", body.attrs)
+        self.assertIsNotNone(_by_id(DOCUMENT, "biliList"))
+        end = _by_id(DOCUMENT, "biliEnd")
+        self.assertIn("已全部加载", _normalized_text(end))
+        self.assertIn("hidden", end.attrs)
+        select_all = _by_id(DOCUMENT, "biliSelectAll")
+        self.assertEqual(select_all.attrs.get("aria-pressed"), "false")
+        self.assertIn("全选", _normalized_text(select_all))
+        batch = _by_id(DOCUMENT, "biliImportSelected")
+        self.assertIn("导入所选", _normalized_text(batch))
+        self.assertIn("disabled", batch.attrs)
+        self.assertIsNotNone(_by_id(DOCUMENT, "biliProgress"))
+        login = _by_id(DOCUMENT, "biliLogin")
+        self.assertIn("扫码登录", _normalized_text(login))
+        self.assertIn("hidden", login.attrs)
+        for element_id in ("biliStatus", "biliAccountBar", "biliAccountId",
+                           "biliAccountSwitch"):
+            self.assertIsNotNone(_by_id(DOCUMENT, element_id),
+                                 "缺少 #%s" % element_id)
+
+    def test_card_uses_douyin_tokens_and_has_no_inline_style(self):
+        self.assertRegex(CSS, r"\.bili-import\{[^}]*position:relative")
+        self.assertNotRegex(HTML, r'id="biliCard"[^>]*\sstyle=')
+        for word in ("版权", "授权", "权利", "合规"):
+            self.assertNotIn(word, _normalized_text(self.card),
+                             "B站发现卡片不得加入权利提示文案：%s" % word)
+
+    def test_row_template_has_checkbox_and_single_import_button(self):
+        start = JS.index("function biliItemRow(item,index){")
+        block = JS[start:JS.index("\n}\n", start)]
+        self.assertIn("douyin-item-select", block)
+        self.assertIn('type="checkbox"', block)
+        self.assertIn("douyin-item-import", block)
+
+
+class AccountPlatformUiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.system = _by_id(DOCUMENT, "settingsSection-system")
+
+    def test_system_page_has_two_platform_account_rows(self):
+        self.assertIsNotNone(self.system)
+        card = _by_id(self.system, "accountCard")
+        self.assertIsNotNone(card, "本机环境页缺少“平台账号”卡片")
+        for platform, name in (("douyin", "抖音"), ("bili", "B站")):
+            row = _by_id(card, "accountRow-%s" % platform)
+            self.assertIsNotNone(row, "缺少 %s 账号行" % name)
+            self.assertIn(name, _normalized_text(row))
+            for suffix in ("Badge", "Meta", "Update", "Incompat", "Actions",
+                           "Install"):
+                self.assertIsNotNone(
+                    _by_id(card, "account%s-%s" % (suffix, platform)),
+                    "%s 行缺少 account%s-%s" % (name, suffix, platform))
+        self.assertIn("抖音", _normalized_text(card))
+        self.assertIn("B站", _normalized_text(card))
+
+    def test_generic_login_and_switch_confirmation_dialogs(self):
+        dialog = _by_id(DOCUMENT, "accountLoginDialog")
+        self.assertIsNotNone(dialog)
+        self.assertEqual(dialog.tag, "dialog")
+        self.assertIn("app-dialog", dialog.attrs.get("class", ""))
+        self.assertIn("aria-labelledby", dialog.attrs)
+        self.assertIn("aria-describedby", dialog.attrs)
+        confirm = _by_id(DOCUMENT, "accountConfirmDialog")
+        self.assertIsNotNone(confirm, "缺少切换/退出确认框")
+        self.assertEqual(confirm.tag, "dialog")
+        self.assertIn("app-dialog", confirm.attrs.get("class", ""))
+        self.assertIn("aria-labelledby", confirm.attrs)
+        self.assertIn("aria-describedby", confirm.attrs)
+        self.assertIn("退出", _normalized_text(_by_id(DOCUMENT, "accountConfirmMessage")))
+        self.assertIn("取消", _normalized_text(_by_id(DOCUMENT, "accountConfirmCancel")))
+        self.assertTrue(_normalized_text(_by_id(DOCUMENT, "accountConfirmOk")))
+
+    def test_douyin_logged_in_card_exposes_account_and_switch_entry(self):
+        bar = _by_id(DOCUMENT, "douyinAccountBar")
+        self.assertIsNotNone(bar, "抖音卡片缺少账号标识行")
+        self.assertIn("hidden", bar.attrs, "未登录时账号行必须隐藏")
+        self.assertIsNotNone(_by_id(DOCUMENT, "douyinAccountId"))
+        switch = _by_id(DOCUMENT, "douyinAccountSwitch")
+        self.assertIn("切换账号", _normalized_text(switch))
+
+    def test_account_styles_cover_badges_update_and_incompatible_notice(self):
+        self.assertRegex(CSS, r"\.account-row\{")
+        self.assertRegex(CSS, r"\.account-badge\{")
+        self.assertRegex(CSS, r"\.account-update\{[^}]*var\(--warn")
+        self.assertRegex(CSS, r"\.account-incompat\{[^}]*var\(--err\)")
+        self.assertRegex(CSS, r"\.douyin-status\.error\{[^}]*var\(--err\)")
+        self.assertRegex(CSS, r"\.account-install\{")
+        self.assertRegex(CSS, r"\.account-install a\{")
+        self.assertRegex(CSS, r"\.account-install-note\{")
+        self.assertRegex(CSS, r"\.account-install-progress\{")
+        self.assertRegex(CSS, r"\.account-install-progress \.dl-bar\{")
+        for platform in ("douyin", "bili"):
+            self.assertIsNotNone(
+                _by_id(DOCUMENT, "accountInstallNote-%s" % platform),
+                "缺少一键安装副标 %s" % platform)
+            self.assertIsNotNone(
+                _by_id(DOCUMENT, "accountInstallProgress-%s" % platform),
+                "缺少一键安装进度 %s" % platform)
+            self.assertIsNotNone(
+                _by_id(DOCUMENT, "accountInstallBar-%s" % platform),
+                "缺少一键安装进度条 %s" % platform)
+        self.assertNotRegex(HTML, r'id="accountLoginDialog"[^>]*\sstyle=')
     def test_pending_highlight_is_separate_from_settled_aria_and_counter(self):
         self.assertIn("pendingIndex", JS)
         self.assertIn("settledIndex", JS)

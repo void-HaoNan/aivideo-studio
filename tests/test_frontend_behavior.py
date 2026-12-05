@@ -322,6 +322,7 @@ const document = {
   hidden: false,
   documentElement: null,
   body: null,
+  fullscreenElement: null,
   createElement(tag) {
     const el = new El(tag);
     el.ownerDocument = this;
@@ -524,7 +525,7 @@ globalThis.__app = {
          loadSummary, seek, resetViewState, loadList, openReprocessDialog, submitReprocess,
          openRenameDialog, submitRename, openDeleteDialog, submitDelete,
          select, openStream, closeStream, fmtDurationSeconds, refreshDescriptionToggle,
-         subsBaseFontPx, subsScrollOffset, stopSubsRaf,
+         subsBaseFontPx, subsFullscreenFontPx, subsScrollOffset, stopSubsRaf,
          applySubsSettings, applyTranslateSettings },
   emitStream: payload => {
     const source = openedStreams[openedStreams.length - 1];
@@ -538,7 +539,9 @@ globalThis.__app = {
                  streamOn, resumeWaitId, followEnabled, lastActiveIdx, summary: summary ? 1 : 0,
                  summaryPhase, summaryError, nativeCalls: nativeCalls.slice(),
                  summaryStages: summaryStageHistory.slice(), qaStatusHistory: qaStatusHistory.slice(),
-                 subs: { fontSize: subsState.fontSize, bgOpacity: subsState.bgOpacity,
+                 subs: { fontSize: subsState.fontSize,
+                         fullscreenFontSize: subsState.fullscreenFontSize,
+                         bgOpacity: subsState.bgOpacity,
                          on: subsState.on, defaultOn: subsState.defaultOn },
                  views: Object.fromEntries(Object.entries(viewState).map(([k,v]) =>
                    [k, { query:v.query, active:!!v.active, items:(v.items||[]).length,
@@ -701,15 +704,22 @@ const scenarios = {
     const provider = document.querySelector('#setProvider');
     const model = document.querySelector('#setModel');
     const base = document.querySelector('#setBase');
+    const hint = document.querySelector('#setModelHint');
     const initial = {
       provider: provider.value, model: model.value, base: base.value,
-      providers: optionRows(provider), modelTag: model.tagName.toLowerCase()
+      providers: optionRows(provider), modelTag: model.tagName.toLowerCase(),
+      modelDisabled: model.disabled,
+      modelOptions: optionRows(model),
+      hintHidden: hint ? hint.hidden : null
     };
     provider.value = 'moonshot';
     APP.fire(provider, 'change', { target: provider });
     const switched = {
       provider: provider.value, model: model.value, base: base.value,
-      options: optionRows(model).map(option => option.value)
+      options: optionRows(model).map(option => option.value),
+      labels: optionRows(model).map(option => option.label),
+      disabled: model.disabled,
+      hintHidden: hint ? hint.hidden : null
     };
     const modelRequestCount = () => APP.details()
       .filter(request => request.method === 'POST' && request.url === '/api/settings/models').length;
@@ -721,20 +731,49 @@ const scenarios = {
         .find(request => request.method === 'POST' && request.url === '/api/settings/models'),
       model: model.value,
       options: optionRows(model).map(option => option.value),
+      labels: optionRows(model).map(option => option.label),
+      disabled: model.disabled,
+      hintHidden: hint ? hint.hidden : null,
       toast: document.querySelector('#toast').textContent,
       toastClass: document.querySelector('#toast').className
     };
-    const manual = document.querySelector('#setModelManual');
-    manual.value = 'relay-custom';
-    await document.querySelector('#setModelAdd').onclick();
-    const added = {
-      model: model.value,
-      options: optionRows(model).map(option => option.value),
-      toast: document.querySelector('#toast').textContent,
-      toastClass: document.querySelector('#toast').className,
-      input: manual.value
+    return { initial, switched, postsBeforeClick, fetched };
+  },
+
+  async model_fetch_empty() {
+    await flush();
+    const model = document.querySelector('#setModel');
+    const hint = document.querySelector('#setModelHint');
+    const before = {
+      disabled: model.disabled,
+      options: [...model.querySelectorAll('option')].map(option => option.value),
+      label: [...model.querySelectorAll('option')].map(option => option.textContent)[0] || '',
+      hintHidden: hint ? hint.hidden : null
     };
-    return { initial, switched, postsBeforeClick, fetched, added };
+    await document.querySelector('#setModelFetch').onclick();
+    return {
+      before,
+      after: {
+        disabled: model.disabled,
+        options: [...model.querySelectorAll('option')].map(option => option.value),
+        labels: [...model.querySelectorAll('option')].map(option => option.textContent),
+        hintHidden: hint ? hint.hidden : null,
+        toast: document.querySelector('#toast').textContent,
+        toastClass: document.querySelector('#toast').className
+      }
+    };
+  },
+
+  async model_fetch_order() {
+    await flush();
+    const model = document.querySelector('#setModel');
+    await document.querySelector('#setModelFetch').onclick();
+    return {
+      model: model.value,
+      disabled: model.disabled,
+      options: [...model.querySelectorAll('option')].map(option => option.value),
+      labels: [...model.querySelectorAll('option')].map(option => option.textContent)
+    };
   },
 
   async model_fetch_error() {
@@ -3277,7 +3316,7 @@ class FrontendBehaviorTest(unittest.TestCase):
         self.assertEqual(r["cleared"]["puts"], 1, "关闭画面语义时也应能清除已保存密钥")
         self.assertEqual(r["cleared"]["body"], {"values": {"vision_api_key": "__CLEAR__"}})
 
-    def test_provider_switch_fills_api_base_and_default_model(self):
+    def test_provider_switch_updates_api_base_without_injecting_flagship_model(self):
         r = self.run_scenario("provider_model_flow", {
             "providers": PROVIDER_FIXTURE, "models": MODEL_FIXTURE,
             "settings": {"provider": "deepseek", "model": "deepseek-chat",
@@ -3288,12 +3327,22 @@ class FrontendBehaviorTest(unittest.TestCase):
                          "服务商下拉应来自 GET /api/providers 的预设列表")
         self.assertEqual(r["initial"]["provider"], "deepseek")
         self.assertEqual(r["initial"]["model"], "deepseek-chat")
+        self.assertTrue(r["initial"]["modelDisabled"],
+                        "未获取模型列表前下拉应禁用占位")
+        self.assertEqual(r["initial"]["modelOptions"],
+                         [{"value": "deepseek-chat",
+                           "label": "deepseek-chat（当前配置）"}],
+                         "已保存模型只能作为当前配置项显示，不能冒充已获取列表")
+        self.assertFalse(r["initial"]["hintHidden"], "空态应提示先获取模型列表")
         self.assertEqual(r["switched"], {
             "provider": "moonshot",
-            "model": "moonshot-v1-8k",
+            "model": "deepseek-chat",
             "base": "https://api.moonshot.cn/v1",
-            "options": ["moonshot-v1-8k"],
-        }, "切换国产服务商时应自动填 API 地址与默认主模型")
+            "options": ["deepseek-chat"],
+            "labels": ["deepseek-chat（当前配置）"],
+            "disabled": True,
+            "hintHidden": False,
+        }, "切换服务商只能更新 API 地址，不得自动注入预设旗舰模型")
 
     def test_model_list_posts_draft_only_after_click_and_keeps_current(self):
         r = self.run_scenario("provider_model_flow", {
@@ -3307,29 +3356,50 @@ class FrontendBehaviorTest(unittest.TestCase):
         self.assertEqual(request["method"], "POST")
         self.assertEqual(request["url"], "/api/settings/models")
         self.assertEqual(request["body"], {"values": {
-            "provider": "moonshot", "model": "moonshot-v1-8k",
+            "provider": "moonshot", "model": "deepseek-chat",
             "api_base": "https://api.moonshot.cn/v1"}},
             "模型接口必须收到当前草稿而不是已保存配置")
         self.assertEqual(r["fetched"]["options"],
-                         ["moonshot-v1-8k", "moonshot-v1-32k",
+                         ["deepseek-chat", "moonshot-v1-32k",
                           "moonshot-v1-128k", "kimi-latest"],
-                         "成功获取后应填充全部模型并保留当前值")
-        self.assertEqual(r["fetched"]["model"], "moonshot-v1-8k",
-                         "刷新模型列表不得丢掉当前选中的模型")
+                         "获取后按接口返回顺序展示，当前配置不在列表时置顶保留")
+        self.assertEqual(r["fetched"]["labels"][0], "deepseek-chat（当前配置）",
+                         "不在真实列表中的当前配置必须标注")
+        self.assertEqual(r["fetched"]["model"], "deepseek-chat",
+                         "刷新模型列表不得静默改掉当前配置")
+        self.assertFalse(r["fetched"]["disabled"])
+        self.assertTrue(r["fetched"]["hintHidden"], "有真实列表后应隐藏空态提示")
         self.assertIn("3", r["fetched"]["toast"])
         self.assertIn("ok", r["fetched"]["toastClass"])
 
-    def test_manual_model_id_is_added_for_relay_station(self):
-        r = self.run_scenario("provider_model_flow", {
-            "providers": PROVIDER_FIXTURE, "models": MODEL_FIXTURE,
-            "settings": {"provider": "deepseek", "model": "deepseek-chat",
+    def test_empty_model_list_disables_select_and_guides_to_fetch(self):
+        r = self.run_scenario("model_fetch_empty", {
+            "providers": PROVIDER_FIXTURE, "models": {"models": []},
+            "settings": {"provider": "deepseek", "model": "",
                          "api_base": "https://api.deepseek.com/v1"}})
-        self.assertEqual(r["added"]["model"], "relay-custom")
-        self.assertIn("relay-custom", r["added"]["options"],
-                      "手动添加的模型 ID 必须进入下拉框")
-        self.assertEqual(r["added"]["input"], "", "添加后应清空输入框")
-        self.assertIn("已添加", r["added"]["toast"])
-        self.assertIn("ok", r["added"]["toastClass"])
+        self.assertTrue(r["before"]["disabled"], "未获取过模型列表时下拉必须禁用")
+        self.assertEqual(r["before"]["options"], [""])
+        self.assertEqual(r["before"]["label"], "请先获取模型列表")
+        self.assertFalse(r["before"]["hintHidden"], "空态必须显示引导文案")
+        self.assertTrue(r["after"]["disabled"], "接口返回空列表时下拉仍应禁用")
+        self.assertEqual(r["after"]["options"], [""])
+        self.assertEqual(r["after"]["labels"], ["请先获取模型列表"])
+        self.assertFalse(r["after"]["hintHidden"])
+        self.assertIn("未获取到模型", r["after"]["toast"])
+        self.assertIn("warn", r["after"]["toastClass"])
+
+    def test_fetched_model_list_keeps_backend_order_for_current_model(self):
+        r = self.run_scenario("model_fetch_order", {
+            "providers": PROVIDER_FIXTURE, "models": MODEL_FIXTURE,
+            "settings": {"provider": "moonshot", "model": "moonshot-v1-128k",
+                         "api_base": "https://api.moonshot.cn/v1"}})
+        self.assertEqual(r["options"],
+                         ["moonshot-v1-32k", "moonshot-v1-128k", "kimi-latest"],
+                         "模型下拉必须原样保留接口返回顺序")
+        self.assertEqual(r["labels"], r["options"],
+                         "当前模型已在真实列表中，不得重复或改写标签")
+        self.assertEqual(r["model"], "moonshot-v1-128k")
+        self.assertFalse(r["disabled"])
 
     def test_model_fetch_uses_typed_key_and_reports_backend_error_via_toast(self):
         message = "API Key 无效或无权限，请在设置中检查后重试"

@@ -3216,15 +3216,21 @@ globalThis.__v2scenarios = {
     v2q('#settingsBtn').onclick();
     await v2flush(120);
     const font = v2q('#setSubsFontSize');
+    const fullscreen = v2q('#setSubsFontSizeFullscreen');
     const opacity = v2q('#setSubsBgOpacity');
     const initial = {
       font: font.value,
+      fullscreen: fullscreen ? fullscreen.value : null,
       opacity: opacity.value,
       opacityLabel: v2q('#setSubsBgOpacityValue').textContent,
       hasModeSelect: !!v2q('#setSubsOverflow')
     };
     font.value = '22';
     v2fire(font, 'input', { target: font });
+    if (fullscreen) {
+      fullscreen.value = '32';
+      v2fire(fullscreen, 'input', { target: fullscreen });
+    }
     opacity.value = '35';
     v2fire(opacity, 'input', { target: opacity });
     const labelAfter = v2q('#setSubsBgOpacityValue').textContent;
@@ -3553,22 +3559,43 @@ globalThis.__v2scenarios = {
     player.videoWidth = 1600;
     player.videoHeight = 900;
     subsState.on = true;
+    subsState.fontSize = 15;
+    subsState.fullscreenFontSize = 25;
     translateState.on = false;
     v2fire(document, 'timeupdate', {target: player});
     const read = () => {
       const el = v2q('.player-subs');
       return {hidden: el.hidden, left: el.style.left, width: el.style.width,
-              right: el.style.right, bottom: el.style.bottom};
+              right: el.style.right, bottom: el.style.bottom,
+              fontVar: el.style.getPropertyValue('--subs-font-size')};
     };
     const wide = read();
     // 方画幅：画面区域被 letterbox 收窄，字幕条只能跟随实际画面宽度
     player.videoWidth = 1080;
     player.videoHeight = 1080;
     globalThis.__app.fns.applySubsSettings(
-      {subs_font_size: 15, subs_bg_opacity: 62}, {applyLive: true});
+      {subs_font_size: 15, subs_font_size_fullscreen: 25, subs_bg_opacity: 62},
+      {applyLive: true});
     await v2flush(20);
     const square = read();
-    return {wide, square, wrapWidth: 800, wrapHeight: 600};
+    // 全屏：位置回到标准字幕位，字号切换到全屏专用设置
+    document.fullscreenElement = wrap;
+    v2fire(document, 'fullscreenchange', {target: document});
+    runTimers();
+    v2fire(document, 'seeked', {target: player});
+    const fullscreen = read();
+    globalThis.__app.fns.applySubsSettings(
+      {subs_font_size: 15, subs_font_size_fullscreen: 32, subs_bg_opacity: 62},
+      {applyLive: true});
+    await v2flush(20);
+    const fullscreenCustom = read();
+    document.fullscreenElement = null;
+    v2fire(document, 'fullscreenchange', {target: document});
+    runTimers();
+    v2fire(document, 'seeked', {target: player});
+    const restored = read();
+    return {wide, square, fullscreen, fullscreenCustom, restored,
+            wrapWidth: 800, wrapHeight: 600};
   },
 
   async v2_douyin_ready_lists_and_imports() {
@@ -3728,10 +3755,10 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     await v2flush(160);
     await dyOpenCard();
     const begun = {
-      open: dyProp('#douyinLoginDialog', 'open'),
-      src: dyProp('#douyinQrImage', 'src'),
-      hint: dyText('#douyinLoginHint'),
-      countdown: dyText('#douyinLoginCountdown'),
+      open: dyProp('#accountLoginDialog', 'open'),
+      src: dyProp('#accountQrImage', 'src'),
+      hint: dyText('#accountLoginHint'),
+      countdown: dyText('#accountLoginCountdown'),
       begins: dyCount('/api/douyin/official/login/begin'),
       timers: timerSpecs(),
       status: dyText('#douyinStatus'),
@@ -3743,13 +3770,13 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     const firstPoll = {
       completes: dyCount('/api/douyin/official/login/complete'),
       timers: timerSpecs(),
-      open: dyProp('#douyinLoginDialog', 'open')
+      open: dyProp('#accountLoginDialog', 'open')
     };
     runTimers();
     await v2flush(320);
     const done = {
       completes: dyCount('/api/douyin/official/login/complete'),
-      open: dyProp('#douyinLoginDialog', 'open'),
+      open: dyProp('#accountLoginDialog', 'open'),
       timers: timerSpecs(),
       tabsHidden: dyProp('#douyinActions', 'hidden'),
       bodyHidden: dyProp('#douyinBody', 'hidden'),
@@ -3771,22 +3798,22 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     runTimers();
     await v2flush(240);
     const expired = {
-      open: dyProp('#douyinLoginDialog', 'open'),
-      error: dyText('#douyinLoginError'),
-      errorHidden: dyProp('#douyinLoginError', 'hidden'),
-      retryHidden: dyProp('#douyinLoginRetry', 'hidden'),
+      open: dyProp('#accountLoginDialog', 'open'),
+      error: dyText('#accountLoginError'),
+      errorHidden: dyProp('#accountLoginError', 'hidden'),
+      retryHidden: dyProp('#accountLoginRetry', 'hidden'),
       timers: timerSpecs(),
-      countdown: dyText('#douyinLoginCountdown'),
+      countdown: dyText('#accountLoginCountdown'),
       status: dyText('#douyinStatus'),
       completed: dyCount('/api/douyin/official/login/complete')
     };
-    await dyClick('#douyinLoginRetry');
+    await dyClick('#accountLoginRetry');
     await v2flush(240);
     const retried = {
-      open: dyProp('#douyinLoginDialog', 'open'),
-      src: dyProp('#douyinQrImage', 'src'),
-      retryHidden: dyProp('#douyinLoginRetry', 'hidden'),
-      errorHidden: dyProp('#douyinLoginError', 'hidden'),
+      open: dyProp('#accountLoginDialog', 'open'),
+      src: dyProp('#accountQrImage', 'src'),
+      retryHidden: dyProp('#accountLoginRetry', 'hidden'),
+      errorHidden: dyProp('#accountLoginError', 'hidden'),
       begins: dyCount('/api/douyin/official/login/begin'),
       timers: timerSpecs()
     };
@@ -3797,16 +3824,16 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     await v2flush(160);
     await dyOpenCard();
     const opened = {
-      open: dyProp('#douyinLoginDialog', 'open'),
+      open: dyProp('#accountLoginDialog', 'open'),
       timers: timerSpecs(),
       loginHidden: dyProp('#douyinLogin', 'hidden')
     };
-    await dyClick('#douyinLoginCancel');
+    await dyClick('#accountLoginCancel');
     await v2flush(120);
     runTimers();
     await v2flush(120);
     const cancelled = {
-      open: dyProp('#douyinLoginDialog', 'open'),
+      open: dyProp('#accountLoginDialog', 'open'),
       timers: timerSpecs(),
       completes: dyCount('/api/douyin/official/login/complete'),
       status: dyText('#douyinStatus'),
@@ -3815,7 +3842,7 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     await dyClick('#douyinLogin');
     await v2flush(240);
     const reopened = {
-      open: dyProp('#douyinLoginDialog', 'open'),
+      open: dyProp('#accountLoginDialog', 'open'),
       timers: timerSpecs(),
       begins: dyCount('/api/douyin/official/login/begin')
     };
@@ -3824,7 +3851,7 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     runTimers();
     await v2flush(120);
     const switched = {
-      open: dyProp('#douyinLoginDialog', 'open'),
+      open: dyProp('#accountLoginDialog', 'open'),
       timers: timerSpecs(),
       completes: dyCount('/api/douyin/official/login/complete')
     };
@@ -3940,7 +3967,7 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     await v2flush(160);
     await dyOpenCard();
     const before = {
-      open: dyProp('#douyinLoginDialog', 'open'),
+      open: dyProp('#accountLoginDialog', 'open'),
       timers: timerSpecs()
     };
     const appSource = openedStreams.find(source =>
@@ -3959,18 +3986,812 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
 });
 """
 
-V2_SCENARIOS_JS = V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS
+ACCOUNT_SCENARIOS_JS = r"""
+const acText = selector => { const el = v2q(selector); return el ? el.textContent : ''; };
+const acHidden = selector => { const el = v2q(selector); return el ? !!el.hidden : null; };
+const acClass = selector => { const el = v2q(selector); return el ? el.className : ''; };
+const acCount = url => v2details().filter(row => row.url === url).length;
+const acAction = (platform, action) => {
+  const el = v2q('#accountActions-' + platform + ' [data-account-action="' + action + '"]');
+  if (!el || typeof el.onclick !== 'function') return null;
+  return el.onclick({ target: el, preventDefault() {} });
+};
+const acLabels = platform => {
+  const box = v2q('#accountActions-' + platform);
+  return box ? [...box.querySelectorAll('button')].map(el => el.textContent) : [];
+};
+const acOpenSettings = async () => {
+  v2q('#settingsBtn').onclick();
+  await v2flush(200);
+  v2fire(v2q('#settings'), 'click', { target: v2q('#settingsTab-system') });
+  await v2flush(200);
+};
+const acIndex = (method, url) => v2details()
+  .findIndex(row => row.method === method && row.url === url);
+
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+
+  async v2_account_bili_login_flow() {
+    await v2flush(240);
+    await acOpenSettings();
+    const initial = {
+      badge: acText('#accountBadge-bili'),
+      meta: acText('#accountMeta-bili'),
+      labels: acLabels('bili'),
+      update: acText('#accountUpdate-bili'),
+      updateHidden: acHidden('#accountUpdate-bili'),
+      incompatHidden: acHidden('#accountIncompat-bili')
+    };
+    await acAction('bili', 'login');
+    await v2flush(240);
+    const begun = {
+      open: dyProp('#accountLoginDialog', 'open'),
+      title: acText('#accountLoginTitle'),
+      hint: acText('#accountLoginHint'),
+      src: dyProp('#accountQrImage', 'src'),
+      begins: acCount('/api/bili/login/begin'),
+      timers: timerSpecs()
+    };
+    runTimers();
+    await v2flush(360);
+    const done = {
+      open: dyProp('#accountLoginDialog', 'open'),
+      completes: acCount('/api/bili/login/complete'),
+      statusCalls: acCount('/api/bili/status'),
+      badge: acText('#accountBadge-bili'),
+      meta: acText('#accountMeta-bili'),
+      labels: acLabels('bili'),
+      timers: timerSpecs()
+    };
+    return { initial, begun, done };
+  },
+
+  async v2_account_bili_switch_flow() {
+    await v2flush(240);
+    await acOpenSettings();
+    await acAction('bili', 'switch');
+    await v2flush(120);
+    const confirm = {
+      open: dyProp('#accountConfirmDialog', 'open'),
+      title: acText('#accountConfirmTitle'),
+      message: acText('#accountConfirmMessage'),
+      okLabel: acText('#accountConfirmOk')
+    };
+    v2q('#accountConfirmOk').onclick();
+    await v2flush(360);
+    const afterConfirm = {
+      logout: acCount('/api/bili/logout'),
+      begins: acCount('/api/bili/login/begin'),
+      logoutIndex: acIndex('POST', '/api/bili/logout'),
+      beginIndex: acIndex('POST', '/api/bili/login/begin'),
+      loginOpen: dyProp('#accountLoginDialog', 'open'),
+      confirmOpen: dyProp('#accountConfirmDialog', 'open'),
+      timers: timerSpecs()
+    };
+    runTimers();
+    await v2flush(360);
+    const done = {
+      completes: acCount('/api/bili/login/complete'),
+      loginOpen: dyProp('#accountLoginDialog', 'open'),
+      statusCalls: acCount('/api/bili/status'),
+      badge: acText('#accountBadge-bili'),
+      meta: acText('#accountMeta-bili'),
+      labels: acLabels('bili')
+    };
+    return { confirm, afterConfirm, done };
+  },
+
+  async v2_account_bili_logout_flow() {
+    await v2flush(240);
+    await acOpenSettings();
+    await acAction('bili', 'logout');
+    await v2flush(120);
+    const confirm = {
+      open: dyProp('#accountConfirmDialog', 'open'),
+      message: acText('#accountConfirmMessage')
+    };
+    v2q('#accountConfirmOk').onclick();
+    await v2flush(300);
+    return {
+      confirm,
+      logout: acCount('/api/bili/logout'),
+      begins: acCount('/api/bili/login/begin'),
+      confirmOpen: dyProp('#accountConfirmDialog', 'open'),
+      badge: acText('#accountBadge-bili'),
+      meta: acText('#accountMeta-bili'),
+      labels: acLabels('bili')
+    };
+  },
+
+  async v2_account_display_labels() {
+    await v2flush(260);
+    await acOpenSettings();
+    return {
+      douyin: {
+        text: acText('#accountMeta-douyin'),
+        title: v2q('#accountMeta-douyin') ? v2q('#accountMeta-douyin').title : ''
+      },
+      bili: {
+        text: acText('#accountMeta-bili'),
+        title: v2q('#accountMeta-bili') ? v2q('#accountMeta-bili').title : ''
+      }
+    };
+  },
+
+  async v2_cli_updates_reminder() {
+    await v2flush(260);
+    await acOpenSettings();
+    return {
+      cliCalls: acCount('/api/system/cli-updates'),
+      douyin: {
+        text: acText('#accountUpdate-douyin'),
+        hidden: acHidden('#accountUpdate-douyin'),
+        badge: acText('#accountBadge-douyin')
+      },
+      bili: {
+        text: acText('#accountUpdate-bili'),
+        hidden: acHidden('#accountUpdate-bili'),
+        badge: acText('#accountBadge-bili')
+      }
+    };
+  },
+
+  async v2_account_incompatible() {
+    await v2flush(260);
+    await acOpenSettings();
+    const bili = {
+      text: acText('#accountIncompat-bili'),
+      hidden: acHidden('#accountIncompat-bili'),
+      cls: acClass('#accountIncompat-bili'),
+      labels: acLabels('bili'),
+      badge: acText('#accountBadge-bili')
+    };
+    await dyOpenCard();
+    const douyin = {
+      status: dyText('#douyinStatus'),
+      statusClass: acClass('#douyinStatus'),
+      actionsHidden: dyProp('#douyinActions', 'hidden'),
+      loginHidden: dyProp('#douyinLogin', 'hidden'),
+      works: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0)
+    };
+    return { bili, douyin };
+  },
+
+  async v2_account_install_guidance() {
+    await v2flush(260);
+    await acOpenSettings();
+    const labels = { douyin: acLabels('douyin'), bili: acLabels('bili') };
+    await acAction('douyin', 'install');
+    await v2flush(60);
+    const douyin = {
+      hidden: acHidden('#accountInstall-douyin'),
+      text: acText('#accountInstall-douyin'),
+      link: v2q('#accountInstall-douyin a') ? v2q('#accountInstall-douyin a').getAttribute('href') : '',
+      target: v2q('#accountInstall-douyin a') ? v2q('#accountInstall-douyin a').getAttribute('target') : ''
+    };
+    await acAction('bili', 'install');
+    await v2flush(60);
+    const bili = {
+      hidden: acHidden('#accountInstall-bili'),
+      text: acText('#accountInstall-bili'),
+      link: v2q('#accountInstall-bili a') ? v2q('#accountInstall-bili a').getAttribute('href') : '',
+      rel: v2q('#accountInstall-bili a') ? v2q('#accountInstall-bili a').getAttribute('rel') : ''
+    };
+    await acAction('douyin', 'install');
+    await v2flush(60);
+    const collapsed = acHidden('#accountInstall-douyin');
+    return { labels, douyin, bili, collapsed };
+  },
+
+  async v2_account_bili_poll_cleanup() {
+    await v2flush(240);
+    await acOpenSettings();
+    await acAction('bili', 'login');
+    await v2flush(240);
+    const opened = {
+      open: dyProp('#accountLoginDialog', 'open'),
+      timers: timerSpecs()
+    };
+    await dyClick('#accountLoginCancel');
+    await v2flush(120);
+    runTimers();
+    await v2flush(160);
+    const cancelled = {
+      open: dyProp('#accountLoginDialog', 'open'),
+      timers: timerSpecs(),
+      completes: acCount('/api/bili/login/complete')
+    };
+    await acAction('bili', 'login');
+    await v2flush(240);
+    const reopened = {
+      open: dyProp('#accountLoginDialog', 'open'),
+      timers: timerSpecs()
+    };
+    await select('aaaa11112222');
+    await v2flush(200);
+    runTimers();
+    await v2flush(160);
+    const switched = {
+      open: dyProp('#accountLoginDialog', 'open'),
+      timers: timerSpecs(),
+      completes: acCount('/api/bili/login/complete')
+    };
+    await acAction('bili', 'login');
+    await v2flush(240);
+    const beforeShutdown = { timers: timerSpecs() };
+    const appSource = openedStreams.find(source =>
+      source.url.indexOf('/api/app/events') === 0);
+    if (appSource) appSource.emit('app_shutdown', { reason: 'test' });
+    await v2flush(200);
+    runTimers();
+    await v2flush(160);
+    return {
+      opened, cancelled, reopened, switched, beforeShutdown,
+      afterShutdown: { timers: timerSpecs(), completes: acCount('/api/bili/login/complete') },
+      terminal: document.body.textContent.indexOf('已退出') >= 0
+    };
+  },
+
+  async v2_account_switch_confirm_cleanup() {
+    await v2flush(240);
+    await acOpenSettings();
+    await acAction('bili', 'switch');
+    await v2flush(120);
+    const opened = { open: dyProp('#accountConfirmDialog', 'open') };
+    await select('aaaa11112222');
+    await v2flush(220);
+    return {
+      opened,
+      confirmOpen: dyProp('#accountConfirmDialog', 'open'),
+      logout: acCount('/api/bili/logout'),
+      begins: acCount('/api/bili/login/begin'),
+      loginOpen: dyProp('#accountLoginDialog', 'open'),
+      timers: timerSpecs()
+    };
+  },
+
+  async v2_douyin_account_entry() {
+    await v2flush(240);
+    await dyOpenCard();
+    await v2flush(240);
+    const bar = {
+      hidden: dyProp('#douyinAccountBar', 'hidden'),
+      text: dyText('#douyinAccountId'),
+      title: v2q('#douyinAccountId') ? v2q('#douyinAccountId').title : '',
+      switchExists: !!v2q('#douyinAccountSwitch'),
+      switchLabel: dyText('#douyinAccountSwitch')
+    };
+    dyClick('#douyinAccountSwitch');
+    await v2flush(120);
+    return {
+      bar,
+      confirmOpen: dyProp('#accountConfirmDialog', 'open'),
+      confirmMessage: acText('#accountConfirmMessage'),
+      logout: acCount('/api/douyin/official/logout')
+    };
+  },
+
+  async v2_douyin_parallel_prefetch() {
+    await v2flush(160);
+    const realFetch = globalThis.fetch;
+    const gates = [];
+    const started = [];
+    globalThis.fetch = (url, opts) => {
+      const target = String(url);
+      if (target.indexOf('/api/douyin/official/works') === 0) {
+        started.push(target);
+        return new Promise((resolve, reject) => {
+          gates.push(() => Promise.resolve(realFetch(url, opts)).then(resolve, reject));
+        });
+      }
+      return realFetch(url, opts);
+    };
+    try {
+      const card = v2q('#douyinCard');
+      card.open = true;
+      v2fire(card, 'toggle', { target: card });
+      await v2flush(120);
+      const before = {
+        started: started.slice(),
+        rows: v2q('#douyinList').querySelectorAll('.douyin-item').length,
+        text: dyText('#douyinList')
+      };
+      gates.slice().forEach(release => release());
+      await v2flush(300);
+      const rows = [...v2q('#douyinList').querySelectorAll('.douyin-item')];
+      const after = {
+        rows: rows.length,
+        titles: rows.slice(0, 2).map(row => row.querySelector('.douyin-item-title').textContent),
+        urls: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0)
+      };
+      await dyClick('#douyinFav');
+      await v2flush(160);
+      const favRows = [...v2q('#douyinList').querySelectorAll('.douyin-item')];
+      return {
+        before,
+        after,
+        switched: {
+          rows: favRows.length,
+          titles: favRows.map(row => row.querySelector('.douyin-item-title').textContent),
+          selected: v2q('#douyinFav').getAttribute('aria-selected'),
+          urls: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0)
+        }
+      };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  },
+
+  async v2_douyin_switch_flow() {
+    await v2flush(240);
+    await dyOpenCard();
+    await v2flush(240);
+    dyClick('#douyinAccountSwitch');
+    await v2flush(120);
+    const confirm = {
+      open: dyProp('#accountConfirmDialog', 'open'),
+      message: acText('#accountConfirmMessage')
+    };
+    v2q('#accountConfirmOk').onclick();
+    await v2flush(360);
+    const afterConfirm = {
+      logout: acCount('/api/douyin/official/logout'),
+      begins: acCount('/api/douyin/official/login/begin'),
+      logoutIndex: acIndex('POST', '/api/douyin/official/logout'),
+      beginIndex: acIndex('POST', '/api/douyin/official/login/begin'),
+      loginOpen: dyProp('#accountLoginDialog', 'open'),
+      qr: dyProp('#accountQrImage', 'src'),
+      accountBarHidden: dyProp('#douyinAccountBar', 'hidden')
+    };
+    runTimers();
+    await v2flush(360);
+    return {
+      confirm,
+      afterConfirm,
+      done: {
+        completes: acCount('/api/douyin/official/login/complete'),
+        loginOpen: dyProp('#accountLoginDialog', 'open'),
+        status: dyText('#douyinStatus'),
+        barText: dyText('#douyinAccountId'),
+        barHidden: dyProp('#douyinAccountBar', 'hidden'),
+        works: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0).length
+      }
+    };
+  },
+
+  async v2_account_cli_install_flow() {
+    await v2flush(240);
+    await acOpenSettings();
+    const installBtn = () =>
+      v2q('#accountActions-douyin [data-account-action="cli_install"]');
+    const initial = {
+      labels: acLabels('douyin'),
+      note: acText('#accountInstallNote-douyin'),
+      noteHidden: acHidden('#accountInstallNote-douyin'),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      disabled: installBtn() ? installBtn().disabled : null
+    };
+    await acAction('douyin', 'cli_install');
+    await v2flush(80);
+    const started = {
+      posts: acCount('/api/douyin/official/install'),
+      disabled: installBtn() ? installBtn().disabled : null,
+      label: installBtn() ? installBtn().textContent : '',
+      noteHidden: acHidden('#accountInstallNote-douyin'),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      text: acText('#accountInstallText-douyin'),
+      timers: timerSpecs()
+    };
+    runTimers();
+    await v2flush(80);
+    const downloading = {
+      text: acText('#accountInstallText-douyin'),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      barWidth: v2q('#accountInstallBar-douyin') ? v2q('#accountInstallBar-douyin').style.width : ''
+    };
+    runTimers();
+    await v2flush(80);
+    const installing = {
+      text: acText('#accountInstallText-douyin'),
+      disabled: installBtn() ? installBtn().disabled : null
+    };
+    runTimers();
+    await v2flush(200);
+    const done = {
+      labels: acLabels('douyin'),
+      installButton: !!installBtn(),
+      badge: acText('#accountBadge-douyin'),
+      meta: acText('#accountMeta-douyin'),
+      noteHidden: acHidden('#accountInstallNote-douyin'),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      text: acText('#accountInstallText-douyin'),
+      statusCalls: acCount('/api/douyin/official/status'),
+      cliCalls: acCount('/api/system/cli-updates'),
+      timers: timerSpecs()
+    };
+    return { initial, started, downloading, installing, done };
+  },
+
+  async v2_account_cli_install_failure_retry() {
+    await v2flush(240);
+    await acOpenSettings();
+    const installBtn = () =>
+      v2q('#accountActions-douyin [data-account-action="cli_install"]');
+    await acAction('douyin', 'cli_install');
+    await v2flush(60);
+    runTimers();
+    await v2flush(100);
+    const failed = {
+      posts: acCount('/api/douyin/official/install'),
+      label: installBtn() ? installBtn().textContent : '',
+      enabled: installBtn() ? !installBtn().disabled : null,
+      text: acText('#accountInstallText-douyin'),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      badge: acText('#accountBadge-douyin'),
+      timers: timerSpecs()
+    };
+    await acAction('douyin', 'cli_install');
+    await v2flush(60);
+    const retryStarted = {
+      posts: acCount('/api/douyin/official/install'),
+      disabled: installBtn() ? installBtn().disabled : null
+    };
+    runTimers();
+    await v2flush(80);
+    runTimers();
+    await v2flush(200);
+    const done = {
+      labels: acLabels('douyin'),
+      badge: acText('#accountBadge-douyin'),
+      meta: acText('#accountMeta-douyin'),
+      installButton: !!installBtn(),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      text: acText('#accountInstallText-douyin')
+    };
+    return { failed, retryStarted, done };
+  },
+
+  async v2_account_external_switch_hint() {
+    await v2flush(240);
+    await acOpenSettings();
+    return {
+      labels: acLabels('douyin'),
+      note: acText('#accountInstallNote-douyin'),
+      noteHidden: acHidden('#accountInstallNote-douyin'),
+      badge: acText('#accountBadge-douyin'),
+      meta: acText('#accountMeta-douyin')
+    };
+  },
+
+  async v2_account_cli_install_in_progress() {
+    await v2flush(240);
+    await acOpenSettings();
+    const installBtn = () =>
+      v2q('#accountActions-douyin [data-account-action="cli_install"]');
+    return {
+      labels: acLabels('douyin'),
+      disabled: installBtn() ? installBtn().disabled : null,
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      text: acText('#accountInstallText-douyin'),
+      posts: acCount('/api/douyin/official/install')
+    };
+  }
+});
+"""
+
+CLI_JOB_SCENARIOS_JS = r"""
+const cjPosts = () => v2details()
+  .filter(row => row.method === 'POST' && row.url === '/api/cli-jobs');
+const cjGets = () => v2details()
+  .filter(row => row.method === 'GET' && row.url.indexOf('/api/cli-jobs/') === 0);
+const cjBodies = () => cjPosts().map(row => row.body || {});
+const cjRows = selector => [...v2q(selector).querySelectorAll('.douyin-item')];
+const cjTitles = selector => cjRows(selector)
+  .map(row => row.querySelector('.douyin-item-title').textContent);
+
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+
+  async v2_cli_jobs_progress_and_cache() {
+    await v2flush(160);
+    await dyOpenCard();
+    const starting = {
+      posts: cjPosts().length,
+      bodies: cjBodies(),
+      text: dyText('#douyinList'),
+      moreHidden: dyProp('#douyinMore', 'hidden')
+    };
+    runTimers();
+    await v2flush(180);
+    const running = {
+      text: dyText('#douyinList'),
+      gets: cjGets().length,
+      timers: timerSpecs(),
+      rows: cjRows('#douyinList').length
+    };
+    runTimers();
+    await v2flush(220);
+    const done = {
+      rows: cjRows('#douyinList').length,
+      titles: cjTitles('#douyinList'),
+      gets: cjGets().length,
+      timers: timerSpecs(),
+      moreHidden: dyProp('#douyinMore', 'hidden')
+    };
+    const postsBefore = cjPosts().length;
+    await dyClick('#douyinFav');
+    await v2flush(80);
+    const cached = {
+      rows: cjRows('#douyinList').length,
+      titles: cjTitles('#douyinList'),
+      posts: cjPosts().length - postsBefore,
+      selected: v2q('#douyinFav').getAttribute('aria-selected'),
+      fromCache: v2q('#douyinList').dataset.fromCache,
+      text: dyText('#douyinList')
+    };
+    return { starting, running, done, cached };
+  },
+
+  async v2_bili_checking_state() {
+    await v2flush(260);
+    return {
+      text: dyText('#biliStatus'),
+      actionsHidden: dyProp('#biliActions', 'hidden'),
+      loginHidden: dyProp('#biliLogin', 'hidden'),
+      badge: acText('#accountBadge-bili'),
+      actionsText: acText('#accountActions-bili')
+    };
+  },
+
+  async v2_cli_jobs_immediate_cache() {
+    await v2flush(160);
+    await dyOpenCard();
+    const rows = cjRows('#douyinList');
+    return {
+      rows: rows.length,
+      titles: cjTitles('#douyinList'),
+      posts: cjPosts().length,
+      gets: cjGets().length,
+      timers: timerSpecs(),
+      fromCache: v2q('#douyinList').dataset.fromCache
+    };
+  },
+
+  async v2_cli_jobs_error() {
+    await v2flush(160);
+    await dyOpenCard();
+    runTimers();
+    await v2flush(220);
+    return {
+      text: dyText('#douyinList'),
+      className: cjRows('#douyinList').length
+        ? '' : (v2q('#douyinList .douyin-empty') || {}).className || '',
+      gets: cjGets().length
+    };
+  },
+
+  async v2_cli_jobs_pagination() {
+    await v2flush(160);
+    await dyOpenCard();
+    runTimers();
+    await v2flush(220);
+    const first = {
+      rows: cjRows('#douyinList').length,
+      moreHidden: dyProp('#douyinMore', 'hidden'),
+      endHidden: dyProp('#douyinEnd', 'hidden')
+    };
+    const moreTask = dyClick('#douyinMore');
+    await v2flush(160);
+    const pending = {
+      label: dyText('#douyinMore'),
+      gets: cjGets().length,
+      bodies: cjBodies()
+    };
+    runTimers();
+    await v2flush(240);
+    runTimers();
+    await v2flush(240);
+    await moreTask;    return {
+      first,
+      pending,
+      rows: cjRows('#douyinList').length,
+      titles: cjTitles('#douyinList'),
+      bodies: cjBodies(),
+      moreHidden: dyProp('#douyinMore', 'hidden'),
+      endHidden: dyProp('#douyinEnd', 'hidden')
+    };
+  },
+
+  async v2_cli_jobs_cleanup() {
+    await v2flush(160);
+    await dyOpenCard();
+    runTimers();
+    await v2flush(180);
+    const before = { gets: cjGets().length, timers: timerSpecs() };
+    await select('aaaa11112222');
+    await v2flush(240);
+    const switched = { gets: cjGets().length, timers: timerSpecs() };
+    runTimers();
+    await v2flush(160);
+    const afterSwitch = { gets: cjGets().length };
+    await dyOpenCard();
+    runTimers();
+    await v2flush(180);
+    const beforeShutdown = { gets: cjGets().length, timers: timerSpecs() };
+    const appSource = openedStreams.find(source =>
+      source.url.indexOf('/api/app/events') === 0);
+    if (appSource) appSource.emit('app_shutdown', { reason: 'test' });
+    await v2flush(180);
+    runTimers();
+    await v2flush(160);
+    return {
+      before,
+      switched,
+      afterSwitch,
+      beforeShutdown,
+      afterShutdown: { gets: cjGets().length, timers: timerSpecs() },
+      terminal: document.body.textContent.indexOf('已退出') >= 0
+    };
+  },
+
+  async v2_account_cli_install_keeps_settings() {
+    await v2flush(240);
+    await acOpenSettings();
+    const panel = v2q('#settings');
+    const installBtn = () =>
+      v2q('#accountActions-douyin [data-account-action="cli_install"]');
+    const snap = () => ({
+      shown: panel.classList.contains('show'),
+      expanded: v2q('#settingsBtn').getAttribute('aria-expanded'),
+      label: installBtn() ? installBtn().textContent : '',
+      text: acText('#accountInstallText-douyin'),
+      progressHidden: acHidden('#accountInstallProgress-douyin'),
+      activeAction: document.activeElement && document.activeElement.dataset
+        ? (document.activeElement.dataset.accountAction || '') : ''
+    });
+    const target = installBtn();
+    let stopped = false;
+    await target.onclick({
+      target,
+      preventDefault() {},
+      stopPropagation() { stopped = true; }
+    });
+    if (!stopped) {
+      (document._listeners.click || []).slice().forEach(fn => fn({
+        target,
+        preventDefault() {},
+        stopPropagation() {}
+      }));
+    }
+    await v2flush(100);
+    const started = Object.assign({ stopped }, snap());
+    runTimers();
+    await v2flush(120);
+    const downloading = snap();
+    runTimers();
+    await v2flush(120);
+    const installing = snap();
+    runTimers();
+    await v2flush(260);
+    const done = snap();
+    return { started, downloading, installing, done };
+  },
+
+  async v2_export_menu_hover_intent() {
+    await v2flush(160);
+    await select('aaaa11112222');
+    await v2flush(160);
+    const btn = v2q('#exportBtn');
+    const menu = v2q('#exportMenu');
+    btn.onclick();
+    const opened = {
+      hidden: menu.hidden,
+      expanded: btn.getAttribute('aria-expanded')
+    };
+    v2fire(menu, 'mouseleave', { target: menu, relatedTarget: document.body });
+    const armed = { hidden: menu.hidden, timers: timerSpecs() };
+    runTimers();
+    await v2flush(60);
+    const leftMenu = {
+      hidden: menu.hidden,
+      expanded: btn.getAttribute('aria-expanded'),
+      timers: timerSpecs()
+    };
+    btn.onclick();
+    v2fire(menu, 'mouseleave', { target: menu, relatedTarget: btn });
+    runTimers();
+    await v2flush(60);
+    const movedToButton = { hidden: menu.hidden };
+    v2fire(btn, 'mouseleave', { target: btn, relatedTarget: menu });
+    runTimers();
+    await v2flush(60);
+    const movedIntoMenu = { hidden: menu.hidden };
+    v2fire(btn, 'mouseleave', { target: btn, relatedTarget: document.body });
+    runTimers();
+    await v2flush(60);
+    const leftBoth = { hidden: menu.hidden };
+    btn.onclick();
+    (document._listeners.click || []).slice().forEach(fn => fn({ target: v2q('#url') }));
+    await v2flush(40);
+    const outsideClick = { hidden: menu.hidden };
+    btn.onclick();
+    v2fire(menu, 'keydown', {
+      key: 'Escape', target: menu, preventDefault() {}, stopPropagation() {}
+    });
+    await v2flush(40);
+    const escaped = { hidden: menu.hidden, expanded: btn.getAttribute('aria-expanded') };
+    return { opened, armed, leftMenu, movedToButton, movedIntoMenu, leftBoth,
+             outsideClick, escaped };
+  },
+
+  async v2_bili_discovery_jobs() {
+    await v2flush(240);
+    const card = v2q('#biliCard');
+    card.open = true;
+    v2fire(card, 'toggle', { target: card });
+    await v2flush(160);
+    const starting = {
+      posts: cjBodies().filter(body => body.platform === 'bili'),
+      sources: cjBodies().filter(body => body.platform === 'bili').map(body => body.source),
+      text: dyText('#biliList'),
+      actionsHidden: dyProp('#biliActions', 'hidden')
+    };
+    runTimers();
+    await v2flush(180);
+    runTimers();
+    await v2flush(240);
+    const done = {
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      text: dyText('#biliList'),
+      gets: cjGets().length
+    };
+    await dyClick('#biliLater');
+    await v2flush(80);
+    const later = {
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      posts: cjBodies().filter(body => body.platform === 'bili').length,
+      selected: v2q('#biliLater').getAttribute('aria-selected')
+    };
+    await dyClick('#biliHistory');
+    await v2flush(80);
+    const history = {
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      selected: v2q('#biliHistory').getAttribute('aria-selected'),
+      endText: dyText('#biliEnd'),
+      endHidden: dyProp('#biliEnd', 'hidden')
+    };
+    const box = cjRows('#biliList')[0] ? cjRows('#biliList')[0].querySelector('.douyin-item-select') : null;
+    if (box) {
+      box.checked = true;
+      v2fire(box, 'change', { target: box });
+    }
+    await dyClick('#biliImportSelected');
+    await v2flush(300);
+    return {
+      starting,
+      done,
+      history,
+      later,
+      posts: dyPosts().map(row => row.body && row.body.url),
+      progress: dyText('#biliProgress')
+    };
+  }
+});
+"""
+V2_SCENARIOS_JS = V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS + ACCOUNT_SCENARIOS_JS + CLI_JOB_SCENARIOS_JS
 
 
 V2_HARNESS = HARNESS_JS
 # 0) 补充字幕曲线纯函数到 __app.fns 桥接表（harness 共享夹具未列出的新函数）
 V2_HARNESS = V2_HARNESS.replace(
-    "subsBaseFontPx, subsScrollOffset, stopSubsRaf,\n"
+    "subsBaseFontPx, subsFullscreenFontPx, subsScrollOffset, stopSubsRaf,\n"
     "         applySubsSettings, applyTranslateSettings }",
-    "subsBaseFontPx, subsScrollOffset, stopSubsRaf,\n"
+    "subsBaseFontPx, subsFullscreenFontPx, subsScrollOffset, stopSubsRaf,\n"
     "         applySubsSettings, applyTranslateSettings,\n"
     "         subsScrollPlan, subsChunkIndex, subsCharWidth }")
-assert "subsScrollPlan, subsChunkIndex, subsCharWidth" in V2_HARNESS, "字幕纯函数桥接失败"
+assert "subsFullscreenFontPx, subsScrollOffset, stopSubsRaf" in V2_HARNESS, "字幕纯函数桥接失败"
 # 1) 场景源码作为 JSON 字符串注入，避免与 harness 模板字符串冲突
 V2_HARNESS = V2_HARNESS.replace(
     "const appSource = fs.readFileSync(appPath, 'utf8');",
@@ -3983,6 +4804,54 @@ V2_HARNESS = V2_HARNESS.replace(
 const baseFetchImpl = fetchImpl;
 const v2Routes = Array.isArray(config.v2Routes) ? config.v2Routes : [];
 const v2RouteState = new Map();
+// CLI 发现作业夹具：POST /api/cli-jobs 按 platform/source/max_time 选中定义，
+// GET /api/cli-jobs/{id} 顺序返回 states；重复最后一项，便于模拟长轮询。
+const v2JobDefs = Array.isArray(config.v2Jobs)
+  ? config.v2Jobs.map(def => Object.assign({}, def)) : [];
+const v2JobRunning = new Map();
+let v2JobSeq = 0;
+function v2JobPick(body) {
+  return v2JobDefs.find(def => {
+    if (def._used && !def.reuse) return false;
+    if (String(def.platform || 'douyin') !== String(body.platform || '')) return false;
+    if (String(def.action || 'works') !== String(body.action || 'works')) return false;
+    if (def.source !== undefined && String(def.source) !== String(body.source || '')) return false;
+    if (def.max_time !== undefined && Number(def.max_time) !== Number(body.max_time)) return false;
+    if (def.count !== undefined && Number(def.count) !== Number(body.count)) return false;
+    return true;
+  });
+}
+function v2JobPost(body) {
+  const def = v2JobPick(body || {});
+  if (!def) return jsonResponse({});
+  def._used = true;
+  const id = 'job-' + String(body.platform || 'douyin') + '-' +
+    String(body.source || '') + '-' + (++v2JobSeq);
+  if (def.immediate) {
+    return jsonResponse(Object.assign({
+      job_id: id,
+      platform: String(body.platform || 'douyin'),
+      action: String(body.action || 'works'),
+      source: String(body.source || '')
+    }, def.immediate));
+  }
+  v2JobRunning.set(id, { def, index: 0 });
+  return jsonResponse({ job_id: id });
+}
+function v2JobGet(id, opts) {
+  const job = v2JobRunning.get(id);
+  if (!job) return errorResponse(404, '作业不存在');
+  const states = Array.isArray(job.def.states) ? job.def.states : [];
+  const entry = states.length
+    ? states[Math.min(job.index, states.length - 1)]
+    : { state: 'done', result: job.def.result || {} };
+  job.index += 1;
+  if (entry.pending) return v2PendingResponse(opts);
+  if (entry.status && entry.status >= 400) {
+    return errorResponse(entry.status, entry.detail || '');
+  }
+  return jsonResponse(entry);
+}
 const v2SafeBody = body => {
   if (body === undefined || body === null) return null;
   if (typeof body !== 'string') return '[binary]';
@@ -4040,6 +4909,15 @@ function v2PendingResponse(opts) {
 sandbox.fetch = function(url, opts) {
   const method = (opts && opts.method) || 'GET';
   const target = String(url);
+  if (method === 'POST' && target === '/api/cli-jobs') {
+    v2Record(method, target, opts);
+    return v2JobPost(v2SafeBody(opts && opts.body));
+  }
+  const jobGet = target.match(/^\/api\/cli-jobs\/([^/?]+)/);
+  if (method === 'GET' && jobGet) {
+    v2Record(method, target, opts);
+    return v2JobGet(decodeURIComponent(jobGet[1]), opts);
+  }
   const route = v2Routes.find(row => (row.method || 'GET') === method &&
     (target === row.url || target.indexOf(row.url + '?') === 0));
   if (route) {
@@ -4154,7 +5032,8 @@ BASE_SETTINGS = {
     "search_api_key": "", "auto_summarize_enabled": True,
     "speaker_auto_name_enabled": False, "token_budget_per_task": 0,
     "ocr_dedup_phash": False, "ocr_scene_detect": False,
-    "subs_font_size": 15, "subs_bg_opacity": 62,
+    "subs_font_size": 15, "subs_font_size_fullscreen": 25,
+    "subs_bg_opacity": 62,
     "last_local_dir": "", "privacy_accepted": True,
 }
 
@@ -5760,6 +6639,8 @@ class FrontendV2Test(unittest.TestCase):
         r = self.run_scenario("v2_subs_settings_controls", cfg)
         initial = r["initial"]
         self.assertEqual(initial["font"], "18")
+        self.assertEqual(initial["fullscreen"], "25",
+                         "全屏字幕字号应独立加载，默认 25")
         self.assertEqual(initial["opacity"], "45")
         self.assertEqual(initial["opacityLabel"], "45%")
         self.assertFalse(initial["hasModeSelect"],
@@ -5767,10 +6648,13 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(r["labelAfter"], "35%", "滑杆必须实时显示百分比")
         values = r["putBody"]["values"]
         self.assertEqual(values["subs_font_size"], 22)
+        self.assertEqual(values["subs_font_size_fullscreen"], 32,
+                         "预览与全屏字号必须分别提交")
         self.assertEqual(values["subs_bg_opacity"], 35)
         self.assertNotIn("subs_overflow", values,
                          "保存载荷不得再携带已删除的 subs_overflow")
-        self.assertEqual(r["subs"], {"fontSize": 22, "bgOpacity": 35,
+        self.assertEqual(r["subs"], {"fontSize": 22, "fullscreenFontSize": 32,
+                                     "bgOpacity": 35,
                                      "on": False, "defaultOn": False},
                          "保存后必须立即应用新的字幕外观")
 
@@ -5862,13 +6746,31 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(wide["width"], "768px",
                          "字幕条宽度为实际画面宽度的 96%")
         self.assertEqual(wide["right"], "auto")
-        self.assertEqual(wide["bottom"], "64px")
+        self.assertEqual(wide["bottom"], "8px",
+                         "预览窗口字幕贴近预览进度条")
+        self.assertEqual(wide["fontVar"], "15px",
+                         "预览窗口使用 preview 字号")
         self.assertEqual(square["left"], "112px",
                          "方画幅 letterbox 下按实际画面宽度居中再加 2% 边距")
         self.assertEqual(square["width"], "576px",
                          "letterbox 下字幕条跟随收窄后的实际画面宽度")
         self.assertLess(int(square["width"][:-2]), r["wrapWidth"],
                         "字幕条必须比播放器区域略短，而不是铺满")
+
+    def test_fullscreen_subtitle_uses_standard_position_and_own_font_size(self):
+        r = self.run_scenario("v2_subs_layout_geometry", self.config())
+        fullscreen = r["fullscreen"]
+        self.assertEqual(fullscreen["bottom"], "84px",
+                         "全屏保持标准字幕位，避开控制条")
+        self.assertEqual(fullscreen["fontVar"], "25px",
+                         "全屏使用独立的全屏字幕字号")
+        self.assertEqual(r["fullscreenCustom"]["bottom"], "84px")
+        self.assertEqual(r["fullscreenCustom"]["fontVar"], "32px",
+                         "全屏字号修改后必须实时重算")
+        self.assertEqual(r["restored"]["bottom"], "8px",
+                         "退出全屏后必须回到预览窗口字幕位")
+        self.assertEqual(r["restored"]["fontVar"], "15px",
+                         "退出全屏后必须恢复预览窗口字号")
 
     def test_subtitle_chunks_switch_in_place_and_freeze_on_pause(self):
         r = self.run_scenario("v2_subs_chunk_switch", self.config())
@@ -6043,7 +6945,7 @@ class FrontendV2Test(unittest.TestCase):
                          "标题缺失时应回退到可读占位")
         self.assertTrue(all(row["button"] == "导入" for row in r["rowData"]))
         self.assertIn("source=own", r["worksUrl"])
-        self.assertIn("count=10", r["worksUrl"])
+        self.assertIn("count=30", r["worksUrl"])
         self.assertEqual(r["posted"], 1, "导入必须复用单条创建流程且只提交一次")
         self.assertEqual(r["postedUrl"],
                          "https://www.douyin.com/video/7300000000000000001")
@@ -6088,10 +6990,10 @@ class FrontendV2Test(unittest.TestCase):
             {"method": "GET", "url": "/api/douyin/official/status",
              "response": self._douyin_status()},
             {"method": "GET",
-             "url": "/api/douyin/official/works?source=own&count=10",
+             "url": "/api/douyin/official/works?source=own&count=30",
              "response": {"items": [], "has_more": False}},
             {"method": "GET",
-             "url": "/api/douyin/official/works?source=favorites&count=10",
+             "url": "/api/douyin/official/works?source=favorites&count=30",
              "status": 503,
              "detail": "抖音官方 CLI 暂时不可用"},
         ])
@@ -6103,6 +7005,35 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("auth login", r["failed"]["text"],
                       "503 未带具体指引时也要给出扫码登录指引")
         self.assertFalse(r["actionsHidden"], "503 只降级列表，不隐藏重新检测入口")
+
+    def test_douyin_checking_state_is_not_reported_as_not_installed(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": False, "checking": True,
+                          "logged_in": False, "cli_version": None,
+                          "compatible": True, "hint": ""}},
+        ])
+        r = self.run_scenario("v2_douyin_status_states", cfg)
+        self.assertIn("正在检查", r["text"])
+        self.assertNotIn("未检测到", r["text"],
+                         "受控更新替换文件瞬间不得误报未安装")
+        self.assertTrue(r["actionsHidden"])
+
+    def test_bili_checking_state_is_not_reported_as_not_logged_in(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/bili/status",
+             "response": {"installed": True, "checking": True,
+                          "logged_in": False, "cli_version": None,
+                          "compatible": True, "hint": ""}},
+        ])
+        r = self.run_scenario("v2_bili_checking_state", cfg)
+        self.assertIn("正在检查", r["text"])
+        self.assertNotIn("尚未登录", r["text"])
+        self.assertTrue(r["actionsHidden"])
+        self.assertTrue(r["loginHidden"], "检查中不得提供登录入口")
+        self.assertEqual(r["badge"], "检测中…")
+        self.assertEqual(r["actionsText"], "",
+                         "检查中不得提供安装/登录等会与探测竞争的入口")
 
     def test_douyin_status_failure_stays_inline_and_does_not_crash(self):
         cfg = self.config(v2Routes=[
@@ -6164,7 +7095,8 @@ class FrontendV2Test(unittest.TestCase):
     def test_douyin_login_qr_modal_polls_serially_then_loads_works(self):
         cfg = self.config(v2Routes=[
             {"method": "GET", "url": "/api/douyin/official/status",
-             "response": self._douyin_status(logged_in=False)},
+             "responses": [self._douyin_status(logged_in=False),
+                           self._douyin_status(logged_in=True)]},
             {"method": "POST", "url": "/api/douyin/official/login/begin",
              "response": self._qr("AAAA", retry=2)},
             {"method": "GET", "url": "/api/douyin/official/login/complete",
@@ -6199,8 +7131,11 @@ class FrontendV2Test(unittest.TestCase):
         self.assertFalse(done["bodyHidden"])
         self.assertEqual(done["rows"], 10, "登录成功应自动加载我的作品")
         self.assertEqual(done["titles"], ["作品1", "作品2"])
-        self.assertIn("source=own", done["works"][-1])
-        self.assertIn("count=10", done["works"][-1])
+        own_works = [url for url in done["works"] if "source=own" in url]
+        self.assertEqual(len(own_works), 1, "登录成功后应并行预取两个 tab")
+        self.assertIn("count=30", own_works[0])
+        self.assertTrue(any("source=favorites" in url for url in done["works"]),
+                        "收藏 tab 应在同一批并行预取")
         self.assertEqual(done["selectedTab"], "true", "默认选中“我的作品”")
         self.assertIn("已就绪", done["status"])
         self.assertEqual(done["batchLabel"], "导入所选 (0)")
@@ -6264,17 +7199,23 @@ class FrontendV2Test(unittest.TestCase):
         cfg = self.config(v2Routes=[
             {"method": "GET", "url": "/api/douyin/official/status",
              "response": self._douyin_status()},
-            {"method": "GET", "url": "/api/douyin/official/works",
-             "responses": [
-                 {"items": self._douyin_items(10), "has_more": True,
-                  "next_max_time": 1666000000000},
-                 {"items": self._douyin_items(2, start=11), "has_more": False,
-                  "next_max_time": None},
-             ]},
+            {"method": "GET",
+             "url": "/api/douyin/official/works?source=own&count=30",
+             "response": {"items": self._douyin_items(10), "has_more": True,
+                          "next_max_time": 1666000000000}},
+            {"method": "GET",
+             "url": ("/api/douyin/official/works?source=own&count=30"
+                     "&max_time=1666000000000"),
+             "response": {"items": self._douyin_items(2, start=11),
+                          "has_more": False, "next_max_time": None}},
+            {"method": "GET",
+             "url": "/api/douyin/official/works?source=favorites&count=30",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
         ])
         r = self.run_scenario("v2_douyin_works_pagination", cfg)
         first = r["first"]
-        self.assertEqual(first["rows"], 10, "每页固定 10 条")
+        self.assertEqual(first["rows"], 10, "首屏按接口返回条数渲染")
         self.assertFalse(first["moreHidden"], "还有更多时必须显示“加载更多”")
         self.assertEqual(first["moreText"], "加载更多")
         self.assertTrue(first["endHidden"], "还有更多时不得显示“已全部加载”")
@@ -6286,7 +7227,7 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(r["endText"], "已全部加载")
         self.assertEqual(r["selected"], [False, False], "新追加条目默认不选中")
         self.assertIn("source=own", r["urls"][-1])
-        self.assertIn("count=10", r["urls"][-1])
+        self.assertIn("count=30", r["urls"][-1])
         self.assertIn("max_time=1666000000000", r["urls"][-1],
                       "加载更多必须带上一页的 next_max_time 游标")
 
@@ -6346,6 +7287,322 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(r["notes"][1], "", "在途条目尚未有结论")
         self.assertTrue(r["batchDisabled"], "批量导入期间按钮必须禁用")
 
+    # ---------------- CLI 发现作业：1s 轮询、缓存、清理 ----------------
+    def _cli_updates(self, douyin=None, bili=None):
+        base = {
+            "douyin": {
+                "installed": True, "version": "1.0.12", "latest": "1.0.12",
+                "update_available": False, "compatible": True,
+                "install_url": ("https://lf-aihub.douyinpic.com/obj/developer/"
+                                "douyin-open-cli/douyin-open-cli-installation-guide.md"),
+            },
+            "bili": {
+                "installed": True, "version": "1.0.4", "latest": "1.0.4",
+                "update_available": False, "compatible": True,
+                "install_url": "https://github.com/qwerprog/bili-tools/releases/latest",
+            },
+        }
+        base["douyin"].update(douyin or {})
+        base["bili"].update(bili or {})
+        return {"checked_at": "2026-12-05T00:00:00Z", **base}
+
+    def _bili_items(self, count=2, start=1):
+        rows = []
+        for i in range(count):
+            seq = start + i
+            rows.append({
+                "bvid": "BV1xx411c7m%d" % seq,
+                "title": "B站视频%d" % seq,
+                "url": "https://www.bilibili.com/video/BV1xx411c7m%d" % seq,
+                "author": "UP主%d" % seq,
+                "duration": 60 + seq,
+                "pubdate": 1700000000 + seq,
+            })
+        return rows
+
+    def test_douyin_jobs_show_running_elapsed_then_render_and_cache(self):
+        own = self._douyin_items(2)
+        favorites = self._douyin_items(2, start=4)
+        r = self.run_scenario(
+            "v2_cli_jobs_progress_and_cache",
+            self.config(v2Routes=[
+                {"method": "GET", "url": "/api/douyin/official/status",
+                 "response": self._douyin_status()},
+            ], v2Jobs=[
+                {"platform": "douyin", "source": "own", "states": [
+                    {"state": "running", "progress": 20, "stage": "设备同步",
+                     "elapsed_seconds": 7},
+                    {"state": "done", "result": {"items": own, "has_more": False,
+                                                "next_max_time": None,
+                                                "from_cache": False}},
+                ]},
+                {"platform": "douyin", "source": "favorites", "states": [
+                    {"state": "running", "progress": 40},
+                    {"state": "done", "result": {"items": favorites,
+                                                "has_more": False,
+                                                "next_max_time": None,
+                                                "from_cache": True}},
+                ]},
+            ]))
+        starting = r["starting"]
+        self.assertEqual(starting["posts"], 2, "两个 tab 必须同时提交作业，而不是串行等待")
+        self.assertEqual([body.get("platform") for body in starting["bodies"]],
+                         ["douyin", "douyin"])
+        self.assertEqual([body.get("action") for body in starting["bodies"]],
+                         ["works", "works"])
+        self.assertEqual(sorted(body.get("source") for body in starting["bodies"]),
+                         ["favorites", "own"])
+        self.assertTrue(all(body.get("count") == 30 for body in starting["bodies"]),
+                        "作业请求必须沿用每页 30 条")
+        self.assertRegex(starting["text"], r"正在读取作品…（已用 \d+ 秒）")
+        running = r["running"]
+        self.assertIn("正在读取作品", running["text"])
+        self.assertIn("设备同步", running["text"], "running 状态必须透传可读阶段")
+        self.assertRegex(running["text"], r"已用 \d+ 秒")
+        self.assertIn("已用 7 秒", running["text"],
+                      "有服务端 elapsed_seconds 时应以其为准")
+        self.assertEqual(running["gets"], 2, "作业提交后必须每秒轮询一次")
+        self.assertEqual(running["rows"], 0, "running 状态不得提前渲染半成品")
+        self.assertIn(1000, running["timers"], "轮询间隔必须是 1 秒")
+        done = r["done"]
+        self.assertEqual(done["rows"], 2)
+        self.assertEqual(done["titles"], ["作品1", "作品2"])
+        self.assertNotIn(1000, done["timers"], "终态必须停止轮询")
+        cached = r["cached"]
+        self.assertEqual(cached["posts"], 0, "120 秒内切回已预取的 tab 不得重复请求")
+        self.assertEqual(cached["rows"], 2)
+        self.assertEqual(cached["titles"], ["作品4", "作品5"])
+        self.assertEqual(cached["selected"], "true")
+        self.assertEqual(cached["fromCache"], "1",
+                         "缓存命中必须消费后端 from_cache 并标记当前列表")
+
+    def test_douyin_job_error_is_shown_inline_with_actionable_guidance(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "states": [
+                {"state": "error", "error": "抖音官方 CLI 暂时不可用"},
+            ]},
+            {"platform": "douyin", "source": "favorites", "states": [
+                {"state": "done", "result": {"items": [], "has_more": False,
+                                            "next_max_time": None}},
+            ]},
+        ])
+        r = self.run_scenario("v2_cli_jobs_error", cfg)
+        self.assertIn("抖音官方 CLI 暂时不可用", r["text"])
+        self.assertIn("auth login", r["text"], "作业失败也要给出可操作的登录指引")
+        self.assertIn("error", r["className"])
+        self.assertEqual(r["gets"], 2)
+
+    def test_job_post_cache_hit_renders_immediately_without_polling(self):
+        own = self._douyin_items(2)
+        favorites = self._douyin_items(1, start=5)
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "immediate": {
+                "state": "done", "result": {"items": own, "has_more": False,
+                                            "next_max_time": None,
+                                            "from_cache": True}}},
+            {"platform": "douyin", "source": "favorites", "immediate": {
+                "state": "done", "result": {"items": favorites,
+                                            "has_more": False,
+                                            "next_max_time": None,
+                                            "from_cache": True}}},
+        ])
+        r = self.run_scenario("v2_cli_jobs_immediate_cache", cfg)
+        self.assertEqual(r["posts"], 2, "两个 tab 仍要并行提交作业")
+        self.assertEqual(r["gets"], 0, "POST 已返回 done 快照时不得再轮询")
+        self.assertNotIn(1000, r["timers"], "缓存命中不得留下轮询定时器")
+        self.assertEqual(r["rows"], 2)
+        self.assertEqual(r["titles"], ["作品1", "作品2"])
+        self.assertEqual(r["fromCache"], "1")
+
+    def test_douyin_job_pagination_uses_next_max_time(self):
+        first_page = self._douyin_items(2)
+        second_page = self._douyin_items(1, start=11)
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "states": [
+                {"state": "done", "result": {"items": first_page, "has_more": True,
+                                            "next_max_time": 1666000000000}},
+            ]},
+            {"platform": "douyin", "source": "favorites", "states": [
+                {"state": "done", "result": {"items": [], "has_more": False,
+                                            "next_max_time": None}},
+            ]},
+            {"platform": "douyin", "source": "own", "max_time": 1666000000000,
+             "states": [
+                 {"state": "running"},
+                 {"state": "done", "result": {"items": second_page,
+                                             "has_more": False,
+                                             "next_max_time": None}},
+             ]},
+        ])
+        r = self.run_scenario("v2_cli_jobs_pagination", cfg)
+        self.assertEqual(r["first"]["rows"], 2)
+        self.assertFalse(r["first"]["moreHidden"])
+        self.assertIn("max_time", [key for body in r["bodies"] for key in body])
+        self.assertEqual(r["pending"]["label"], "正在加载…")
+        self.assertEqual(r["rows"], 3, "加载更多必须追加而不是替换")
+        self.assertEqual(r["titles"], ["作品1", "作品2", "作品11"])
+        self.assertTrue(any(body.get("max_time") == 1666000000000 for body in r["bodies"]),
+                        "加载更多必须把 next_max_time 作为游标传给作业端点")
+        self.assertTrue(r["moreHidden"])
+        self.assertFalse(r["endHidden"])
+
+    def test_cli_job_polling_stops_on_task_switch_and_app_shutdown(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ], v2Jobs=[
+            {"platform": "douyin", "source": "own", "reuse": True,
+             "states": [{"state": "running"}]},
+            {"platform": "douyin", "source": "favorites", "reuse": True,
+             "states": [{"state": "running"}]},
+        ])
+        r = self.run_scenario("v2_cli_jobs_cleanup", cfg)
+        self.assertIn(1000, r["before"]["timers"])
+        self.assertGreaterEqual(r["before"]["gets"], 2)
+        self.assertEqual(r["switched"]["gets"], r["before"]["gets"],
+                         "切换任务后必须先取消，不得在 select 过程中继续查询")
+        self.assertEqual(r["afterSwitch"]["gets"], r["before"]["gets"],
+                         "切换任务后残留的轮询必须全部停下")
+        self.assertNotIn(1000, r["switched"]["timers"])
+        self.assertGreaterEqual(r["beforeShutdown"]["gets"], r["before"]["gets"] + 2,
+                                "返回发现卡片后应能重新创建作业")
+        self.assertIn(1000, r["beforeShutdown"]["timers"])
+        self.assertEqual(r["afterShutdown"]["gets"], r["beforeShutdown"]["gets"],
+                         "服务退出终态页不得继续轮询作业")
+        self.assertTrue(r["terminal"])
+
+    def test_export_menu_closes_after_hover_intent_and_keeps_keyboard_paths(self):
+        r = self.run_scenario("v2_export_menu_hover_intent")
+        self.assertFalse(r["opened"]["hidden"])
+        self.assertEqual(r["opened"]["expanded"], "true")
+        self.assertFalse(r["armed"]["hidden"], "mouseleave 后必须留出 hover-intent 宽限期")
+        self.assertIn(200, r["armed"]["timers"], "hover-intent 约 200ms")
+        self.assertTrue(r["leftMenu"]["hidden"], "鼠标移出菜单后应自动收起")
+        self.assertEqual(r["leftMenu"]["expanded"], "false")
+        self.assertNotIn(200, r["leftMenu"]["timers"], "收起后不得残留关闭计时器")
+        self.assertFalse(r["movedToButton"]["hidden"], "移回按钮必须取消关闭计时")
+        self.assertFalse(r["movedIntoMenu"]["hidden"], "移入菜单必须取消关闭计时")
+        self.assertTrue(r["leftBoth"]["hidden"], "按钮与菜单都移出后仍需收起")
+        self.assertTrue(r["outsideClick"]["hidden"], "外侧点击关闭必须保留")
+        self.assertTrue(r["escaped"]["hidden"], "Esc 关闭必须保留")
+        self.assertEqual(r["escaped"]["expanded"], "false")
+
+    def test_bili_discovery_uses_jobs_for_history_and_later(self):
+        history_first = self._bili_items(2)
+        later = self._bili_items(1, start=7)
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/bili/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.4", "account_id": "42",
+                          "compatible": True, "hint": ""}},
+            {"method": "POST", "url": "/api/videos",
+             "response": {"id": "new1", "reused": False}},
+        ], v2Jobs=[
+            {"platform": "bili", "source": "history", "states": [
+                {"state": "running"},
+                {"state": "done", "result": {"items": history_first,
+                                            "has_more": False,
+                                            "next_max_time": None}},
+            ]},
+            {"platform": "bili", "source": "later", "states": [
+                {"state": "running"},
+                {"state": "done", "result": {"items": later,
+                                            "has_more": False,
+                                            "next_max_time": None}},
+            ]},
+        ])
+        r = self.run_scenario("v2_bili_discovery_jobs", cfg)
+        self.assertEqual(sorted(r["starting"]["sources"]), ["history", "later"],
+                         "展开 B站卡片时并行预取观看历史与稍后再看两个 tab")
+        self.assertFalse(r["starting"]["actionsHidden"])
+        self.assertIn("正在读取", r["starting"]["text"])
+        self.assertEqual(r["done"]["rows"], 2)
+        self.assertEqual(r["done"]["titles"], ["B站视频1", "B站视频2"])
+        self.assertEqual(r["later"]["rows"], 1, "稍后再看 tab 应复用预取缓存")
+        self.assertEqual(r["later"]["titles"], ["B站视频7"])
+        self.assertEqual(r["later"]["selected"], "true")
+        self.assertEqual(r["later"]["posts"], 2,
+                         "两个 tab 各提交一次作业，切换只读缓存")
+        self.assertEqual(r["history"]["rows"], 2, "历史 tab 仍复用预取缓存")
+        self.assertEqual(r["history"]["titles"], ["B站视频1", "B站视频2"])
+        self.assertEqual(r["history"]["selected"], "true")
+        self.assertFalse(r["history"]["endHidden"])
+        self.assertEqual(r["history"]["endText"], "已全部加载")
+        self.assertEqual(r["posts"], ["https://www.bilibili.com/video/BV1xx411c7m1"],
+                         "B站发现列表必须复用单条导入流程")
+        self.assertIn("导入完成", r["progress"])
+        self.assertFalse(any(body.get("max_time") for body in r["starting"]["posts"]),
+                         "B站作业不得发送只属于抖音的 max_time 游标")
+
+    def test_bili_account_prefers_display_account_nickname(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/bili/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.4", "account_id": "1876543210987654321",
+                          "display_account": "哔哩小明",
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ])
+        r = self.run_scenario("v2_account_display_labels", cfg)
+        self.assertIn("哔哩小明", r["bili"]["text"])
+        self.assertNotIn("UID", r["bili"]["text"],
+                         "后端给出真实昵称时必须直接显示昵称")
+        self.assertIn("1876543210987654321", r["bili"]["title"])
+
+    def test_one_click_install_keeps_settings_open_even_when_target_is_rebuilt(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates", "responses": [
+                self._cli_updates(douyin={"installed": False, "version": None,
+                                          "supported_version": "1.0.12",
+                                          "managed_version": None,
+                                          "install_in_progress": False}),
+                self._cli_updates(douyin={"installed": True, "version": "1.0.12",
+                                          "supported_version": "1.0.12",
+                                          "managed_version": "1.0.12",
+                                          "install_in_progress": False}),
+            ]},
+            {"method": "GET", "url": "/api/douyin/official/status", "responses": [
+                {"installed": False, "logged_in": False, "cli_version": None,
+                 "compatible": True, "hint": ""},
+                {"installed": True, "logged_in": False, "cli_version": "1.0.12",
+                 "compatible": True, "hint": ""},
+            ]},
+            {"method": "POST", "url": "/api/douyin/official/install",
+             "response": {"state": "installing", "version": "1.0.12"}},
+            {"method": "GET", "url": "/api/douyin/official/install/progress",
+             "responses": [
+                 {"state": "downloading", "version": "1.0.12",
+                  "downloaded_bytes": 50, "total_bytes": 100, "error": None},
+                 {"state": "installing", "version": "1.0.12",
+                  "downloaded_bytes": 100, "total_bytes": 100, "error": None},
+                 {"state": "done", "version": "1.0.12",
+                  "downloaded_bytes": 100, "total_bytes": 100, "error": None},
+             ]},
+        ])
+        r = self.run_scenario("v2_account_cli_install_keeps_settings", cfg)
+        self.assertTrue(r["started"]["stopped"],
+                        "账号动作必须阻止事件继续冒泡到 document 外侧点击判定")
+        for name in ("started", "downloading", "installing", "done"):
+            state = r[name]
+            self.assertTrue(state["shown"], "一键安装的 %s 状态不得关闭设置页" % name)
+            self.assertEqual(state["expanded"], "true")
+        self.assertEqual(r["started"]["label"], "一键安装")
+        self.assertIn("下载", r["downloading"]["text"])
+        self.assertIn("安装", r["installing"]["text"])
+        self.assertIn("安装完成", r["done"]["text"])
+        self.assertEqual(r["started"]["activeAction"], "cli_install",
+                         "重建按钮后必须把焦点还给同一动作，避免键盘用户丢失位置")
+
     # ---------------- CSP：无内联事件 ----------------
     def test_frontend_has_no_inline_event_handlers(self):
         with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as file:
@@ -6359,6 +7616,539 @@ class FrontendV2Test(unittest.TestCase):
         self.assertNotRegex(html, r'\sstyle="')
         self.assertIn("img.addEventListener(\"error\"", js)
         self.assertIn('class="btn ghost sum-refresh"', html)
+
+
+class AccountPlatformFrontendTest(FrontendV2Test):
+    """统一账号登录组件与平台版本提醒（抖音/B站同构）。"""
+
+    def _updates(self, douyin=None, bili=None):
+        base = {
+            "douyin": {
+                "installed": True, "version": "1.0.12", "latest": "1.0.12",
+                "update_available": False, "compatible": True,
+                "install_url": ("https://lf-aihub.douyinpic.com/obj/developer/"
+                                "douyin-open-cli/douyin-open-cli-installation-guide.md"),
+            },
+            "bili": {
+                "installed": True, "version": "1.0.4", "latest": "1.0.4",
+                "update_available": False, "compatible": True,
+                "install_url": "https://github.com/qwerprog/bili-tools/releases/latest",
+            },
+        }
+        base["douyin"].update(douyin or {})
+        base["bili"].update(bili or {})
+        return {"checked_at": "2026-12-05T00:00:00Z", **base}
+
+    def _bili_status(self, installed=True, logged_in=True, version="1.0.4",
+                     account_id=None, compatible=True, hint=""):
+        return {
+            "installed": installed, "logged_in": logged_in,
+            "cli_version": version, "account_id": account_id,
+            "compatible": compatible, "update_available": False, "hint": hint,
+        }
+
+    def test_douyin_switch_runs_the_same_logout_then_qr_flow(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status", "responses": [
+                {"installed": True, "logged_in": True, "cli_version": "1.0.12",
+                 "account_id": "open-1", "compatible": True, "hint": ""},
+                {"installed": True, "logged_in": True, "cli_version": "1.0.12",
+                 "account_id": "open-2", "compatible": True, "hint": ""},
+            ]},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False, "next_max_time": None}},
+            {"method": "POST", "url": "/api/douyin/official/logout",
+             "response": {"ok": True}},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "response": {"state": "pending",
+                          "qr_data_url": "data:image/png;base64,FFFF",
+                          "expires_at": 4102444800,
+                          "retry_after_seconds": 2}},
+            {"method": "GET", "url": "/api/douyin/official/login/complete",
+             "response": {"state": "logged_in", "detail": ""}},
+        ])
+        r = self.run_scenario("v2_douyin_switch_flow", cfg)
+        self.assertTrue(r["confirm"]["open"])
+        self.assertIn("退出将清除本机该平台登录态", r["confirm"]["message"])
+        self.assertEqual(r["afterConfirm"]["logout"], 1)
+        self.assertEqual(r["afterConfirm"]["begins"], 1)
+        self.assertLess(r["afterConfirm"]["logoutIndex"],
+                        r["afterConfirm"]["beginIndex"],
+                        "抖音切换账号也必须先 logout 再 begin")
+        self.assertTrue(r["afterConfirm"]["loginOpen"])
+        self.assertTrue(str(r["afterConfirm"]["qr"]).startswith("data:image/"))
+        self.assertFalse(r["done"]["loginOpen"])
+        self.assertEqual(r["done"]["completes"], 1)
+        self.assertIn("已授权账号（OpenID open-2）", r["done"]["status"])
+        self.assertIn("已授权账号（OpenID open-2）", r["done"]["barText"])
+        self.assertFalse(r["done"]["barHidden"])
+        self.assertGreaterEqual(r["done"]["works"], 2,
+                                "切换成功后必须重新加载作品列表")
+
+    def test_bili_login_flow_shares_the_generic_qr_component(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(bili={"latest": "1.1.0",
+                                             "update_available": True})},
+            {"method": "GET", "url": "/api/bili/status", "responses": [
+                self._bili_status(logged_in=False),
+                self._bili_status(account_id="42"),
+            ]},
+            {"method": "POST", "url": "/api/bili/login/begin",
+             "response": {"state": "pending",
+                          "qr_data_url": "data:image/png;base64,BBBB",
+                          "expires_at": 4102444800,
+                          "retry_after_seconds": 2}},
+            {"method": "GET", "url": "/api/bili/login/complete",
+             "response": {"state": "logged_in", "detail": "",
+                          "retry_after_seconds": 2}},
+        ])
+        r = self.run_scenario("v2_account_bili_login_flow", cfg)
+        self.assertEqual(r["initial"]["badge"], "未登录")
+        self.assertIn("v1.0.4", r["initial"]["meta"])
+        self.assertEqual(r["initial"]["labels"], ["登录"])
+        self.assertEqual(r["initial"]["update"], "新版 1.1.0 可用")
+        self.assertFalse(r["initial"]["updateHidden"])
+        self.assertTrue(r["initial"]["incompatHidden"])
+        self.assertTrue(r["begun"]["open"], "点击登录应弹出通用扫码模态框")
+        self.assertEqual(r["begun"]["title"], "扫码登录B站")
+        self.assertIn("哔哩哔哩", r["begun"]["hint"])
+        self.assertIn("扫一扫", r["begun"]["hint"])
+        self.assertTrue(r["begun"]["src"].startswith("data:image/"))
+        self.assertEqual(r["begun"]["begins"], 1)
+        self.assertIn(2000, r["begun"]["timers"], "pending 必须按 retry_after 串行轮询")
+        self.assertFalse(r["done"]["open"], "登录成功应关闭模态框")
+        self.assertEqual(r["done"]["completes"], 1)
+        self.assertEqual(r["done"]["statusCalls"], 2, "登录成功必须刷新账号状态")
+        self.assertEqual(r["done"]["badge"], "已登录")
+        self.assertIn("UID 42", r["done"]["meta"])
+        self.assertEqual(r["done"]["labels"], ["切换账号", "退出"])
+        self.assertNotIn(2000, r["done"]["timers"], "成功后必须停止轮询")
+
+    def test_bili_switch_logs_out_before_requesting_a_new_qr(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates()},
+            {"method": "GET", "url": "/api/bili/status", "responses": [
+                self._bili_status(account_id="42"),
+                self._bili_status(account_id="77"),
+            ]},
+            {"method": "POST", "url": "/api/bili/logout", "response": {"ok": True}},
+            {"method": "POST", "url": "/api/bili/login/begin",
+             "response": {"state": "pending",
+                          "qr_data_url": "data:image/png;base64,CCCC",
+                          "expires_at": 4102444800,
+                          "retry_after_seconds": 2}},
+            {"method": "GET", "url": "/api/bili/login/complete",
+             "response": {"state": "logged_in", "detail": "",
+                          "retry_after_seconds": 2}},
+        ])
+        r = self.run_scenario("v2_account_bili_switch_flow", cfg)
+        self.assertTrue(r["confirm"]["open"], "切换账号必须先弹确认框")
+        self.assertIn("退出将清除本机该平台登录态", r["confirm"]["message"])
+        self.assertIn("继续切换", r["confirm"]["okLabel"])
+        self.assertEqual(r["afterConfirm"]["logout"], 1)
+        self.assertEqual(r["afterConfirm"]["begins"], 1, "退出后必须重新获取二维码")
+        self.assertLess(r["afterConfirm"]["logoutIndex"],
+                        r["afterConfirm"]["beginIndex"],
+                        "必须先 logout 再 begin")
+        self.assertTrue(r["afterConfirm"]["loginOpen"])
+        self.assertFalse(r["afterConfirm"]["confirmOpen"])
+        self.assertIn(2000, r["afterConfirm"]["timers"])
+        self.assertEqual(r["done"]["completes"], 1)
+        self.assertFalse(r["done"]["loginOpen"])
+        self.assertEqual(r["done"]["statusCalls"], 2)
+        self.assertEqual(r["done"]["badge"], "已登录")
+        self.assertIn("UID 77", r["done"]["meta"])
+
+    def test_bili_logout_returns_row_to_login_state(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates()},
+            {"method": "GET", "url": "/api/bili/status",
+             "response": self._bili_status(account_id="42")},
+            {"method": "POST", "url": "/api/bili/logout", "response": {"ok": True}},
+        ])
+        r = self.run_scenario("v2_account_bili_logout_flow", cfg)
+        self.assertTrue(r["confirm"]["open"])
+        self.assertIn("退出将清除本机该平台登录态", r["confirm"]["message"])
+        self.assertEqual(r["logout"], 1)
+        self.assertEqual(r["begins"], 0, "单纯退出不得自动获取新二维码")
+        self.assertFalse(r["confirmOpen"])
+        self.assertEqual(r["badge"], "未登录")
+        self.assertNotIn("UID 42", r["meta"])
+        self.assertEqual(r["labels"], ["登录"])
+
+    def test_cli_updates_fetch_once_at_startup_and_render_badges(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(
+                 douyin={"latest": "1.2.0", "update_available": True},
+                 bili={"latest": "1.1.0", "update_available": True})},
+            {"method": "GET", "url": "/api/bili/status",
+             "response": self._bili_status(account_id="42")},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._bili_status(logged_in=False, version="1.0.12")},
+        ])
+        r = self.run_scenario("v2_cli_updates_reminder", cfg)
+        self.assertEqual(r["cliCalls"], 1, "启动只拉一次版本检查，打开设置不得重复")
+        self.assertEqual(r["douyin"]["text"], "新版 1.2.0 可用")
+        self.assertFalse(r["douyin"]["hidden"])
+        self.assertEqual(r["bili"]["text"], "新版 1.1.0 可用")
+        self.assertFalse(r["bili"]["hidden"])
+
+    def test_incompatible_cli_shows_red_notice_and_blocks_channel_actions(self):
+        detail = ("CLI 大版本不兼容，请等待软件更新或安装 1.x 版本；"
+                  "手动粘贴链接导入不受影响")
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(
+                 douyin={"version": "2.0.0", "latest": "2.0.0",
+                         "compatible": False},
+                 bili={"version": "2.0.0", "latest": "2.0.0",
+                       "compatible": False})},
+            {"method": "GET", "url": "/api/bili/status", "status": 503,
+             "detail": detail},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "2.0.0", "account_id": "open-1",
+                          "compatible": False, "hint": ""}},
+        ])
+        r = self.run_scenario("v2_account_incompatible", cfg)
+        self.assertFalse(r["bili"]["hidden"], "不兼容必须在平台账号卡片显示红色提示")
+        self.assertIn("大版本不兼容", r["bili"]["text"])
+        self.assertIn("account-incompat", r["bili"]["cls"])
+        self.assertEqual(r["bili"]["badge"], "版本不兼容")
+        self.assertEqual(r["bili"]["labels"], [], "不兼容时不得提供登录/切换入口")
+        self.assertIn("大版本不兼容", r["douyin"]["status"])
+        self.assertIn("error", r["douyin"]["statusClass"])
+        self.assertTrue(r["douyin"]["actionsHidden"],
+                        "不兼容时抖音作品/收藏不得显示")
+        self.assertTrue(r["douyin"]["loginHidden"])
+        self.assertEqual(r["douyin"]["works"], [],
+                         "不兼容时不得继续请求作品列表")
+
+    def test_one_click_install_posts_polls_and_refreshes_status(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates", "responses": [
+                self._updates(
+                    douyin={"installed": False, "version": None,
+                            "supported_version": "1.0.12",
+                            "managed_version": None,
+                            "install_in_progress": False}),
+                self._updates(
+                    douyin={"installed": True, "version": "1.0.12",
+                            "supported_version": "1.0.12",
+                            "managed_version": "1.0.12",
+                            "install_in_progress": False}),
+            ]},
+            {"method": "GET", "url": "/api/douyin/official/status", "responses": [
+                {"installed": False, "logged_in": False, "cli_version": None,
+                 "compatible": True, "hint": ""},
+                {"installed": True, "logged_in": False, "cli_version": "1.0.12",
+                 "compatible": True, "hint": ""},
+            ]},
+            {"method": "POST", "url": "/api/douyin/official/install",
+             "response": {"state": "installing", "version": "1.0.12"}},
+            {"method": "GET", "url": "/api/douyin/official/install/progress",
+             "responses": [
+                 {"state": "downloading", "version": "1.0.12",
+                  "downloaded_bytes": 50, "total_bytes": 100,
+                  "error": None},
+                 {"state": "installing", "version": "1.0.12",
+                  "downloaded_bytes": 100, "total_bytes": 100,
+                  "error": None},
+                 {"state": "done", "version": "1.0.12",
+                  "downloaded_bytes": 100, "total_bytes": 100,
+                  "error": None},
+             ]},
+        ])
+        r = self.run_scenario("v2_account_cli_install_flow", cfg)
+        self.assertEqual(r["initial"]["labels"], ["一键安装", "安装指引"])
+        self.assertIn("安装本软件支持版本 1.0.12", r["initial"]["note"])
+        self.assertFalse(r["initial"]["noteHidden"])
+        self.assertTrue(r["initial"]["progressHidden"])
+        self.assertEqual(r["started"]["posts"], 1)
+        self.assertTrue(r["started"]["disabled"], "安装进行中必须禁用按钮")
+        self.assertFalse(r["started"]["progressHidden"], "安装进行中必须显示进度")
+        self.assertIn("下载", r["started"]["text"])
+        self.assertIn(500, r["started"]["timers"], "安装进度必须串行轮询")
+        self.assertIn("下载", r["downloading"]["text"])
+        self.assertFalse(r["downloading"]["progressHidden"])
+        self.assertEqual(r["downloading"]["barWidth"], "50%",
+                         "有总字节时必须显示真实下载百分比")
+        self.assertIn("安装", r["installing"]["text"])
+        self.assertTrue(r["installing"]["disabled"])
+        self.assertEqual(r["done"]["labels"], ["登录"],
+                         "安装完成后必须回到登录入口")
+        self.assertFalse(r["done"]["installButton"], "受控版本已等于支持版本时隐藏安装按钮")
+        self.assertEqual(r["done"]["badge"], "未登录")
+        self.assertIn("1.0.12", r["done"]["meta"])
+        self.assertTrue(r["done"]["noteHidden"])
+        self.assertTrue(r["done"]["progressHidden"])
+        self.assertIn("安装完成", r["done"]["text"])
+        self.assertEqual(r["done"]["statusCalls"], 2, "安装成功后必须刷新账号状态")
+        self.assertEqual(r["done"]["cliCalls"], 2, "安装成功后必须刷新版本检查")
+        self.assertNotIn(500, r["done"]["timers"],
+                         "完成后不得残留安装轮询定时器")
+
+    def test_one_click_install_failure_shows_error_and_allows_retry(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates", "responses": [
+                self._updates(
+                    douyin={"installed": False, "version": None,
+                            "supported_version": "1.0.12",
+                            "managed_version": None,
+                            "install_in_progress": False}),
+                self._updates(
+                    douyin={"installed": True, "version": "1.0.12",
+                            "supported_version": "1.0.12",
+                            "managed_version": "1.0.12",
+                            "install_in_progress": False}),
+            ]},
+            {"method": "GET", "url": "/api/douyin/official/status", "responses": [
+                {"installed": False, "logged_in": False, "cli_version": None,
+                 "compatible": True, "hint": ""},
+                {"installed": True, "logged_in": False, "cli_version": "1.0.12",
+                 "compatible": True, "hint": ""},
+            ]},
+            {"method": "POST", "url": "/api/douyin/official/install",
+             "responses": [
+                 {"state": "installing", "version": "1.0.12"},
+                 {"state": "installing", "version": "1.0.12"},
+             ]},
+            {"method": "GET", "url": "/api/douyin/official/install/progress",
+             "responses": [
+                 {"state": "error", "version": "1.0.12",
+                  "downloaded_bytes": 10, "total_bytes": 100,
+                  "error": "SHA256 校验失败"},
+                 {"state": "downloading", "version": "1.0.12",
+                  "downloaded_bytes": 40, "total_bytes": 100,
+                  "error": None},
+                 {"state": "done", "version": "1.0.12",
+                  "downloaded_bytes": 100, "total_bytes": 100,
+                  "error": None},
+             ]},
+        ])
+        r = self.run_scenario("v2_account_cli_install_failure_retry", cfg)
+        self.assertEqual(r["failed"]["posts"], 1)
+        self.assertEqual(r["failed"]["label"], "重试安装",
+                         "失败后主按钮必须变成可重试")
+        self.assertTrue(r["failed"]["enabled"])
+        self.assertIn("SHA256 校验失败", r["failed"]["text"])
+        self.assertFalse(r["failed"]["progressHidden"])
+        self.assertNotIn(500, r["failed"]["timers"], "失败后必须停止轮询")
+        self.assertEqual(r["retryStarted"]["posts"], 2)
+        self.assertTrue(r["retryStarted"]["disabled"])
+        self.assertEqual(r["done"]["badge"], "未登录")
+        self.assertIn("1.0.12", r["done"]["meta"])
+        self.assertFalse(r["done"]["installButton"])
+        self.assertTrue(r["done"]["progressHidden"])
+
+    def test_external_install_offers_switch_to_supported_version(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(
+                 douyin={"installed": True, "version": "1.0.10",
+                         "latest": "1.0.10", "supported_version": "1.0.12",
+                         "managed_version": None,
+                         "install_in_progress": False})},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.10", "account_id": "open-1",
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_account_external_switch_hint", cfg)
+        self.assertEqual(r["labels"],
+                         ["一键切换到支持版本", "切换账号", "退出"],
+                         "外部安装存在时必须提供一键切换到受控支持版本")
+        self.assertIn("安装本软件支持版本 1.0.12", r["note"])
+        self.assertFalse(r["noteHidden"])
+        self.assertIn("1.0.10", r["meta"])
+        self.assertEqual(r["badge"], "已登录")
+
+    def test_install_in_progress_disables_button_and_shows_progress(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(
+                 douyin={"installed": False, "version": None,
+                         "supported_version": "1.0.12",
+                         "managed_version": None,
+                         "install_in_progress": True})},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": False, "logged_in": False,
+                          "cli_version": None, "compatible": True,
+                          "hint": ""}},
+        ])
+        r = self.run_scenario("v2_account_cli_install_in_progress", cfg)
+        self.assertEqual(r["labels"], ["一键安装", "安装指引"])
+        self.assertTrue(r["disabled"], "后端报告安装进行中时按钮必须禁用")
+        self.assertFalse(r["progressHidden"])
+        self.assertIn("安装进行中", r["text"])
+        self.assertEqual(r["posts"], 0, "仅渲染不得触发新的安装请求")
+
+    def test_install_guidance_expands_official_links_and_winget_command(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(
+                 douyin={"installed": False, "version": None},
+                 bili={"installed": False, "version": None})},
+            {"method": "GET", "url": "/api/bili/status",
+             "response": self._bili_status(installed=False, logged_in=False,
+                                            version=None)},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._bili_status(installed=False, logged_in=False,
+                                            version=None)},
+        ])
+        r = self.run_scenario("v2_account_install_guidance", cfg)
+        self.assertEqual(r["labels"]["douyin"], ["一键安装", "安装指引"])
+        self.assertEqual(r["labels"]["bili"], ["一键安装", "安装指引"])
+        self.assertFalse(r["douyin"]["hidden"])
+        self.assertIn("安装", r["douyin"]["text"])
+        self.assertEqual(
+            r["douyin"]["link"],
+            "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/"
+            "douyin-open-cli-installation-guide.md")
+        self.assertEqual(r["douyin"]["target"], "_blank")
+        self.assertNotIn("winget install douyin-open-cli", r["douyin"]["text"],
+                         "不得编造不存在的 winget 包名")
+        self.assertFalse(r["bili"]["hidden"])
+        self.assertIn("winget install QwerProg.bili-tools", r["bili"]["text"])
+        self.assertEqual(r["bili"]["link"],
+                         "https://github.com/qwerprog/bili-tools/releases/latest")
+        self.assertIn("noopener", r["bili"]["rel"])
+        self.assertTrue(r["collapsed"], "再次点击安装指引应收起")
+
+    def test_bili_polling_is_cleared_on_cancel_task_switch_and_shutdown(self):
+        pending = {"state": "pending",
+                   "qr_data_url": "data:image/png;base64,DDDD",
+                   "expires_at": 4102444800,
+                   "retry_after_seconds": 7}
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates()},
+            {"method": "GET", "url": "/api/bili/status",
+             "response": self._bili_status(logged_in=False)},
+            {"method": "POST", "url": "/api/bili/login/begin",
+             "response": pending},
+        ])
+        r = self.run_scenario("v2_account_bili_poll_cleanup", cfg)
+        self.assertTrue(r["opened"]["open"])
+        self.assertIn(7000, r["opened"]["timers"])
+        self.assertFalse(r["cancelled"]["open"])
+        self.assertNotIn(7000, r["cancelled"]["timers"])
+        self.assertEqual(r["cancelled"]["completes"], 0,
+                         "取消后不得再查询登录状态")
+        self.assertTrue(r["reopened"]["open"])
+        self.assertIn(7000, r["reopened"]["timers"])
+        self.assertFalse(r["switched"]["open"], "切换任务必须收起扫码框")
+        self.assertNotIn(7000, r["switched"]["timers"])
+        self.assertEqual(r["switched"]["completes"], 0)
+        self.assertIn(7000, r["beforeShutdown"]["timers"])
+        self.assertNotIn(7000, r["afterShutdown"]["timers"])
+        self.assertEqual(r["afterShutdown"]["completes"], 0)
+        self.assertTrue(r["terminal"])
+
+    def test_switch_confirm_is_cancelled_by_task_switch(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates()},
+            {"method": "GET", "url": "/api/bili/status",
+             "response": self._bili_status(account_id="42")},
+            {"method": "POST", "url": "/api/bili/logout", "response": {"ok": True}},
+            {"method": "POST", "url": "/api/bili/login/begin",
+             "response": {"state": "pending",
+                          "qr_data_url": "data:image/png;base64,EEEE",
+                          "expires_at": 4102444800,
+                          "retry_after_seconds": 2}},
+        ])
+        r = self.run_scenario("v2_account_switch_confirm_cleanup", cfg)
+        self.assertTrue(r["opened"]["open"])
+        self.assertFalse(r["confirmOpen"], "切任务必须关闭待确认的切换框")
+        self.assertEqual(r["logout"], 0, "已取消的切换不得继续 logout")
+        self.assertEqual(r["begins"], 0)
+        self.assertFalse(r.get("loginOpen"))
+        self.assertNotIn(2000, r["timers"])
+
+    def test_douyin_card_uses_display_account_with_full_id_in_title(self):
+        display = "已授权账号（OpenID _000fyjV…j8EK）"
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.12",
+                          "account_id": "_000fyjVabcdefghij8EK",
+                          "display_account": display,
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_douyin_account_entry", cfg)
+        self.assertFalse(r["bar"]["hidden"], "已登录时抖音卡片应显示账号行")
+        self.assertEqual(r["bar"]["text"], display,
+                         "卡片必须优先使用后端 display_account")
+        self.assertIn("_000fyjVabcdefghij8EK", r["bar"]["title"],
+                      "完整 OpenID 必须放在悬停 title 中")
+        self.assertTrue(r["bar"]["switchExists"])
+        self.assertEqual(r["bar"]["switchLabel"], "切换账号")
+        self.assertTrue(r["confirmOpen"], "抖音切换账号必须复用统一确认框")
+        self.assertIn("退出将清除本机该平台登录态", r["confirmMessage"])
+        self.assertEqual(r["logout"], 0, "确认前不得执行 logout")
+
+    def test_douyin_card_and_settings_mask_ids_without_display_account_fallback(self):
+        long_id = "1876543210987654321"
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.12", "account_id": "openid-1",
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/bili/status",
+             "response": self._bili_status(account_id=long_id)},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_account_display_labels", cfg)
+        self.assertIn("已授权账号（OpenID openid-1）", r["douyin"]["text"],
+                      "缺少 display_account 时应回退到截断后的 OpenID 文案")
+        self.assertIn("UID 18765432…4321", r["bili"]["text"],
+                      "B站长 UID 必须截断显示")
+        self.assertNotIn(long_id, r["bili"]["text"])
+        self.assertIn(long_id, r["bili"]["title"],
+                      "B站完整 UID 必须放在悬停 title 中")
+
+    def test_douyin_tabs_are_prefetched_in_parallel_with_30_items(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+            {"method": "GET",
+             "url": "/api/douyin/official/works?source=own&count=30",
+             "response": {"items": self._douyin_items(3), "has_more": False,
+                          "next_max_time": None}},
+            {"method": "GET",
+             "url": "/api/douyin/official/works?source=favorites&count=30",
+             "response": {"items": self._douyin_items(2, start=4),
+                          "has_more": False, "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_douyin_parallel_prefetch", cfg)
+        before = r["before"]
+        self.assertEqual(before["rows"], 0, "并行请求未完成前仍应显示加载态")
+        self.assertIn("正在读取", before["text"])
+        self.assertEqual(len(before["started"]), 2,
+                         "两个 tab 必须同时发起请求，而不是串行等待")
+        self.assertIn("source=own&count=30", before["started"][0])
+        self.assertIn("source=favorites&count=30", before["started"][1])
+        self.assertEqual(r["after"]["rows"], 3, "默认 tab 应渲染作品结果")
+        self.assertEqual(r["after"]["titles"], ["作品1", "作品2"])
+        self.assertEqual(len(r["after"]["urls"]), 2)
+        self.assertEqual(r["switched"]["rows"], 2, "切换收藏 tab 应直接复用预取结果")
+        self.assertEqual(r["switched"]["titles"], ["作品4", "作品5"])
+        self.assertEqual(r["switched"]["selected"], "true")
+        self.assertEqual(len(r["switched"]["urls"]), 2,
+                         "预取完成后再切 tab 不得重复请求")
 
 
 if __name__ == "__main__":

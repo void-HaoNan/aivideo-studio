@@ -518,6 +518,152 @@ class CliTests(ServerCase):
         self.assertEqual(out, "")
         self.assertEqual(json.loads(err)["status"], 503)
 
+    def test_bili_status_uses_bili_status_endpoint(self):
+        self.route({("GET", "/api/bili/status"): self.json_response(
+            {"installed": True, "logged_in": True, "cli_version": "0.4.2",
+             "uid": "12345678",
+             "hint": "B站通道已就绪：仅用于只读发现。"})})
+        payload, _, _ = self.run_json(["bili", "status"])
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["data"]["logged_in"])
+        self.assertEqual(payload["data"]["uid"], "12345678")
+        self.assertEqual(self.last_request()["path"], "/api/bili/status")
+
+    def test_bili_folders_uses_folders_endpoint(self):
+        self.route({("GET", "/api/bili/folders"): self.json_response(
+            {"items": [{"media_id": "111111", "title": "默认收藏夹",
+                        "count": 3}]})})
+        payload, _, _ = self.run_json(["bili", "folders"])
+        self.assertEqual(payload["data"]["items"][0]["media_id"], "111111")
+        self.assertEqual(self.last_request()["path"], "/api/bili/folders")
+
+    def test_bili_fav_forwards_media_id_and_page(self):
+        self.route({("GET", "/api/bili/fav"): self.json_response(
+            {"media_id": "111111", "page": 2, "items": [],
+             "has_more": False, "next_page": None})})
+        payload, _, _ = self.run_json(
+            ["bili", "fav", "--media-id", "111111", "--page", "2"])
+        self.assertEqual(payload["data"]["page"], 2)
+        self.assertEqual(self.last_request()["query"], {
+            "media_id": ["111111"], "page": ["2"]})
+
+    def test_bili_fav_defaults_to_page_one(self):
+        self.route({("GET", "/api/bili/fav"): self.json_response(
+            {"media_id": "111111", "page": 1, "items": [],
+             "has_more": False, "next_page": None})})
+        self.run_json(["bili", "fav", "--media-id", "111111"])
+        self.assertEqual(self.last_request()["query"], {
+            "media_id": ["111111"], "page": ["1"]})
+
+    def test_bili_fav_requires_media_id_without_request(self):
+        code, out, err = self.run_cli(["bili", "fav"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertEqual(self.requests, [])
+        self.assertIn("media-id", json.loads(err)["error"])
+
+    def test_bili_history_defaults_to_thirty(self):
+        self.route({("GET", "/api/bili/history"): self.json_response(
+            {"items": [], "limit": 30, "has_more": False})})
+        payload, _, _ = self.run_json(["bili", "history"])
+        self.assertEqual(payload["data"]["limit"], 30)
+        self.assertEqual(self.last_request()["query"], {"limit": ["30"]})
+
+    def test_bili_history_forwards_limit(self):
+        self.route({("GET", "/api/bili/history"): self.json_response(
+            {"items": [], "limit": 5, "has_more": False})})
+        self.run_json(["bili", "history", "--limit", "5"])
+        self.assertEqual(self.last_request()["query"], {"limit": ["5"]})
+
+    def test_bili_later_uses_later_endpoint(self):
+        self.route({("GET", "/api/bili/later"): self.json_response(
+            {"items": [{"bvid": "BV1ll411c7mL", "title": "稍后A",
+                        "url": "https://www.bilibili.com/video/BV1ll411c7mL",
+                        "author": "", "duration": 90}]})})
+        payload, _, _ = self.run_json(["bili", "later"])
+        self.assertEqual(payload["data"]["items"][0]["bvid"], "BV1ll411c7mL")
+        self.assertEqual(self.last_request()["path"], "/api/bili/later")
+
+    def test_bili_resolve_forwards_text(self):
+        self.route({("GET", "/api/bili/resolve"): self.json_response(
+            {"item": {"bvid": "BV1xx411c7mD", "title": "解析标题",
+                      "url": "https://www.bilibili.com/video/BV1xx411c7mD",
+                      "author": "UP主", "duration": 300}})})
+        payload, _, _ = self.run_json(
+            ["bili", "resolve", "https://b23.tv/abc"])
+        self.assertEqual(payload["data"]["item"]["bvid"], "BV1xx411c7mD")
+        self.assertEqual(self.last_request()["query"],
+                         {"text": ["https://b23.tv/abc"]})
+
+    def test_bili_reports_503_hint(self):
+        self.route({("GET", "/api/bili/folders"): self.json_response(
+            {"detail": "未检测到 bit，请运行 winget install "
+                       "QwerProg.bili-tools"}, status=503)})
+        code, out, err = self.run_cli(["bili", "folders"])
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        payload = json.loads(err)
+        self.assertEqual(payload["status"], 503)
+        self.assertIn("winget install QwerProg.bili-tools", payload["error"])
+
+    def test_douyin_logout_requires_yes_without_request(self):
+        payload = self.assert_blocked(["douyin", "logout"], "--yes")
+        self.assertIn("凭据", payload["error"])
+
+    def test_douyin_logout_posts_official_endpoint(self):
+        self.route({
+            ("POST", "/api/douyin/official/logout"): self.json_response(
+                {"ok": True}),
+        })
+        payload, _, _ = self.run_json(["douyin", "logout", "--yes"])
+        self.assertTrue(payload["data"]["ok"])
+        request = self.last_request()
+        self.assertEqual(request["method"], "POST")
+        self.assertEqual(request["path"], "/api/douyin/official/logout")
+
+    def test_bili_logout_requires_yes_without_request(self):
+        payload = self.assert_blocked(["bili", "logout"], "--yes")
+        self.assertIn("凭据", payload["error"])
+
+    def test_bili_logout_posts_bili_endpoint(self):
+        self.route({
+            ("POST", "/api/bili/logout"): self.json_response({"ok": True}),
+        })
+        payload, _, _ = self.run_json(["bili", "logout", "--yes"])
+        self.assertTrue(payload["data"]["ok"])
+        request = self.last_request()
+        self.assertEqual(request["method"], "POST")
+        self.assertEqual(request["path"], "/api/bili/logout")
+
+    def test_system_cli_updates_reads_cached_versions(self):
+        payload = {
+            "checked_at": "2026-12-05T00:00:00Z",
+            "douyin": {"installed": True, "version": "1.0.12",
+                       "latest": "1.0.13", "update_available": True,
+                       "compatible": True,
+                       "install_url": "https://example.test/douyin"},
+            "bili": {"installed": True, "version": "1.0.4",
+                     "latest": "1.0.4", "update_available": False,
+                     "compatible": True,
+                     "install_url": "https://example.test/bili"},
+        }
+        self.route({("GET", "/api/system/cli-updates"):
+                    self.json_response(payload)})
+        data, _, _ = self.run_json(["system", "cli-updates"])
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["data"]["douyin"]["latest"], "1.0.13")
+        self.assertTrue(data["data"]["douyin"]["update_available"])
+        self.assertEqual(self.last_request()["path"],
+                         "/api/system/cli-updates")
+
+    def test_system_cli_updates_never_sends_write_method(self):
+        self.route({("GET", "/api/system/cli-updates"):
+                    self.json_response({"checked_at": "", "douyin": {},
+                                        "bili": {}})})
+        self.run_json(["system", "cli-updates"])
+        self.assertEqual([request["method"] for request in self.requests],
+                         ["GET"])
+
     def test_videos_list(self):
         self.route({("GET", "/api/videos"): self.json_response(
             {"items": [{"id": "abcdef123456"}], "queue": 0})})
@@ -1733,6 +1879,7 @@ class SkillDiscoveryTests(unittest.TestCase):
 
 DOC_DIR = os.path.join(ROOT, "skill", "aivideo-studio")
 DOC_FILES = ("SKILL.md", "references/commands.md", "references/api.md")
+DOC_EXTERNAL = "references/external-clis.md"
 
 
 def _doc_text(rel):
@@ -1878,6 +2025,58 @@ class HelpTextTests(ServerCase):
         self.assertIn("next_max_time", help_text)
         self.assertIn("毫秒", help_text)
         self.assertIn("微秒", help_text)
+
+    def test_bili_help_states_external_tool_readonly_boundary(self):
+        parser = cli.build_parser()
+        group, _ = _resolve_parser(parser, ("bili",))
+        group_help = group.format_help()
+        for token in ("只读", "外部", "winget", "QwerProg.bili-tools",
+                      "bit auth login"):
+            with self.subTest(token=token):
+                self.assertIn(token, group_help)
+        fav = _resolve_parser(parser, ("bili", "fav"))[0]
+        self.assertIn("--media-id", fav.format_help())
+        self.assertIn("--page", fav.format_help())
+        history = _resolve_parser(parser, ("bili", "history"))[0]
+        self.assertIn("1-100", _action(history, "--limit").help)
+        resolve = _resolve_parser(parser, ("bili", "resolve"))[0]
+        self.assertIn("b23.tv", resolve.format_help())
+
+    def test_bili_exposes_only_readonly_actions_and_logout(self):
+        parser = cli.build_parser()
+        group, _ = _resolve_parser(parser, ("bili",))
+        self.assertEqual(set(_subparsers(group)),
+                         {"status", "folders", "fav", "history", "later",
+                          "resolve", "logout"})
+        for forbidden in ("add", "remove", "like", "coin", "upload",
+                          "login", "delete"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, _subparsers(group))
+
+    def test_logout_help_states_account_switch_boundary(self):
+        parser = cli.build_parser()
+        douyin, _ = _resolve_parser(parser, ("douyin", "logout"))
+        douyin_help = douyin.format_help()
+        self.assertIn("--yes", douyin_help)
+        self.assertIn("凭据", douyin_help)
+        self.assertIn("扫码", douyin_help)
+        bili, _ = _resolve_parser(parser, ("bili", "logout"))
+        bili_help = bili.format_help()
+        self.assertIn("--yes", bili_help)
+        self.assertIn("凭据", bili_help)
+        self.assertIn("外部", bili_help)
+
+    def test_system_cli_updates_help_is_readonly(self):
+        parser = cli.build_parser()
+        group, _ = _resolve_parser(parser, ("system",))
+        self.assertIn("只读", group.format_help())
+        leaf, _ = _resolve_parser(parser, ("system", "cli-updates"))
+        help_text = leaf.format_help()
+        self.assertIn("GET /api/system/cli-updates", help_text)
+        self.assertIn("只读", help_text)
+        self.assertNotIn("--yes", help_text)
+        for forbidden in ("install", "upgrade", "logout"):
+            self.assertNotIn(forbidden, _subparsers(group))
 
     def test_root_help_describes_remote_base_url_without_token(self):
         help_text = cli.build_parser().format_help()
@@ -2033,6 +2232,65 @@ class DocConsistencyTests(unittest.TestCase):
         text = _doc_text("references/commands.md")
         self.assertIn("安装根", text)
         self.assertIn("_internal", text)
+
+    def test_skill_points_to_external_cli_reference(self):
+        skill = _doc_text("SKILL.md")
+        self.assertIn("references/external-clis.md", skill)
+        self.assertIn("logout --yes", skill)
+        self.assertIn("system cli-updates", skill)
+
+    def test_external_cli_reference_covers_owners_switch_update_and_boundary(self):
+        text = _doc_text(DOC_EXTERNAL)
+        for expected in (
+                "douyin-open-cli", "bili-tools", "维护方",
+                "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/",
+                "https://github.com/qwerprog/bili-tools/releases/latest",
+                "winget install QwerProg.bili-tools",
+                "切换账号", "logout --yes", "login-begin", "login-complete",
+                "system cli-updates", "1.x", "手动粘贴",
+                "不得代登录", "不读取"):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
+
+    def test_external_cli_reference_commands_match_argparse(self):
+        parser = cli.build_parser()
+        text = _doc_text(DOC_EXTERNAL)
+        commands = list(_doc_commands(text))
+        self.assertTrue(commands)
+        for tokens in commands:
+            chain, flags = _doc_command_flags(parser, tokens)
+            allowed = _chain_options(chain)
+            for flag in flags:
+                with self.subTest(command=tokens, flag=flag):
+                    self.assertIn(flag, allowed)
+
+    def test_readme_documents_account_switch_startup_check_and_compatibility(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as file:
+            text = file.read()
+        self.assertIn("平台账号与外部 CLI 更新", text)
+        for expected in ("统一切换流程", "启动检查", "cli-versions.json",
+                         "1.x", "手动粘贴", "一键安装", "不代登录"):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
+
+    def test_docs_document_account_switch_and_version_updates(self):
+        commands = _doc_text("references/commands.md")
+        for line in ("aivideo-cli douyin logout --yes",
+                     "aivideo-cli bili logout --yes",
+                     "aivideo-cli system cli-updates"):
+            with self.subTest(line=line):
+                self.assertIn(line, commands)
+        self.assertIn("POST /api/douyin/official/logout", commands)
+        self.assertIn("POST /api/bili/logout", commands)
+        self.assertIn("GET /api/system/cli-updates", commands)
+        api = _doc_text("references/api.md")
+        for route in ("/api/douyin/official/logout",
+                      "/api/bili/logout",
+                      "/api/bili/login/begin",
+                      "/api/bili/login/complete",
+                      "/api/system/cli-updates"):
+            with self.subTest(route=route):
+                self.assertIn("`%s`" % route, api)
 
 
 if __name__ == "__main__":

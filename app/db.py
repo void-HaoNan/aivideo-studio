@@ -1816,7 +1816,9 @@ DEFAULT_SETTINGS = {
     "translate_default_on": False,
     "subs_default_on": False,
     # 播放器悬浮字幕外观：字号 px / 背景不透明度 %（溢出处理固定为平滑滚动，无设置项）
+    # 预览窗口与全屏各用一套字号：预览 12–28、全屏 12–48
     "subs_font_size": 15,
+    "subs_font_size_fullscreen": 25,
     "subs_bg_opacity": 62,
 }
 

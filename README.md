@@ -102,11 +102,11 @@
 - 宽屏三栏（任务 / 播放器 / 总结）；`<=899px` 单列，顺序为任务→播放器→总结；高度用 `dvh` / `clamp()`。
 - 快捷键：`Space` 播放/暂停，`←/→` 快退快进 5 秒（图片任务为切换素材），`J/K` 上/下一条字幕，`[`/`]` 调倍速，`Ctrl+K` 全局搜索，`Esc` 关闭对话框。
 - 键盘可操作：字幕/OCR/搜索行与总结章节/要点行使用完整 `role="button"` + `Enter`/`Space`；进度条上的章节标记使用原生 `button`。320px 下控制条自动收起时间标签并压缩按钮与间距；设置打开时背景 `inert`，关闭后焦点回到触发按钮。
-- **悬浮字幕**：固定两行（有译文时为原文一行 + 译文一行，无译文时原文最多两行），高度恒定，不随字数撑高。字幕条宽度约为画面宽度的 96%（左右各留约 2% 边距），并按视频实际画面区域（letterbox 感知）自适应不同分辨率。字号即设置像素值，窗口/全屏一致；背景不透明度可调。溢出处理仅平滑滚动：采用"停留—滚动—停留"三段曲线（开头停留 0.8-1.5s、结尾停留 0.5-1s、中段 smoothstep 缓动），速度按 Netflix 字幕阅读规范封顶 20 字符/秒；超出可读速度时自动分段为按窗口容量切块的静态显示（单块≥5/6 秒，段内完整呈现）。暂停时字幕保留，滚动冻结。
+- **悬浮字幕**：固定两行（有译文时为原文一行 + 译文一行，无译文时原文最多两行），高度恒定，不随字数撑高。字幕条宽度约为画面宽度的 96%（左右各留约 2% 边距），并按视频实际画面区域（letterbox 感知）自适应不同分辨率。字号按显示模式分成两项设置：预览窗口用 `subs_font_size`（12–28，默认 15），全屏用 `subs_font_size_fullscreen`（12–48，默认 25），二者独立可调；位置也随模式切换——预览窗口字幕下移到播放预览条、贴近进度条（bottom 约 6–8px），全屏保持标准字幕位（bottom 84px），进入/退出全屏时重算布局。背景不透明度可调。溢出处理仅平滑滚动：采用"停留—滚动—停留"三段曲线（开头停留 0.8-1.5s、结尾停留 0.5-1s、中段 smoothstep 缓动），速度按 Netflix 字幕阅读规范封顶 20 字符/秒；超出可读速度时自动分段为按窗口容量切块的静态显示（单块≥5/6 秒，段内完整呈现）。暂停时字幕保留，滚动冻结。
 
 ### 2.9 设置四页
 
-“常规 / 模型与 API / 本机环境 / 赞助与插件”。保存统一走 `PUT /api/settings`，由 `_validate_settings` 按 `db.DEFAULT_SETTINGS` 逐键校验，未知键直接 400；密钥留空表示“保持原值”，`__CLEAR__` 表示清除。字幕与翻译五项设置（目标语言 `translate_target_language`、译文默认开启 `translate_default_on`、悬浮字幕默认开启 `subs_default_on`、字号 `subs_font_size`、背景不透明度 `subs_bg_opacity`）随保存落库（H4 已修复）；溢出处理固定为平滑滚动，不再提供设置项（旧库残留的 `subs_overflow` 会被忽略并在迁移时清除）。未完成隐私/版权确认时，界面自动弹出确认框（与首次向导同文本），确认前创建任务会被拒绝；「本机环境」页可查看确认状态并重开桌面向导。
+“常规 / 模型与 API / 本机环境 / 赞助与插件”。保存统一走 `PUT /api/settings`，由 `_validate_settings` 按 `db.DEFAULT_SETTINGS` 逐键校验，未知键直接 400；密钥留空表示“保持原值”，`__CLEAR__` 表示清除。字幕与翻译六项设置（目标语言 `translate_target_language`、译文默认开启 `translate_default_on`、悬浮字幕默认开启 `subs_default_on`、预览字号 `subs_font_size`（12–28，默认 15）、全屏字号 `subs_font_size_fullscreen`（12–48，默认 25）、背景不透明度 `subs_bg_opacity`）随保存落库（H4 已修复）；预览与全屏字号独立保存，分别对应预览窗口（字幕贴近播放进度条，bottom 约 6–8px）和全屏（标准字幕位，bottom 84px）；溢出处理固定为平滑滚动，不再提供设置项（旧库残留的 `subs_overflow` 会被忽略并在迁移时清除）。未完成隐私/版权确认时，界面自动弹出确认框（与首次向导同文本），确认前创建任务会被拒绝；「本机环境」页可查看确认状态并重开桌面向导。
 
 ### 2.10 浏览器插件
 
@@ -152,6 +152,47 @@ MV3，版本 2.0.0，`extension/` 可解压加载。主程序侧提供“生成�
 - 安装与扫码授权由用户自行完成（`douyin-open-cli auth login`）；软件不代用户登录，也不读取或记录其凭据。
 - `works` 在未安装时返回 503 并提示官方安装方式，未登录或授权失效同样返回 503 并提示重新 `auth login`，CLI 执行失败返回 502；`status` 始终返回 200，用 `hint` 说明状态。任何情况下都可以继续手动粘贴作品链接导入，不影响原有 Edge 路径。
 - 官方接口可能调整或下线；软件只做只读调用，异常时降级为提示，不阻塞导入。
+
+### 2.13 平台账号与外部 CLI 更新
+
+抖音与B站的账号通道都依赖**外部 CLI**：抖音官方 `douyin-open-cli` 与B站社区
+`bili-tools`（命令名 `bit`）。本软件只读调用它们，并提供“一键安装”受控副本：只安装
+锁定的支持版本（抖音 `1.0.12`、B站 `1.0.4`）到独立目录
+`%LOCALAPPDATA%\AIVideoStudio\external-cli\{douyin-open-cli|bit}`，下载必须通过 SHA256
+校验，缺校验和或不匹配即失败关闭。应用更新时只在受控副本版本不等于锁定版本时后台自动
+更新；用户经 winget/官方渠道自装的副本**绝不静默改写**，只提示可一键切换到支持版本。
+软件不代登录、不代退出，也不读取它们的凭据文件。平台账号卡与首次设置向导的“组件与下载”
+页都提供同一套“一键安装”按钮（进行中禁用并显示下载/安装/完成/失败四态，失败可重试）；
+未安装时仍显示官方链接（可选文本复制）与安装命令；有新版本时黄色提示
+“新版可用，建议更新”；大版本不兼容时红色提示；每行“刷新”按钮重新读取版本检查结果。
+
+**统一切换流程（由前端执行）**：用户确认会清除当前 CLI 的本机凭据 → `logout` → `login/begin`
+获取新二维码 → 用户本人扫码 → `login/complete` → 刷新 `status` 确认新的 `account_id`。
+
+- 抖音：`POST /api/douyin/official/logout`、`POST /api/douyin/official/login/begin`、
+  `GET /api/douyin/official/login/complete`；CLI 对应 `aivideo-cli douyin logout --yes`
+  以及已有的 `login-begin` / `login-complete`。
+- B站：`POST /api/bili/logout`、`POST /api/bili/login/begin`、`GET /api/bili/login/complete`；
+  CLI 对应 `aivideo-cli bili logout --yes`。
+- 两个 `logout` 都是破坏会话操作：缺少 `--yes` 时退出码 5，且不会发出任何请求。登录/扫码
+  始终由用户本人完成。
+
+**启动检查与版本信息**：应用启动时由 lifespan 起后台 daemon 线程检查两平台最新版（urllib
+超时 5 秒，失败静默，不阻塞启动），结果写入数据目录的 `cli-versions.json`。只读端点
+`GET /api/system/cli-updates`（CLI：`aivideo-cli system cli-updates`）返回 `checked_at` 与
+两平台的 `installed`、`version`、`latest`、`update_available`、`compatible`、`install_url`。
+抖音最新版取自官方版本接口；Windows 不支持其自升级，需按官方指南覆盖安装；B站最新版取自
+GitHub Releases，外部副本更新用 `winget upgrade QwerProg.bili-tools`。响应每平台还带
+`supported_version`（锁定支持版本）、`managed_version`（受控副本版本，无受控副本为
+`null`）与 `install_in_progress`；`update_available` 语义不变（相对最新版）。启动时若发现
+受控副本版本不等于锁定版本，会在后台自动更新到锁定版本（SHA256 校验通过才替换），
+外部安装保持不动。受控安装端点：`POST /api/douyin/official/install`、
+`POST /api/bili/install`（进行中 409），进度用对应的 `GET .../install/progress` 轮询。
+
+**兼容基线**：两个通道只支持主版本 `1.x`（`>=1,<2`）。检测到大版本越界时，`status`、`works`、
+`folders` 等通道端点返回 503 与中文提示“CLI 大版本不兼容，请等待软件更新或安装 1.x 版本；
+手动粘贴链接导入不受影响”。此时以及未安装、未登录、CLI 调用失败时，都继续支持手动粘贴
+视频链接导入，媒体获取与转写管线不变。
 
 ---
 
@@ -225,7 +266,7 @@ pyinstaller --noconfirm --clean packaging\ai_video_studio.spec
 
 - 随包分发：`aivideo-cli.exe`（命令行客户端）与 `yt-dlp.exe`（B站/YouTube 下载引擎）。
 - `douyin-open-cli` 是抖音官方外部工具，按官方条款仅从官方渠道安装；本软件检测并调用用户已安装的版本，不随包再分发。
-- 项目没有独立的“B站 CLI”；B站能力由 `yt-dlp` 与项目内解析管线提供。
+- `bili-tools`（命令名 `bit`）是 B站社区外部工具，本软件只检测并只读调用用户已安装的版本，不随包再分发。安装：`winget install QwerProg.bili-tools`（或按 https://github.com/qwerprog/bili-tools 自行安装）；登录由用户在终端运行 `bit auth login` 完成，凭据保存在 `%APPDATA%\bit\cookies.json`，本软件不读取该文件、不代登录。该通道仅提供收藏夹、观看历史、稍后再看与链接解析等发现能力，不提供写操作；媒体仍由随包 `yt-dlp` 与项目内解析管线获取。
 
 ### 3.3 自检
 
@@ -415,6 +456,12 @@ POST /api/settings/{test,test-asr,test-vision,test-search,models}
 POST /api/settings/extension-token · POST /api/extension/pair     一次性配对码、插件配对（免令牌）
 GET  /api/douyin/official/status                         抖音官方 CLI 安装/登录状态（只读）
 GET  /api/douyin/official/works?source=own|favorites&count=N    官方发现自有作品/收藏（只读，不建任务）
+POST /api/douyin/official/logout · /api/bili/logout      退出平台账号（清除外部 CLI 本机凭据）
+POST /api/douyin/official/install · /api/bili/install    一键安装/更新受控 CLI 副本（锁定支持版本，进行中 409）
+GET  /api/douyin/official/install/progress · /api/bili/install/progress  安装进度（downloading/installing/done/error）
+POST /api/bili/login/begin · GET /api/bili/login/complete     B站扫码登录（前端执行，用户本人扫码）
+GET  /api/bili/{status,folders,fav,history,later,resolve}    B站外部 CLI 只读发现
+GET  /api/system/cli-updates                             外部 CLI 安装/版本/兼容性检查（含 supported_version、managed_version、install_in_progress）
 ```
 
 契约注意：`/api/*` 默认要求 `X-App-Token`（或同源 Cookie、已配对插件 Bearer），仅 `/healthz`、`/config.js`、静态资源与 `/api/extension/pair` 免令牌；`GET /config.js` 会下发 `HttpOnly` 同源 Cookie 供媒体读取。`segments_since` 语义是“含该 idx”，第三方按文档传“最后一段 idx”会重复最后一段。
@@ -424,7 +471,7 @@ GET  /api/douyin/official/works?source=own|favorites&count=N    官方发现自�
 ## 七、近期改进（压缩版历史）
 
 - **本轮产品体验**：合规强制门禁（未确认时创建任务 409，Web 设置页可补确认）；首次设置向导（发布构建强制 PySide6，原生向导完成前不自动进入主界面）；托盘四菜单；停机前 `app_shutdown` 让已开标签页显示终态页；完整 `aivideo-cli` 与 `skill/aivideo-studio`；赞助页改为三档自愿支持、仅本机标记；spec 增加第三个可执行入口（第二个控制台）与 PySide6 条件收集。
-- **播放与字幕**：悬浮字幕固定两行、字号固定为设置值；溢出固定为平滑滚动（三段曲线+阅读速度封顶+超速自动分段），背景不透明度可调，暂停时保留；译文开启联动悬浮字幕，翻译为后台作业，按钮显示"翻译中 x/y 段"进度并实时渲染部分译文。
+- **播放与字幕**：悬浮字幕固定两行、预览与全屏字号分别取各自设置（`subs_font_size` / `subs_font_size_fullscreen`）；溢出固定为平滑滚动（三段曲线+阅读速度封顶+超速自动分段），背景不透明度可调，暂停时保留；译文开启联动悬浮字幕，翻译为后台作业，按钮显示"翻译中 x/y 段"进度并实时渲染部分译文。
 - **总结可靠性**：总结与状态持久化；`result_epoch` + `result_backups` 的备份/提交/回滚（含零结果元数据快照）；重启遗留 `running` 收口；刷新恢复上次任务；失败保留旧总结；Q&A 取最新 N 条。
 - **混合素材与交互**：图片/动图/实况独立编号与 clip-local 字幕；WebP MIME；轮播 pending/settled 与面板隔离；静态图不显示播放控件、动图/实况复用同一套玻璃控制条，初次进入与往返切任务均稳定，旧媒体事件不复活控件；四页设置、Popover 提示、窄屏单列、任务行实时状态、简介展开与快捷键；帧预览视口定位。
 - **导入与语言**：批量/分 P；抖音人工登录提示、标题与简介清洗、无有效主视频时静默保留或降级；纯音频模式；豆包语言三态（留空 / auto / 指定）；本地 Whisper 语言不再固定 `zh`。

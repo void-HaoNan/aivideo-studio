@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """播放器悬浮字幕外观设置：默认值、范围/类型校验与持久化；溢出键已废止。
 
+预览字号（subs_font_size）与全屏字号（subs_font_size_fullscreen）各自独立。
 使用临时数据库，不启动服务、不联网。
 """
 import os
@@ -131,6 +132,75 @@ class SubsSettingsWriteTest(_SettingsBase):
         self.assertIsNone(db.get_setting("subs_overflow"))
         db.init()
         self.assertIsNone(self._stored("subs_overflow"))
+
+
+class SubsFullscreenFontSizeTest(_SettingsBase):
+    """全屏字幕字号独立于预览窗口字号：默认 25，范围 12–48。"""
+
+    def test_default_and_range_registered(self):
+        self.assertEqual(db.DEFAULT_SETTINGS["subs_font_size_fullscreen"], 25)
+        self.assertEqual(db.get_settings()["subs_font_size_fullscreen"], 25)
+        self.assertEqual(db.get_setting("subs_font_size_fullscreen"), 25)
+        self.assertEqual(main.RANGED_INT_SETTING_KEYS["subs_font_size_fullscreen"],
+                         (12, 48))
+        # 预览窗口键保持原范围与默认值
+        self.assertEqual(main.RANGED_INT_SETTING_KEYS["subs_font_size"], (12, 28))
+        self.assertEqual(db.DEFAULT_SETTINGS["subs_font_size"], 15)
+
+    def test_valid_values_persist_without_touching_preview_size(self):
+        saved = main.put_settings(main.SettingsReq(values={
+            "subs_font_size_fullscreen": 32,
+        }))
+        self.assertEqual(saved["subs_font_size_fullscreen"], 32)
+        self.assertEqual(db.get_setting("subs_font_size_fullscreen"), 32)
+        self.assertEqual(db.get_setting("subs_font_size"), 15)
+
+    def test_range_boundaries_accepted(self):
+        for value in (12, 48):
+            with self.subTest(value=value):
+                main.put_settings(main.SettingsReq(values={
+                    "subs_font_size_fullscreen": value,
+                }))
+                self.assertEqual(db.get_setting("subs_font_size_fullscreen"), value)
+
+    def test_out_of_range_rejected_and_not_persisted(self):
+        for value in (11, 49, 0, -1, 100):
+            with self.subTest(value=value):
+                with self.assertRaises(main.HTTPException) as ctx:
+                    main._validate_settings(
+                        {"subs_font_size_fullscreen": value})
+                self.assertEqual(ctx.exception.status_code, 400)
+                with self.assertRaises(main.HTTPException):
+                    main.put_settings(main.SettingsReq(
+                        values={"subs_font_size_fullscreen": value}))
+                self.assertIsNone(self._stored("subs_font_size_fullscreen"))
+                self.assertEqual(db.get_setting("subs_font_size_fullscreen"), 25)
+
+    def test_wrong_types_rejected(self):
+        for value in ("25", 25.0, True, False, None, [25], {"px": 25}):
+            with self.subTest(value=value):
+                with self.assertRaises(main.HTTPException) as ctx:
+                    main._validate_settings(
+                        {"subs_font_size_fullscreen": value})
+                self.assertEqual(ctx.exception.status_code, 400)
+                with self.assertRaises(main.HTTPException):
+                    main.put_settings(main.SettingsReq(
+                        values={"subs_font_size_fullscreen": value}))
+                self.assertIsNone(self._stored("subs_font_size_fullscreen"))
+
+    def test_preview_and_fullscreen_ranges_are_independent(self):
+        # 29 超出预览范围但仍在全屏范围内
+        main.put_settings(main.SettingsReq(values={
+            "subs_font_size_fullscreen": 29,
+        }))
+        self.assertEqual(db.get_setting("subs_font_size_fullscreen"), 29)
+        with self.assertRaises(main.HTTPException):
+            main.put_settings(main.SettingsReq(values={"subs_font_size": 29}))
+        self.assertEqual(db.get_setting("subs_font_size"), 15)
+        # 反向：写预览字号不影响全屏字号
+        main.put_settings(main.SettingsReq(values={"subs_font_size": 18}))
+        self.assertEqual(db.get_setting("subs_font_size"), 18)
+        self.assertEqual(db.get_setting("subs_font_size_fullscreen"), 29)
 
 
 class SubsSettingsIsolationTest(_SettingsBase):

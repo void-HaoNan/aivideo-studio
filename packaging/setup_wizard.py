@@ -19,7 +19,8 @@
    也可跳过、首次转写时自动下载）；说话人模型走
    POST /api/models/diarization/download + progress 轮询 + cancel；
    浏览器插件把随包 extension/ 复制到 %LOCALAPPDATA%\\AIVideoStudio\\extension
-   并打开 Edge（回退 Chrome）扩展页；全部可跳过。
+   并打开 Edge（回退 Chrome）扩展页；另有两行外部 CLI（douyin-open-cli / bit）
+   只读版本检查与官方链接引导，不代装、不代登录；全部可跳过。
 3. 处理偏好：引擎、自动总结、说话人分离、OCR 四项暂存在控制器，完成时统一
    PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
 4. 云服务：只读四个 *_set 状态，可跳过。
@@ -60,9 +61,47 @@ DIARIZATION_CANCEL_PATH = "/api/models/diarization/cancel"
 LOCAL_MODEL_DOWNLOAD_PATH = "/api/models/local/download"
 LOCAL_MODEL_PROGRESS_PATH = "/api/models/local/progress"
 LOCAL_MODEL_CANCEL_PATH = "/api/models/local/cancel"
+CLI_UPDATES_PATH = "/api/system/cli-updates"
+DOUYIN_INSTALL_PATH = "/api/douyin/official/install"
+DOUYIN_INSTALL_PROGRESS_PATH = "/api/douyin/official/install/progress"
+BILI_INSTALL_PATH = "/api/bili/install"
+BILI_INSTALL_PROGRESS_PATH = "/api/bili/install/progress"
 # 与 app/model_manager.py 的 LOCAL_ASR_MODEL["size_bytes"] 同口径，仅用于
 # 未下载时的体量提示（向导独立打包，不 import app 模块）。
 LOCAL_WHISPER_SIZE_BYTES = 1_620_000_000
+
+# 外部 CLI 由官方/社区维护；向导只负责展示版本，并可一键安装/切换到本软件
+# 锁定的受控副本（%LOCALAPPDATA%\AIVideoStudio\external-cli\{douyin-open-cli|bit}）。
+# 用户经 winget/官方渠道自装的副本不会被静默改写。
+EXTERNAL_CLIS = (
+    {
+        "key": "douyin",
+        "title": "抖音官方 CLI（douyin-open-cli）",
+        "install_url": (
+            "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/"
+            "douyin-open-cli-installation-guide.md"),
+        "install_command": (
+            "按官方安装指南运行安装程序（Windows 默认安装到 "
+            "%LOCALAPPDATA%\\douyin-open-cli\\bin）"),
+        "update_hint": "按官方安装指南覆盖安装",
+        "supported_version": "1.0.12",
+        "install_path": DOUYIN_INSTALL_PATH,
+        "install_progress_path": DOUYIN_INSTALL_PROGRESS_PATH,
+    },
+    {
+        "key": "bili",
+        "title": "B站外部 CLI（bit / bili-tools）",
+        "install_url": "https://github.com/qwerprog/bili-tools/releases/latest",
+        "install_command": "winget install QwerProg.bili-tools",
+        "update_hint": "winget upgrade QwerProg.bili-tools",
+        "supported_version": "1.0.4",
+        "install_path": BILI_INSTALL_PATH,
+        "install_progress_path": BILI_INSTALL_PROGRESS_PATH,
+    },
+)
+COMPATIBLE_HINT = (
+    "CLI 大版本不兼容，请等待软件更新或安装 1.x 版本；"
+    "手动粘贴链接导入不受影响")
 
 STEP_WELCOME = 0
 STEP_COMPONENTS = 1
@@ -345,6 +384,11 @@ class WizardController:
         self.diarization_error = ""
         self.download_state = dict(IDLE_DOWNLOAD)
         self.local_download_state = dict(IDLE_DOWNLOAD)
+        self.cli_updates = {}
+        self.cli_updates_loaded = False
+        self.cli_updates_error = ""
+        self.cli_install_state = {meta["key"]: self._idle_cli_install()
+                                  for meta in EXTERNAL_CLIS}
 
         self.settings = {}
         self.settings_loaded = False
@@ -542,6 +586,160 @@ class WizardController:
         diarization_ok = self.load_diarization()
         self.load_local_progress()
         return bool(environment_ok and diarization_ok)
+
+    def load_cli_updates(self):
+        """读取外部 CLI 安装/版本/兼容性；失败只降级为提示，不阻塞向导。"""
+        result = self._request("GET", CLI_UPDATES_PATH)
+        self.cli_updates_loaded = True
+        if not result.ok or not isinstance(result.data, dict) or not result.data:
+            self.cli_updates = {}
+            self.cli_updates_error = _status_error(
+                result, "读取外部 CLI 版本信息失败")
+            return False
+        self.cli_updates = result.data
+        self.cli_updates_error = ""
+        self.cli_install_adopt()
+        return True
+
+    def cli_install_adopt(self):
+        """启动自动更新或其它标签页已开始的安装：接管进度轮询。"""
+        for meta in EXTERNAL_CLIS:
+            entry = _row(self.cli_updates.get(meta["key"]))
+            if entry.get("install_in_progress") is not True:
+                continue
+            state = self.cli_install_state.get(meta["key"])
+            if state and state.get("state") == "idle":
+                state = dict(state)
+                state["state"] = "downloading"
+                self.cli_install_state[meta["key"]] = state
+
+    # ------------------------------------------------------------ 受控 CLI 安装
+    @staticmethod
+    def _idle_cli_install():
+        return {"state": "idle", "version": "", "downloaded_bytes": 0,
+                "total_bytes": None, "error": ""}
+
+    @classmethod
+    def _normalize_cli_install(cls, payload):
+        payload = _row(payload)
+        state = cls._idle_cli_install()
+        status = str(payload.get("state") or "idle")
+        if status not in ("idle", "downloading", "installing", "done", "error"):
+            status = "idle"
+        state["state"] = status
+        version = payload.get("version")
+        if isinstance(version, str):
+            state["version"] = version.strip()
+        downloaded = payload.get("downloaded_bytes")
+        if isinstance(downloaded, (int, float)) and not isinstance(downloaded, bool):
+            state["downloaded_bytes"] = max(0, int(downloaded))
+        total = payload.get("total_bytes")
+        if isinstance(total, (int, float)) and not isinstance(total, bool):
+            state["total_bytes"] = max(0, int(total))
+        error = payload.get("error")
+        if isinstance(error, str):
+            state["error"] = error
+        return state
+
+    @staticmethod
+    def _cli_install_percent(state):
+        if state.get("state") in ("installing", "done"):
+            return 100.0
+        total = state.get("total_bytes")
+        if total:
+            return max(0.0, min(100.0,
+                                state.get("downloaded_bytes", 0) * 100.0 / total))
+        return 0.0
+
+    @staticmethod
+    def _cli_install_bytes(value):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return ""
+        if number >= 1024 * 1024:
+            return "%.1f MB" % (number / 1024 / 1024)
+        if number >= 1024:
+            return "%.0f KB" % (number / 1024)
+        return "%d B" % int(number)
+
+    @classmethod
+    def _cli_install_detail(cls, state, supported):
+        version = state.get("version") or supported or ""
+        label = ("v" + version) if version else "受支持版本"
+        if state.get("state") == "installing":
+            return "正在校验并安装 %s…" % label
+        downloaded = cls._cli_install_bytes(state.get("downloaded_bytes"))
+        total = cls._cli_install_bytes(state.get("total_bytes"))
+        if total:
+            return "正在下载 %s… %s / %s" % (label, downloaded, total)
+        if downloaded:
+            return "正在下载 %s… 已下载 %s" % (label, downloaded)
+        return "正在下载 %s…" % label
+
+    def cli_install_active(self, platform):
+        state = self.cli_install_state.get(platform) or {}
+        return state.get("state") in ("downloading", "installing")
+
+    def any_cli_install_active(self):
+        return any(self.cli_install_active(meta["key"])
+                   for meta in EXTERNAL_CLIS)
+
+    @staticmethod
+    def _cli_meta(platform):
+        for meta in EXTERNAL_CLIS:
+            if meta["key"] == platform:
+                return meta
+        return None
+
+    def start_cli_install(self, platform):
+        """POST 一键安装；409 视为已有任务并接管轮询。"""
+        meta = self._cli_meta(platform)
+        if not meta:
+            return False
+        result = self._request("POST", meta["install_path"])
+        if not result.ok:
+            if result.status == 409:
+                state = self._idle_cli_install()
+                state["state"] = "downloading"
+                self.cli_install_state[platform] = state
+                return True
+            state = self._idle_cli_install()
+            state.update(state="error", error=_status_error(
+                result, "启动安装失败，请重试"))
+            self.cli_install_state[platform] = state
+            return False
+        payload = _row(result.data)
+        if str(payload.get("state") or "") == "installed":
+            state = self._normalize_cli_install(payload)
+            state["state"] = "done"
+            self.cli_install_state[platform] = state
+            self.load_cli_updates()
+            return True
+        state = self._normalize_cli_install(payload)
+        state["state"] = "downloading"
+        self.cli_install_state[platform] = state
+        return True
+
+    def poll_cli_install(self, platform):
+        """GET 安装进度；done 后自动刷新 cli-updates 以更新版本与按钮。"""
+        meta = self._cli_meta(platform)
+        if not meta or not self.cli_install_active(platform):
+            return self.cli_install_state.get(platform) or self._idle_cli_install()
+        result = self._request("GET", meta["install_progress_path"])
+        if not result.ok:
+            state = self.cli_install_state.get(platform) or self._idle_cli_install()
+            state.update(state="error", error=_status_error(
+                result, "读取安装进度失败，请重试"))
+            self.cli_install_state[platform] = state
+            return state
+        state = self._normalize_cli_install(result.data)
+        if state["state"] == "idle":
+            state["state"] = "downloading"
+        self.cli_install_state[platform] = state
+        if state["state"] == "done":
+            self.load_cli_updates()
+        return state
 
     def load_local_progress(self):
         """读取服务端已有的本地转写模型下载（例如 CLI 先启动），失败不影响页面。"""
@@ -801,8 +999,143 @@ class WizardController:
                         action="重试", action_tip="重新复制扩展并打开浏览器扩展页")
         return item
 
+    @staticmethod
+    def _cli_version_text(value):
+        text = str(value or "").strip()
+        if not text:
+            return "版本未知"
+        return text if text.lower().startswith("v") else "v" + text
+
+    def _cli_item(self, meta):
+        state = self.cli_install_state.get(meta["key"]) or self._idle_cli_install()
+        active = state.get("state") in ("downloading", "installing")
+        supported = str(meta.get("supported_version") or "").strip()
+        item = {
+            "key": "cli_" + meta["key"],
+            "title": meta["title"],
+            "badge": "检测中", "badge_kind": "muted",
+            "detail": "正在读取外部 CLI 版本信息…",
+            "action": "刷新", "action_id": "cli_refresh",
+            "action_kind": "ghost", "action_enabled": False,
+            "action_tip": "重新读取外部 CLI 版本与兼容性",
+            "install_url": meta["install_url"],
+            "install_command": meta["install_command"],
+            "install_action": "", "install_visible": False,
+            "install_enabled": True,
+            "install_tip": (("安装本软件支持版本 %s" % supported)
+                            if supported else "安装本软件支持版本"),
+            "install_platform": meta["key"],
+            "progress": None, "progress_detail": "",
+        }
+        if not self.cli_updates_loaded:
+            return item
+
+        entry = _row(self.cli_updates.get(meta["key"]))
+        active = active or entry.get("install_in_progress") is True
+        url = str(entry.get("install_url") or meta["install_url"])
+        command = str(entry.get("install_command") or meta["install_command"])
+        item.update(install_url=url, install_command=command,
+                    action_enabled=True)
+        link_text = "\n官方链接：%s" % url
+
+        installed = entry.get("installed") is True
+        compatible = entry.get("compatible")
+        entry_supported = str(entry.get("supported_version") or "").strip()
+        if entry_supported:
+            supported = entry_supported
+            item["install_tip"] = "安装本软件支持版本 %s" % supported
+        managed_present = "managed_version" in entry
+        managed_raw = entry.get("managed_version")
+        if managed_raw is None or str(managed_raw).strip() == "":
+            managed = None
+        else:
+            managed = str(managed_raw).strip()
+            if managed.lower().startswith("v"):
+                managed = managed[1:]
+        install_label = ""
+        if not installed:
+            install_label = "一键安装"
+        elif managed_present:
+            if managed is None:
+                install_label = "一键切换到支持版本"
+            elif supported and managed != supported:
+                install_label = "一键安装"
+        if state.get("state") == "error" and install_label:
+            install_label = "重试安装"
+        if state.get("state") == "done":
+            install_label = ""
+
+        def finish(row):
+            row["install_action"] = install_label
+            row["install_visible"] = bool(install_label)
+            row["install_enabled"] = not active
+            row["install_platform"] = meta["key"]
+            if supported:
+                row["install_tip"] = "安装本软件支持版本 %s" % supported
+            if active:
+                row["progress"] = self._cli_install_percent(state)
+                row["progress_detail"] = self._cli_install_detail(
+                    state, supported)
+            elif state.get("state") == "error":
+                row["progress"] = None
+                row["progress_detail"] = ""
+                error = state.get("error") or "安装失败，请重试"
+                row["detail"] = "%s\n安装失败：%s，可点击「重试安装」。" % (
+                    row.get("detail") or "", error)
+                row["detail_kind"] = "err"
+            return row
+
+        if self.cli_updates_error:
+            item.update(
+                badge="检测失败", badge_kind="warn", detail_kind="warn",
+                detail=("%s\n请稍后点「刷新」重试；也可按官方渠道自行安装。%s"
+                        % (self.cli_updates_error, link_text)))
+            return finish(item)
+
+        version = self._cli_version_text(entry.get("version"))
+        latest_raw = str(entry.get("latest") or "").strip()
+        latest = self._cli_version_text(latest_raw)
+        update_available = entry.get("update_available") is True
+
+        if not installed:
+            item.update(
+                badge="未安装", badge_kind="warn", detail_kind="warn",
+                detail=("未安装。可点击「一键安装」安装本软件支持版本 %s"
+                        "（仅写入受控目录，不改动外部安装）。"
+                        "%s\n官方安装命令：%s"
+                        % (self._cli_version_text(supported) if supported
+                           else "受支持版本", link_text, command)))
+            return finish(item)
+
+        if compatible is False:
+            item.update(
+                badge="版本不兼容", badge_kind="err", detail_kind="err",
+                detail=("已安装 %s，%s。%s"
+                        % (version, COMPATIBLE_HINT, link_text)))
+            return finish(item)
+
+        if update_available:
+            item.update(
+                badge="新版可用", badge_kind="warn", detail_kind="warn",
+                detail=("已安装 %s，最新 %s，建议更新。\n更新：%s%s"
+                        % (version, latest, meta["update_hint"], link_text)))
+            return finish(item)
+
+        if not latest_raw:
+            detail = "已安装 %s（最新版本暂不可用）%s" % (version, link_text)
+        elif latest != version:
+            detail = "已安装 %s（检测到最新 %s）%s" % (version, latest, link_text)
+        else:
+            detail = "已安装 %s（已是最新）%s" % (version, link_text)
+        item.update(badge="已安装", badge_kind="ok", detail=detail)
+        return finish(item)
+
+    def cli_component_items(self):
+        """组件页外部 CLI 两行；版本检测 + 受控副本一键安装。"""
+        return [self._cli_item(meta) for meta in EXTERNAL_CLIS]
+
     def component_items(self):
-        """组件页四行数据；视图只负责渲染，不自行判断状态。"""
+        """组件页四行本地组件；视图只负责渲染，不自行判断状态。"""
         return [self._whisper_item(), self._diarization_item(),
                 self._extension_item(), self._environment_component_item()]
 
@@ -840,7 +1173,8 @@ class WizardController:
         return self.local_download_state.get("status") in ("running", "cancelling")
 
     def any_download_active(self):
-        return self.download_active() or self.local_download_active()
+        return (self.download_active() or self.local_download_active()
+                or self.any_cli_install_active())
 
     def start_diarization_download(self):
         result = self._request("POST", DIARIZATION_DOWNLOAD_PATH,
@@ -1581,6 +1915,8 @@ def _build_dialog(controller, parent=None):
             self.meta_label = make_label(data.get("detail", ""), 11,
                                          p["text_3"], wrap=True)
             self.meta_label.setMinimumHeight(26)
+            self.meta_label.setTextInteractionFlags(
+                QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
             self.detail_box = QtWidgets.QWidget()
             self.detail_layout = QtWidgets.QVBoxLayout(self.detail_box)
             self.detail_layout.setContentsMargins(0, 0, 0, 0)
@@ -1592,6 +1928,11 @@ def _build_dialog(controller, parent=None):
 
             self.badge = make_badge()
             top.addWidget(self.badge, 0,
+                          QtCore.Qt.AlignmentFlag.AlignVCenter)
+            self.install_button = make_button("primary", "", height=32, width=96)
+            self.install_button.setProperty("rowButton", True)
+            self.install_button.clicked.connect(self._install_clicked)
+            top.addWidget(self.install_button, 0,
                           QtCore.Qt.AlignmentFlag.AlignVCenter)
             self.action_button = make_button(
                 data.get("action_kind", "ghost"), data.get("action", ""),
@@ -1612,6 +1953,9 @@ def _build_dialog(controller, parent=None):
 
         def _clicked(self):
             self._on_action(dict(self.data))
+
+        def _install_clicked(self):
+            self._on_action(dict(self.data, action_id="cli_install"))
 
         def update_data(self, data):
             self.data = dict(data)
@@ -1648,6 +1992,12 @@ def _build_dialog(controller, parent=None):
             self.action_button.setVisible(bool(action))
             self.action_button.setEnabled(bool(data.get("action_enabled", True)))
             self.action_button.setToolTip(data.get("action_tip", ""))
+            install_action = str(data.get("install_action") or "")
+            self.install_button.setText(install_action)
+            self.install_button.setVisible(bool(install_action))
+            self.install_button.setEnabled(
+                bool(data.get("install_enabled", True)))
+            self.install_button.setToolTip(data.get("install_tip", ""))
             progress = data.get("progress")
             if progress is None:
                 self.progress.setVisible(False)
@@ -1751,20 +2101,30 @@ def _build_dialog(controller, parent=None):
 
     class ComponentsPage(QtWidgets.QWidget):
         title = "组件与下载"
-        subtitle = "本地模型按需下载，浏览器插件可复制到本机加载；每项都可跳过。"
-        hint = "模型下载需要联网；插件随安装包提供，跳过不影响其它本地功能。"
+        subtitle = ("本地模型按需下载，浏览器插件可复制到本机加载；"
+                    "外部 CLI 可一键安装本软件支持版本，每项都可跳过。")
+        hint = ("模型下载需要联网；插件随安装包提供；外部 CLI 由官方/社区维护，"
+                "一键安装只写入受控目录、不改动你自行安装的副本，"
+                "跳过不影响其它本地功能。")
 
         def __init__(self, dialog):
             super().__init__()
             self.dialog = dialog
             self.rows = []
+            self.cli_rows = []
             layout = QtWidgets.QVBoxLayout(self)
             layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(10)
+            layout.setSpacing(0)
+
+            content = QtWidgets.QWidget()
+            content.setAutoFillBackground(False)
+            inner = QtWidgets.QVBoxLayout(content)
+            inner.setContentsMargins(0, 0, 0, 0)
+            inner.setSpacing(10)
             self.rows_layout = QtWidgets.QVBoxLayout()
             self.rows_layout.setSpacing(6)
-            layout.addLayout(self.rows_layout)
-            layout.addSpacing(2)
+            inner.addLayout(self.rows_layout)
+            inner.addSpacing(2)
 
             self.skip_all_button = make_button(
                 "link", "全部跳过，需要时再下载", height=28)
@@ -1772,16 +2132,43 @@ def _build_dialog(controller, parent=None):
                 QtWidgets.QSizePolicy.Policy.Maximum,
                 QtWidgets.QSizePolicy.Policy.Fixed)
             self.skip_all_button.clicked.connect(self._skip_all)
-            layout.addWidget(self.skip_all_button, 0,
-                             QtCore.Qt.AlignmentFlag.AlignLeft)
-            layout.addSpacing(2)
+            inner.addWidget(self.skip_all_button, 0,
+                            QtCore.Qt.AlignmentFlag.AlignLeft)
+            inner.addSpacing(2)
             self.default_note = (
                 "模型不随安装包分发；可现在下载，或首次转写时自动下载；"
                 "下载后可断网使用。")
             self.note_label = spaced_label(
                 self.default_note, 11, p["text_3"])
-            layout.addWidget(self.note_label)
-            layout.addStretch(1)
+            inner.addWidget(self.note_label)
+            inner.addSpacing(4)
+
+            self.cli_header = make_label(
+                "外部 CLI（官方/社区维护；可一键安装本软件支持版本）",
+                12, p["text_2"], QtGui.QFont.Weight.DemiBold)
+            inner.addWidget(self.cli_header)
+            self.cli_rows_layout = QtWidgets.QVBoxLayout()
+            self.cli_rows_layout.setSpacing(6)
+            inner.addLayout(self.cli_rows_layout)
+            inner.addStretch(1)
+            self._content = content
+            self._inner_layout = inner
+            # 行加入布局后要等一次事件循环才能拿到真实换行高度。
+            self._height_timer = QtCore.QTimer(self)
+            self._height_timer.setSingleShot(True)
+            self._height_timer.timeout.connect(self._sync_content_height)
+
+            self.scroll = QtWidgets.QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            self.scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.scroll.setHorizontalScrollBarPolicy(
+                QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.scroll.setStyleSheet(
+                "QScrollArea{background:transparent;border:0;}")
+            self.scroll.setAutoFillBackground(False)
+            self.scroll.viewport().setAutoFillBackground(False)
+            self.scroll.setWidget(content)
+            layout.addWidget(self.scroll)
 
         def on_enter(self):
             self._set_note(self.default_note, p["text_3"])
@@ -1796,6 +2183,7 @@ def _build_dialog(controller, parent=None):
 
         def refresh(self):
             self.dialog.controller.load_components()
+            self.dialog.controller.load_cli_updates()
             self.render()
             if self.dialog.controller.any_download_active():
                 self.dialog.start_polling()
@@ -1807,14 +2195,35 @@ def _build_dialog(controller, parent=None):
                 row = ComponentRow(item, self._on_action)
                 self.rows.append(row)
                 self.rows_layout.addWidget(row)
+            clear_layout(self.cli_rows_layout)
+            self.cli_rows = []
+            for item in self.dialog.controller.cli_component_items():
+                row = ComponentRow(item, self._on_action)
+                self.cli_rows.append(row)
+                self.cli_rows_layout.addWidget(row)
+            self._height_timer.start(0)
 
         def update_rows(self):
             items = self.dialog.controller.component_items()
             for row, item in zip(self.rows, items):
                 row.update_data(item)
+            cli_items = self.dialog.controller.cli_component_items()
+            for row, item in zip(self.cli_rows, cli_items):
+                row.update_data(item)
+            self._height_timer.start(0)
+
+        def _sync_content_height(self):
+            """让内容最小高度匹配行高，6 行超出卡片时由滚动区承接。"""
+            self._content.setMinimumHeight(0)
+            self._inner_layout.activate()
+            self._content.setMinimumHeight(
+                self._inner_layout.sizeHint().height())
 
         def row_count(self):
             return len(self.rows)
+
+        def cli_row_count(self):
+            return len(self.cli_rows)
 
         def _on_action(self, data):
             action = data.get("action_id")
@@ -1836,6 +2245,16 @@ def _build_dialog(controller, parent=None):
                 self.update_rows()
             elif action == "recheck":
                 self.refresh()
+            elif action == "cli_refresh":
+                self.dialog.controller.load_cli_updates()
+                self.update_rows()
+            elif action == "cli_install":
+                platform = str(data.get("install_platform") or "")
+                if platform:
+                    self.dialog.controller.start_cli_install(platform)
+                    self.update_rows()
+                    if self.dialog.controller.any_cli_install_active():
+                        self.dialog.start_polling()
             elif action == "install":
                 result = self.dialog.controller.install_extension()
                 self.update_rows()
@@ -2388,6 +2807,9 @@ def _build_dialog(controller, parent=None):
                 self.controller.poll_download()
             if self.controller.local_download_active():
                 self.controller.poll_local_download()
+            for meta in EXTERNAL_CLIS:
+                if self.controller.cli_install_active(meta["key"]):
+                    self.controller.poll_cli_install(meta["key"])
             page = self.pages[STEP_COMPONENTS]
             page.update_rows()
             if not self.controller.any_download_active():

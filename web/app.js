@@ -62,8 +62,9 @@ const chapterState={items:[],duration:0};
 // translating/progress/error 跟随后端后台作业：POST 只负责启动，之后每 2s 轮询一次快照。
 const translateState={on:false,target:"zh",items:{},detected:"",loading:false,vid:null,defaultOn:false,
   translating:false,progress:null,error:null,pollTimer:null,pollBusy:false,pendingPoll:false};
-const SUBS_DEFAULT_FONT_SIZE=15,SUBS_DEFAULT_BG_OPACITY=62;
+const SUBS_DEFAULT_FONT_SIZE=15,SUBS_DEFAULT_FULLSCREEN_FONT_SIZE=25,SUBS_DEFAULT_BG_OPACITY=62;
 const subsState={on:false,defaultOn:false,fontSize:SUBS_DEFAULT_FONT_SIZE,
+  fullscreenFontSize:SUBS_DEFAULT_FULLSCREEN_FONT_SIZE,
   bgOpacity:SUBS_DEFAULT_BG_OPACITY};
 // 控制条上的“译文 / 字幕”只对当次生效：每次打开任务都回到设置里的默认开关
 let playerTogglesApply=null;
@@ -83,7 +84,7 @@ function translateProgressTip(){
   const done=Number(p.done)||0, total=Number(p.total)||0;
   return total>0?`翻译中 ${done}/${total} 段`:"翻译中…";
 }
-// 按钮加载态：文字保留，外圈旋转环；提示改成真实批次进度，完成后恢复原说明。
+// 按钮加载态：文字保留，按钮内嵌 12px 小圆环；提示改成真实批次进度，完成后恢复原说明。
 function syncTranslateBusy(){
   const btn=translateBtnEl();
   if(!btn)return;
@@ -1020,7 +1021,7 @@ const SETTINGS_DRAFT_FIELDS=[
   "#setProvider","#setModel","#setBase","#setKey",
   "#setAsrBackend","#setAsrLanguage","#setAsrKey","#setVisionBase","#setVisionModel",
   "#setVisionKey","#setOcrDedup","#setOcrScene","#setTranslateLang","#setAutoTranslate","#setAutoSubs",
-  "#setSubsFontSize","#setSubsBgOpacity"
+  "#setSubsFontSize","#setSubsFontSizeFullscreen","#setSubsBgOpacity"
 ];
 let settingsDirty=false, settingsBaseline="";
 function settingsDraftSignature(){
@@ -1107,6 +1108,8 @@ function setSettingsOpen(open,restoreFocus=true){
     if(!envLoaded)loadEnvironment();
     if(!storageLoaded)loadStorage();
     if(!diaLoaded)loadDiarizationStatus();
+    if(!biliStatus)loadBiliStatus();
+    if(!cliUpdatesLoaded)loadCliUpdates();
   }else{
     setSettingsBackgroundInert(false);
     document.removeEventListener("keydown",trapSettingsFocus);
@@ -1154,6 +1157,11 @@ document.addEventListener("click",e=>{
   const panel=$("#settings");
   // 设置上方弹出的原生模态对话框不属于“点击设置外部”，不能顺手关掉设置。
   if(e.target&&e.target.closest&&e.target.closest("dialog"))return;
+  // 账号动作在处理过程中会重建按钮（innerHTML）；事件继续冒泡到 document 时
+  // target 已脱离 DOM。浏览器不会因此把点击改判为“设置外部”，这里必须同样忽略，
+  // 否则“一键安装”会在启动安装后顺手关闭设置页。
+  if(e.target&&typeof document.body.contains==="function"&&!document.body.contains(e.target))return;
+  if(e.target&&e.target.closest&&e.target.closest("[data-account-action]"))return;
   if(panel.classList.contains("show") && !panel.contains(e.target) && !e.target.closest("#settingsBtn"))
     setSettingsOpen(false,false);
 });
@@ -1448,22 +1456,33 @@ function normalizeModelIds(raw){
   return rows.map(m=>typeof m==="string"?m:String(m&&(m.id||m.name)||""))
     .map(id=>id.trim()).filter((id,index,all)=>id&&all.indexOf(id)===index);
 }
+// 模型下拉只展示模型列表接口实际返回的模型；初始化不再注入预设旗舰款。
+function updateModelHint(show){
+  const hint=$("#setModelHint"); if(hint)hint.hidden=!show;
+}
 function setModelOptions(models,selected){
   const sel=$("#setModel"); if(!sel)return;
   const current=selected===undefined?String(sel.value||""):String(selected||"");
   const ids=normalizeModelIds(models);
-  if(current&&!ids.includes(current)) ids.unshift(current);
-  sel.innerHTML=ids.map(id=>`<option value="${esc(id)}">${esc(id)}</option>`).join("");
+  const options=ids.map(id=>({id,label:id}));
+  // 当前配置不在真实列表中时置顶补充并标注，保证接口按顺位返回的顺序原样保留。
+  if(current&&!ids.includes(current))
+    options.unshift({id:current,label:`${current}（当前配置）`});
+  if(!options.length){
+    sel.innerHTML=`<option value="" disabled selected>请先获取模型列表</option>`;
+    sel.disabled=true;
+    updateModelHint(true);
+    return;
+  }
+  sel.innerHTML=options.map(option=>
+    `<option value="${esc(option.id)}">${esc(option.label)}</option>`).join("");
   sel.value=current||ids[0]||"";
+  sel.disabled=ids.length===0;
+  updateModelHint(ids.length===0);
 }
 function setModelValue(model){
-  const sel=$("#setModel"); if(!sel)return;
-  const value=String(model||"");
-  if(value&&!Array.from(sel.querySelectorAll("option")).some(option=>option.value===value)){
-    const option=document.createElement("option");
-    option.value=value; option.textContent=value; sel.appendChild(option);
-  }
-  sel.value=value;
+  // 已保存配置只作为“当前配置”占位，不冒充已获取的模型列表。
+  setModelOptions([], model);
 }
 async function loadProviders(){
   try{
@@ -1474,14 +1493,13 @@ async function loadProviders(){
 }
 const providersReady=loadProviders();
 renderProviderOptions("deepseek");
-setModelOptions(["deepseek-chat"],"deepseek-chat");
+setModelOptions([],"");
 $("#setProvider").addEventListener("change",()=>{
   const preset=providerPreset($("#setProvider").value);
   if(!preset) return;
   if(preset.api_base) $("#setBase").value=preset.api_base;
-  const models=preset.models&&preset.models.length
-    ?preset.models:(preset.default_model?[preset.default_model]:[]);
-  setModelOptions(models,preset.default_model||"");
+  // 切换服务商只更新地址；模型列表等用户点击“获取模型列表”后按真实接口展示。
+  setModelOptions([],$("#setModel").value);
 });
 async function withDisabled(selector, task){
   const button=$(selector);
@@ -1501,24 +1519,15 @@ $("#setModelFetch").onclick=()=>withDisabled("#setModelFetch",async()=>{
       body:JSON.stringify({values})});
     if(raw&&raw.ok===false){ toast(String(raw.error||"获取模型列表失败"),"warn"); return; }
     const models=normalizeModelIds(raw);
-    if(!models.length){ toast("未获取到模型，请检查服务商、API 地址与密钥","warn"); return; }
+    if(!models.length){
+      setModelOptions([],$("#setModel").value);
+      toast("未获取到模型，请检查服务商、API 地址与密钥","warn");
+      return;
+    }
     setModelOptions(models,$("#setModel").value);
     refreshSettingsDirty();
     toast(`已获取 ${models.length} 个模型`,"ok");
   }catch(e){ toast("获取模型失败："+e.message,"warn"); }
-});
-$("#setModelAdd").onclick=()=>{
-  const input=$("#setModelManual");
-  const id=(input.value||"").trim();
-  if(!id){ toast("请输入模型 ID","warn"); return; }
-  setModelValue(id);
-  input.value="";
-  refreshSettingsDirty();
-  toast("已添加模型："+id,"ok");
-};
-$("#setModelManual").addEventListener("keydown",e=>{
-  if(isImeEnter(e))return;
-  if(e.key==="Enter"){ e.preventDefault(); $("#setModelAdd").click(); }
 });
 function asrDraft(){
   const values={asr_backend:$("#setAsrBackend").value};
@@ -1624,17 +1633,24 @@ function applyTranslateSettings(source,opts={}){
 }
 function applySubsSettings(source,opts={}){
   const s=source||{};
-  const rawSize=s.subs_font_size,rawOpacity=s.subs_bg_opacity;
+  const rawSize=s.subs_font_size,rawFullscreen=s.subs_font_size_fullscreen,
+    rawOpacity=s.subs_bg_opacity;
   const size=(rawSize===undefined||rawSize===null||rawSize==="")
     ?NaN:Number(rawSize);
+  const fullscreen=(rawFullscreen===undefined||rawFullscreen===null||rawFullscreen==="")
+    ?NaN:Number(rawFullscreen);
   const opacity=(rawOpacity===undefined||rawOpacity===null||rawOpacity==="")
     ?NaN:Number(rawOpacity);
   subsState.fontSize=Number.isFinite(size)
     ?Math.max(12,Math.min(28,Math.round(size))):SUBS_DEFAULT_FONT_SIZE;
+  subsState.fullscreenFontSize=Number.isFinite(fullscreen)
+    ?Math.max(12,Math.min(48,Math.round(fullscreen))):SUBS_DEFAULT_FULLSCREEN_FONT_SIZE;
   subsState.bgOpacity=Number.isFinite(opacity)
     ?Math.max(0,Math.min(100,Math.round(opacity))):SUBS_DEFAULT_BG_OPACITY;
   const fontInput=$("#setSubsFontSize");
   if(fontInput)fontInput.value=String(subsState.fontSize);
+  const fullscreenInput=$("#setSubsFontSizeFullscreen");
+  if(fullscreenInput)fullscreenInput.value=String(subsState.fullscreenFontSize);
   const opacityInput=$("#setSubsBgOpacity");
   if(opacityInput)opacityInput.value=String(subsState.bgOpacity);
   const opacityValue=$("#setSubsBgOpacityValue");
@@ -1732,8 +1748,10 @@ $("#setSave").onclick=async()=>{
     return;
   }
   const subsFontValue=$("#setSubsFontSize").value;
+  const subsFullscreenValue=$("#setSubsFontSizeFullscreen").value;
   const subsBgValue=$("#setSubsBgOpacity").value;
   const subsFontRaw=subsFontValue===""?NaN:Number(subsFontValue);
+  const subsFullscreenRaw=subsFullscreenValue===""?NaN:Number(subsFullscreenValue);
   const subsBgRaw=subsBgValue===""?NaN:Number(subsBgValue);
   const values={...summaryDraft(),...asrDraft(),task_preset:presetForOptions(options),
     web_search:$("#setWeb").checked,...options,
@@ -1745,6 +1763,8 @@ $("#setSave").onclick=async()=>{
     subs_default_on:$("#setAutoSubs").checked,
     subs_font_size:Number.isFinite(subsFontRaw)
       ?Math.max(12,Math.min(28,Math.round(subsFontRaw))):SUBS_DEFAULT_FONT_SIZE,
+    subs_font_size_fullscreen:Number.isFinite(subsFullscreenRaw)
+      ?Math.max(12,Math.min(48,Math.round(subsFullscreenRaw))):SUBS_DEFAULT_FULLSCREEN_FONT_SIZE,
     subs_bg_opacity:Number.isFinite(subsBgRaw)
       ?Math.max(0,Math.min(100,Math.round(subsBgRaw))):SUBS_DEFAULT_BG_OPACITY,
     token_budget_per_task:Math.max(0,parseInt($("#setTokenBudget").value,10)||0),
@@ -2263,7 +2283,8 @@ async function select(id, opts={}){
   const seq=++selectSeq;   // 选择代次：晚到的旧 timeline 不得覆盖当前任务
   pendingSeek=null;        // 手动切换任务时丢弃上一任务未消费的跳转
   closeStream(); streamOn=false;
-  douyinLoginCancel();     // 切换任务即离开导入流程：收起扫码窗口并停掉轮询
+  accountCancelAll();      // 切换任务即离开导入/账号流程：收起扫码窗口并停掉轮询
+  cliJobCancelAll();      // 作业轮询同样随任务切换取消，旧结果不得落到新任务视图
   stopSummaryWatch(); abortSummaryStream();
   savePaneScroll();
   resetViewState();                        // 切换任务：三个视图的搜索/滚动全部归零
@@ -4199,7 +4220,182 @@ let douyinStatus=null, douyinStatusTask=null;
 let douyinSource="own", douyinNextMaxTime=null, douyinHasMore=false;
 let douyinLoadingMore=false, douyinImporting=false, douyinSelected=new Set();
 let douyinImportSeq=0;
-const douyinLogin={seq:0,timer:null,countdown:null,expiresAt:0,retryAfter:2,state:"idle",autoTried:false};
+/* 每页 30 条（官方 CLI 上限），减少约 11 秒/次的设备同步往返 */
+const DOUYIN_PAGE_SIZE=30;
+/* 作业结果在本进程缓存 120 秒：切回已预取的 tab 直接渲染，不再启动 CLI。 */
+const DOUYIN_CACHE_TTL_MS=120000;
+const douyinCache={own:null,favorites:null};
+let douyinCacheGen=0, douyinPrefetchTask=null;
+const douyinInflight=new Map();
+/* ---- 外部 CLI 发现作业：POST /api/cli-jobs + 1 秒轮询，UI 不再串行阻塞 ---- */
+const CLI_JOB_POLL_MS=1000;
+const CLI_JOB_TIMEOUT_MS=180000;
+const CLI_JOB_STAGE_LABELS={queued:"排队中",calling:"读取中",done:"完成",error:"失败"};
+let cliJobSeq=0;
+const cliJobTasks=new Map();
+function cliJobStageText(value){
+  const raw=String(value||"").trim();
+  return CLI_JOB_STAGE_LABELS[raw]||raw;
+}
+function cliJobElapsedSeconds(task,state){
+  const server=Number(state&&state.elapsed_seconds);
+  if(Number.isFinite(server)&&server>=0)return Math.floor(server);
+  return Math.max(0,Math.floor((Date.now()-(task&&task.startedAt||Date.now()))/1000));
+}
+function cliJobCancel(task){
+  if(!task||task.cancelled)return;
+  task.cancelled=true;
+  if(task.timer){clearTimeout(task.timer);task.timer=null;}
+  cliJobTasks.delete(task.id);
+  if(task.settle)task.settle(null);
+}
+function cliJobCancelPlatform(platform){
+  [...cliJobTasks.values()].forEach(task=>{
+    if(task.platform===platform)cliJobCancel(task);
+  });
+}
+function cliJobCancelAll(){
+  [...cliJobTasks.values()].forEach(cliJobCancel);
+}
+function cliJobResult(state){
+  if(!state||typeof state!=="object")return {};
+  if(state.result&&typeof state.result==="object")return state.result;
+  return state;
+}
+/* options: {platform,action,source,payload,onRunning,fallback} */
+async function cliJobRun(options){
+  const task={
+    id:++cliJobSeq,
+    platform:String(options.platform||""),
+    action:String(options.action||"works"),
+    source:String(options.source||""),
+    startedAt:Date.now(),
+    cancelled:false,
+    timer:null,
+    jobId:"",
+    settle:null
+  };
+  cliJobTasks.set(task.id,task);
+  let created=null, failure="", failureStatus=0;
+  try{
+    created=await api("/api/cli-jobs",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(Object.assign({
+        platform:task.platform, action:task.action, source:task.source
+      },options.payload||{}))
+    });
+  }catch(e){
+    failure=String(e&&e.message||"未知错误");
+    failureStatus=Number(e&&e.status)||0;
+  }
+  if(task.cancelled)return null;
+  const jobId=created&&created.job_id?String(created.job_id):"";
+  if(!jobId){
+    // 仅在端点缺失（旧后端 404/405 或空响应）时回退同步端点；真实业务错误照常上抛。
+    const endpointMissing=failureStatus===404||failureStatus===405||!failure;
+    if(options.fallback&&endpointMissing){
+      try{
+        const payload=await options.fallback();
+        if(task.cancelled)return null;
+        return {ok:true,result:payload,raw:payload,fallback:true};
+      }finally{
+        cliJobTasks.delete(task.id);
+      }
+    }
+    cliJobTasks.delete(task.id);
+    throw new Error(failure||"作业接口未返回 job_id");
+  }
+  task.jobId=jobId;
+  // 后端缓存命中时 POST 直接返回终态快照，无需再等一轮 1 秒轮询。
+  const initialState=String(created&&created.state||"");
+  if(initialState==="done"){
+    cliJobTasks.delete(task.id);
+    return {ok:true,result:cliJobResult(created),raw:created,fromCache:!!(created.result&&created.result.from_cache)};
+  }
+  if(initialState==="error"){
+    cliJobTasks.delete(task.id);
+    return {ok:false,error:String(created&&created.error||"读取失败")};
+  }
+  return new Promise(resolve=>{
+    let settled=false;
+    const settle=result=>{
+      if(settled)return;
+      settled=true;
+      task.settle=null;
+      cliJobTasks.delete(task.id);
+      resolve(result);
+    };
+    task.settle=settle;
+    const fail=message=>{
+      if(task.cancelled){ settle(null); return; }
+      settle({ok:false,error:String(message||"读取失败")});
+    };
+    const tick=async()=>{
+      if(task.cancelled){ settle(null); return; }
+      if(Date.now()-task.startedAt>CLI_JOB_TIMEOUT_MS){
+        fail("读取超时，请稍后重试");
+        return;
+      }
+      let state=null, failureText="";
+      try{ state=await api(`/api/cli-jobs/${encodeURIComponent(task.jobId)}`); }
+      catch(e){ failureText=String(e&&e.message||"未知错误"); }
+      if(task.cancelled){ settle(null); return; }
+      if(failureText){ fail(failureText); return; }
+      const status=String(state&&state.state||"running");
+      if(status==="done"){ settle({ok:true,result:cliJobResult(state),raw:state}); return; }
+      if(status==="error"){ fail(state&&state.error||"读取失败"); return; }
+      if(options.onRunning)options.onRunning(state,task);
+      task.timer=setTimeout(()=>{ task.timer=null; tick(); },CLI_JOB_POLL_MS);
+    };
+    // 首次轮询也等 1 秒，让“正在读取…（已用 0 秒）”先稳定呈现，不闪结果。
+    task.timer=setTimeout(()=>{ task.timer=null; tick(); },CLI_JOB_POLL_MS);
+  });
+}
+/* 统一账号登录组件：抖音/B站共用同一套二维码模态框与轮询，仅端点/文案按平台参数化 */
+const ACCOUNT_PLATFORMS={
+  douyin:{
+    key:"douyin", name:"抖音", cli:"douyin-open-cli",
+    status:"/api/douyin/official/status",
+    begin:"/api/douyin/official/login/begin",
+    complete:"/api/douyin/official/login/complete",
+    logout:"/api/douyin/official/logout",
+    install:"/api/douyin/official/install",
+    installProgress:"/api/douyin/official/install/progress",
+    scanHint:"请用抖音扫一扫扫描下方二维码完成登录",
+    qrAlt:"抖音登录二维码",
+    installUrl:"https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md",
+    installCmd:"",
+    installLinkText:"官方安装文档"
+  },
+  bili:{
+    key:"bili", name:"B站", cli:"bit",
+    status:"/api/bili/status",
+    begin:"/api/bili/login/begin",
+    complete:"/api/bili/login/complete",
+    logout:"/api/bili/logout",
+    install:"/api/bili/install",
+    installProgress:"/api/bili/install/progress",
+    scanHint:"请用哔哩哔哩 App 扫一扫扫描下方二维码完成登录",
+    qrAlt:"B站登录二维码",
+    installUrl:"https://github.com/qwerprog/bili-tools/releases/latest",
+    installCmd:"winget install QwerProg.bili-tools",
+    installLinkText:"bili-tools Releases"
+  }
+};
+const CLI_INCOMPATIBLE_TEXT="CLI 大版本不兼容，请等待软件更新或安装 1.x 版本；手动粘贴链接导入不受影响";
+const accountLogin={platform:"",seq:0,timer:null,countdown:null,expiresAt:0,retryAfter:2,state:"idle",mode:"login"};
+const accountAutoTried={douyin:false,bili:false};
+const accountInstallOpen={douyin:false,bili:false};
+/* 受控副本一键安装：每平台独立状态机，轮询串行且带代次守卫 */
+const accountInstall={
+  douyin:{state:"idle",version:"",downloaded:0,total:null,error:"",seq:0,timer:null,busy:false},
+  bili:{state:"idle",version:"",downloaded:0,total:null,error:"",seq:0,timer:null,busy:false}
+};
+const CLI_SUPPORTED_FALLBACK={douyin:"1.0.12",bili:"1.0.4"};
+let accountFlowSeq=0, accountConfirmResolve=null;
+let biliStatus=null, biliStatusTask=null;
+let cliUpdates=null, cliUpdatesLoaded=false, cliUpdatesTask=null;
 
 function douyinItemKey(item){ return String(item&&(item.item_id||item.url)||""); }
 function douyinItemUrl(item){ return String(item&&item.url||"").trim(); }
@@ -4212,9 +4408,37 @@ function douyinShowLogin(show){
   const button=$("#douyinLogin");
   if(button)button.hidden=!show;
 }
+function shortAccountId(value){
+  const text=String(value===undefined||value===null?"":value).trim();
+  if(!text)return "";
+  return text.length>12?`${text.slice(0,8)}…${text.slice(-4)}`:text;
+}
+function douyinDisplayAccount(status){
+  if(!status)return "";
+  const display=String(status.display_account||"").trim();
+  if(display)return display;
+  const raw=status.account_id!==undefined&&status.account_id!==null
+    ?status.account_id
+    :(status.open_id!==undefined&&status.open_id!==null?status.open_id:"");
+  return raw?`已授权账号（OpenID ${shortAccountId(raw)}）`:"";
+}
+function douyinShowAccount(show,status){
+  const bar=$("#douyinAccountBar");
+  if(bar)bar.hidden=!show;
+  const label=$("#douyinAccountId");
+  if(!label)return;
+  const raw=status&&status.account_id!==undefined&&status.account_id!==null
+    ?String(status.account_id)
+    :(status&&status.open_id!==undefined&&status.open_id!==null?String(status.open_id):"");
+  label.textContent=show
+    ?(douyinDisplayAccount(status)||(raw?"已授权账号（OpenID …）":"已登录，可在设置页查看账号"))
+    :"";
+  label.title=show&&raw?`OpenID ${raw}`:"";
+}
 function douyinReadyText(){
   const version=douyinStatus&&douyinStatus.cli_version?`（v${douyinStatus.cli_version}）`:"";
-  return `抖音官方 CLI 已就绪${version}。选择“我的作品”或“我的收藏”，勾选后批量导入或点击条目右侧“导入”。`;
+  const account=douyinDisplayAccount(douyinStatus);
+  return `抖音官方 CLI 已就绪${version}${account?` · ${account}`:""}。选择“我的作品”或“我的收藏”，勾选后批量导入或点击条目右侧“导入”。`;
 }
 function douyinCreatedAt(value){
   const n=Number(value);
@@ -4236,41 +4460,69 @@ async function loadDouyinStatus(force=false){
     statusEl.textContent="正在检查抖音官方 CLI…";
     douyinShowActions(false);
     douyinShowLogin(false);
-    let r;
+    douyinShowAccount(false);
+    let r=null, failure="";
     try{ r=await api("/api/douyin/official/status"); }
-    catch(e){
-      douyinStatus=null;
-      statusEl.className="douyin-status error";
-      statusEl.textContent=`无法读取抖音官方 CLI 状态：${e.message}。仍可直接粘贴作品链接导入。`;
-      return null;
+    catch(e){ failure=String(e&&e.message||"未知错误"); }
+    if(!r){
+      if(/大版本不兼容/.test(failure)){
+        douyinStatus={installed:false,logged_in:false,compatible:false,detail:failure};
+        statusEl.className="douyin-status error";
+        statusEl.textContent=failure;
+      }else{
+        douyinStatus=null;
+        statusEl.className="douyin-status error";
+        statusEl.textContent=`无法读取抖音官方 CLI 状态：${failure}。仍可直接粘贴作品链接导入。`;
+      }
+      renderAccountRow("douyin");
+      return douyinStatus;
     }
-    douyinStatus=r||null;
-    const hint=String(r&&r.hint||"").trim();
-    if(!r||!r.installed){
+    douyinStatus=r;
+    const hint=String(r.hint||"").trim();
+    if(r.checking){
+      statusEl.className="douyin-status";
+      statusEl.textContent="正在检查抖音官方 CLI…";
+      douyinShowActions(false);
+      douyinShowLogin(false);
+      douyinShowAccount(false);
+      renderAccountRow("douyin");
+      return douyinStatus;
+    }
+    if(r.compatible===false){
+      statusEl.className="douyin-status error";
+      statusEl.textContent=String(r.detail||"").trim()||CLI_INCOMPATIBLE_TEXT;
+      renderAccountRow("douyin");
+      return douyinStatus;
+    }
+    if(!r.installed){
       statusEl.textContent=hint||
         "未检测到抖音官方 CLI。请先安装 douyin-open-cli，安装后在终端运行 douyin-open-cli auth login 扫码授权。";
+      renderAccountRow("douyin");
       return douyinStatus;
     }
     if(!r.logged_in){
       statusEl.textContent=hint||"抖音官方 CLI 尚未登录。展开本卡片即可扫码登录。";
       douyinShowLogin(true);
+      renderAccountRow("douyin");
       return douyinStatus;
     }
     statusEl.className="douyin-status ready";
     statusEl.textContent=douyinReadyText();
     douyinShowActions(true);
+    douyinShowAccount(true,r);
+    renderAccountRow("douyin");
     return douyinStatus;
   })();
   try{ return await douyinStatusTask; }
   finally{ douyinStatusTask=null; }
 }
-/* 扫码登录：begin 取二维码，complete 串行轮询（绝不并发），expired 交给用户重新取码 */
-function douyinRetrySeconds(value){
+/* 统一扫码登录：begin 取二维码，complete 串行轮询（绝不并发），expired 交给用户重新取码 */
+function accountRetrySeconds(value){
   const n=Number(value);
   if(!Number.isFinite(n)||n<2)return 2;
   return Math.min(Math.round(n),600);
 }
-function douyinExpiresAt(value){
+function accountExpiresAt(value){
   if(value===null||value===undefined||value==="")return 0;
   const text=String(value).trim();
   if(/^\d+(\.\d+)?$/.test(text)){
@@ -4281,187 +4533,668 @@ function douyinExpiresAt(value){
   const ms=Date.parse(text);
   return Number.isFinite(ms)?ms:0;
 }
-function douyinLoginClearTimers(){
-  const st=douyinLogin;
+function accountLoginClearTimers(){
+  const st=accountLogin;
   if(st.timer){clearTimeout(st.timer);st.timer=null;}
   if(st.countdown){clearInterval(st.countdown);st.countdown=null;}
 }
-function douyinLoginSetError(text){
-  const box=$("#douyinLoginError");
+function accountLoginSetError(text){
+  const box=$("#accountLoginError");
   if(!box)return;
   box.textContent=text||"";
   box.hidden=!text;
 }
-function douyinLoginShowRetry(show){
-  const button=$("#douyinLoginRetry");
+function accountLoginShowRetry(show){
+  const button=$("#accountLoginRetry");
   if(button)button.hidden=!show;
 }
-function douyinLoginOpen(){
-  const dialog=$("#douyinLoginDialog");
+function accountLoginOpen(platform){
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!p)return;
+  const title=$("#accountLoginTitle");
+  if(title)title.textContent=`扫码登录${p.name}`;
+  const hint=$("#accountLoginHint");
+  if(hint)hint.textContent=p.scanHint;
+  const img=$("#accountQrImage");
+  if(img)img.alt=p.qrAlt;
+  const dialog=$("#accountLoginDialog");
   if(dialog&&!dialog.open)dialog.showModal();
 }
-function douyinLoginUpdateCountdown(){
-  const box=$("#douyinLoginCountdown");
+function accountLoginUpdateCountdown(){
+  const box=$("#accountLoginCountdown");
   if(!box)return;
-  const st=douyinLogin;
+  const st=accountLogin;
   if(st.state==="expired"){
-    box.className="douyin-login-countdown expired";
+    box.className="account-login-countdown expired";
     box.textContent="二维码已过期，请重新获取。";
     return;
   }
   if(!st.expiresAt){
-    box.className="douyin-login-countdown";
+    box.className="account-login-countdown";
     box.textContent="请尽快扫码，二维码有时效限制。";
     return;
   }
   const remain=Math.max(0,Math.ceil((st.expiresAt-Date.now())/1000));
-  box.className=`douyin-login-countdown${remain>0?"":" expired"}`;
+  box.className=`account-login-countdown${remain>0?"":" expired"}`;
   box.textContent=remain>0?`二维码有效期剩余 ${remain} 秒`:"二维码已过期，正在确认登录状态…";
   if(remain<=0&&st.countdown){clearInterval(st.countdown);st.countdown=null;}
 }
-function douyinLoginStartCountdown(){
-  const st=douyinLogin;
+function accountLoginStartCountdown(){
+  const st=accountLogin;
   if(st.countdown){clearInterval(st.countdown);st.countdown=null;}
-  douyinLoginUpdateCountdown();
-  if(st.expiresAt)st.countdown=setInterval(douyinLoginUpdateCountdown,1000);
+  accountLoginUpdateCountdown();
+  if(st.expiresAt)st.countdown=setInterval(accountLoginUpdateCountdown,1000);
 }
-function douyinLoginSchedule(seq,ms){
-  const st=douyinLogin;
+function accountLoginSchedule(seq,ms){
+  const st=accountLogin;
   if(seq!==st.seq)return;
   if(st.timer){clearTimeout(st.timer);st.timer=null;}
   const delay=Math.max(2000,Math.round(Number(ms)||0));
-  st.timer=setTimeout(()=>{ st.timer=null; douyinLoginPoll(seq); },delay);
+  st.timer=setTimeout(()=>{ st.timer=null; accountLoginPoll(seq); },delay);
 }
-function douyinLoginStop(){
-  const st=douyinLogin;
+function accountLoginStop(){
+  const st=accountLogin;
   const wasPending=st.state==="pending";
   st.seq++;
   st.state="idle";
-  douyinLoginClearTimers();
-  const dialog=$("#douyinLoginDialog");
+  accountLoginClearTimers();
+  const dialog=$("#accountLoginDialog");
   if(dialog&&dialog.open)dialog.close();
   return wasPending;
 }
-function douyinLoginCancel(){
-  const wasPending=douyinLoginStop();
-  const statusEl=$("#douyinStatus");
-  if(wasPending&&statusEl){
-    statusEl.className="douyin-status";
-    statusEl.textContent="已取消扫码登录。再次打开卡片或点击“扫码登录”即可重新获取二维码。";
+function accountLoginCancel(){
+  const platform=accountLogin.platform;
+  const wasPending=accountLoginStop();
+  if(platform==="douyin"){
+    const statusEl=$("#douyinStatus");
+    if(wasPending&&statusEl){
+      statusEl.className="douyin-status";
+      statusEl.textContent="已取消扫码登录。再次打开卡片或点击“扫码登录”即可重新获取二维码。";
+    }
+    douyinShowLogin(!!(douyinStatus&&douyinStatus.installed&&!douyinStatus.logged_in));
   }
-  douyinShowLogin(!!(douyinStatus&&douyinStatus.installed&&!douyinStatus.logged_in));
 }
-function douyinLoginHandleDialogClose(){
-  if(douyinLogin.state==="pending")douyinLoginCancel();
+function accountLoginHandleDialogClose(){
+  if(accountLogin.state==="pending")accountLoginCancel();
 }
-async function douyinLoginSuccess(seq){
-  const st=douyinLogin;
+async function accountLoginSuccess(seq){
+  const st=accountLogin;
   if(seq!==undefined&&seq!==null&&seq!==st.seq)return;
+  const platform=st.platform||"douyin";
   st.seq++;
   st.state="logged_in";
-  douyinLoginClearTimers();
-  douyinLoginSetError("");
-  douyinLoginShowRetry(false);
-  const dialog=$("#douyinLoginDialog");
+  accountLoginClearTimers();
+  accountLoginSetError("");
+  accountLoginShowRetry(false);
+  const dialog=$("#accountLoginDialog");
   if(dialog&&dialog.open)dialog.close();
-  douyinStatus=Object.assign({},douyinStatus||{},{installed:true,logged_in:true});
-  const statusEl=$("#douyinStatus");
-  if(statusEl){ statusEl.className="douyin-status ready"; statusEl.textContent=douyinReadyText(); }
-  douyinShowLogin(false);
-  douyinShowActions(true);
-  douyinSetTab(douyinSource);
-  await loadDouyinWorks(douyinSource);
+  accountAutoTried[platform]=true;
+  if(platform==="douyin"){
+    douyinInvalidateCache();
+    douyinStatus=Object.assign({},douyinStatus||{},
+      {installed:true,logged_in:true,account_id:null,display_account:null});
+    const statusEl=$("#douyinStatus");
+    if(statusEl){ statusEl.className="douyin-status ready"; statusEl.textContent=douyinReadyText(); }
+    douyinShowLogin(false);
+    douyinShowActions(true);
+    douyinShowAccount(true,douyinStatus);
+    douyinSetTab(douyinSource);
+    renderAccountRow("douyin");
+    await douyinLoadInitial();
+    await loadDouyinStatus(true);
+  }else{
+    biliStatus=Object.assign({},biliStatus||{},{installed:true,logged_in:true});
+    biliInvalidateCache();
+    biliRenderCard();
+    renderAccountRow("bili");
+    await biliLoadInitial();
+    await loadBiliStatus(true);
+  }
 }
-function douyinLoginExpired(detail){
-  const st=douyinLogin;
+function accountLoginExpired(detail){
+  const st=accountLogin;
   st.seq++;
   st.state="expired";
-  douyinLoginClearTimers();
-  const qr=$("#douyinQrBox");
+  accountLoginClearTimers();
+  const qr=$("#accountQrBox");
   if(qr)qr.classList.add("expired");
-  douyinLoginSetError(String(detail||"").trim()||"二维码已过期，请点击“重新获取二维码”。");
-  douyinLoginShowRetry(true);
-  douyinLoginUpdateCountdown();
-  const statusEl=$("#douyinStatus");
-  if(statusEl){ statusEl.className="douyin-status error"; statusEl.textContent="抖音扫码登录已过期，请重新获取二维码。"; }
-  douyinShowLogin(true);
-  douyinLoginOpen();
+  accountLoginSetError(String(detail||"").trim()||"二维码已过期，请点击“重新获取二维码”。");
+  accountLoginShowRetry(true);
+  accountLoginUpdateCountdown();
+  if(st.platform==="douyin"){
+    const statusEl=$("#douyinStatus");
+    if(statusEl){ statusEl.className="douyin-status error"; statusEl.textContent="抖音扫码登录已过期，请重新获取二维码。"; }
+    douyinShowLogin(true);
+  }
+  accountLoginOpen(st.platform);
 }
-function douyinLoginFail(message){
-  const st=douyinLogin;
+function accountLoginFail(message){
+  const st=accountLogin;
   st.seq++;
   st.state="error";
-  douyinLoginClearTimers();
+  accountLoginClearTimers();
   const text=String(message||"").trim()||"扫码登录失败，请重试。";
-  douyinLoginSetError(text);
-  douyinLoginShowRetry(true);
-  const statusEl=$("#douyinStatus");
-  if(statusEl){ statusEl.className="douyin-status error"; statusEl.textContent=`抖音扫码登录失败：${text}`; }
-  douyinShowLogin(true);
-  douyinLoginOpen();
+  accountLoginSetError(text);
+  accountLoginShowRetry(true);
+  if(st.platform==="douyin"){
+    const statusEl=$("#douyinStatus");
+    if(statusEl){ statusEl.className="douyin-status error"; statusEl.textContent=`抖音扫码登录失败：${text}`; }
+    douyinShowLogin(true);
+  }
+  accountLoginOpen(st.platform);
 }
-async function douyinLoginBegin(){
-  const st=douyinLogin;
+async function accountLoginBegin(platform,opts={}){
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!p)return;
+  const st=accountLogin;
   const seq=++st.seq;
+  st.platform=platform;
+  st.mode=opts.mode||"login";
   st.state="pending";
   st.expiresAt=0;
   st.retryAfter=2;
-  douyinLoginClearTimers();
-  douyinLoginSetError("");
-  douyinLoginShowRetry(false);
-  const qr=$("#douyinQrBox");
+  accountLoginClearTimers();
+  accountLoginSetError("");
+  accountLoginShowRetry(false);
+  const qr=$("#accountQrBox");
   if(qr)qr.classList.remove("expired");
-  const statusEl=$("#douyinStatus");
-  if(statusEl){ statusEl.className="douyin-status"; statusEl.textContent="正在获取扫码登录二维码…"; }
-  douyinShowActions(false);
-  douyinShowLogin(false);
+  if(platform==="douyin"){
+    const statusEl=$("#douyinStatus");
+    if(statusEl){ statusEl.className="douyin-status"; statusEl.textContent="正在获取扫码登录二维码…"; }
+    douyinShowActions(false);
+    douyinShowLogin(false);
+    douyinShowAccount(false);
+  }
   let r=null, failure="";
-  try{ r=await api("/api/douyin/official/login/begin",{method:"POST"}); }
+  try{ r=await api(p.begin,{method:"POST"}); }
   catch(e){ failure=String(e&&e.message||"未知错误"); }
   if(seq!==st.seq)return;
   if(failure){
-    douyinLoginFail(`获取登录二维码失败：${failure}`);
+    accountLoginFail(`获取登录二维码失败：${failure}`);
     return;
   }
   const state=String(r&&r.state||"");
   if(state==="logged_in"){
-    await douyinLoginSuccess(seq);
+    await accountLoginSuccess(seq);
     return;
   }
   const dataUrl=String(r&&r.qr_data_url||"").replace(/\s+/g,"");
   if(state!=="pending"||!dataUrl.startsWith("data:image/")){
-    douyinLoginFail("登录接口未返回可用的二维码，请重试。");
+    accountLoginFail("登录接口未返回可用的二维码，请重试。");
     return;
   }
-  st.retryAfter=douyinRetrySeconds(r&&r.retry_after_seconds);
-  st.expiresAt=douyinExpiresAt(r&&r.expires_at);
-  const img=$("#douyinQrImage");
+  st.retryAfter=accountRetrySeconds(r&&r.retry_after_seconds);
+  st.expiresAt=accountExpiresAt(r&&r.expires_at);
+  const img=$("#accountQrImage");
   if(img)img.src=dataUrl;
-  douyinLoginStartCountdown();
-  douyinLoginOpen();
-  if(statusEl){ statusEl.textContent="等待扫码登录…请用抖音扫一扫扫描弹出的二维码。"; }
-  douyinLoginSchedule(seq,st.retryAfter*1000);
+  accountLoginStartCountdown();
+  accountLoginOpen(platform);
+  if(platform==="douyin"){
+    const statusEl=$("#douyinStatus");
+    if(statusEl){ statusEl.textContent="等待扫码登录…请用抖音扫一扫扫描弹出的二维码。"; }
+  }
+  accountLoginSchedule(seq,st.retryAfter*1000);
 }
-async function douyinLoginPoll(seq){
-  const st=douyinLogin;
+async function accountLoginPoll(seq){
+  const st=accountLogin;
   if(seq!==st.seq)return;
+  const p=ACCOUNT_PLATFORMS[st.platform];
+  if(!p)return;
   let r=null, failure="";
-  try{ r=await api("/api/douyin/official/login/complete"); }
+  try{ r=await api(p.complete); }
   catch(e){ failure=String(e&&e.message||"未知错误"); }
   if(seq!==st.seq)return;
-  if(failure){ douyinLoginFail(`登录状态检查失败：${failure}`); return; }
+  if(failure){ accountLoginFail(`登录状态检查失败：${failure}`); return; }
   const state=String(r&&r.state||"pending");
   const detail=String(r&&r.detail||"").trim();
-  if(state==="logged_in"){ await douyinLoginSuccess(seq); return; }
+  if(state==="logged_in"){ await accountLoginSuccess(seq); return; }
   if(state==="pending"){
-    st.retryAfter=douyinRetrySeconds(r&&r.retry_after_seconds);
-    douyinLoginSchedule(seq,st.retryAfter*1000);
+    st.retryAfter=accountRetrySeconds(r&&r.retry_after_seconds);
+    accountLoginSchedule(seq,st.retryAfter*1000);
     return;
   }
-  if(state==="expired"){ douyinLoginExpired(detail); return; }
-  douyinLoginFail(detail||"扫码登录失败，请重新获取二维码。");
+  if(state==="expired"){ accountLoginExpired(detail); return; }
+  accountLoginFail(detail||"扫码登录失败，请重新获取二维码。");
 }
-/* 作品/收藏双 tab：每页 10 条，按 next_max_time 游标追加 */
+/* ---- 平台账号状态 / 版本提醒 / 切换与退出（前端统一流程） ---- */
+function accountUpdatesFor(platform){
+  const row=cliUpdates&&cliUpdates[platform];
+  return row&&typeof row==="object"?row:{};
+}
+/* ---- 受控副本一键安装：仅操作 %LOCALAPPDATA%\\AIVideoStudio\\external-cli\\* ---- */
+function accountInstallSupported(platform){
+  const updates=accountUpdatesFor(platform);
+  const raw=String(updates.supported_version||CLI_SUPPORTED_FALLBACK[platform]||"")
+    .trim().replace(/^v/i,"");
+  return raw;
+}
+function accountInstallManagedKnown(updates){
+  return !!updates&&Object.prototype.hasOwnProperty.call(updates,"managed_version");
+}
+function accountInstallManaged(updates){
+  if(!accountInstallManagedKnown(updates))return undefined;
+  const raw=updates.managed_version;
+  return raw===null||raw===undefined||raw===""?null:String(raw).replace(/^v/i,"");
+}
+function accountInstallNeeded(platform,installed,updates){
+  if(!installed)return true;
+  if(!accountInstallManagedKnown(updates))return false;
+  const managed=accountInstallManaged(updates);
+  if(managed===null)return true;
+  const supported=accountInstallSupported(platform);
+  return !!(supported&&managed!==supported);
+}
+function accountInstallLabel(installed,updates,st){
+  if(st&&st.state==="error")return "重试安装";
+  if(!installed)return "一键安装";
+  const managed=accountInstallManaged(updates);
+  if(managed===null||managed===undefined)return "一键切换到支持版本";
+  return "一键安装";
+}
+function accountInstallBytes(value){
+  const n=Number(value);
+  if(!Number.isFinite(n)||n<0)return "";
+  if(n>=1024*1024)return `${(n/1024/1024).toFixed(1)} MB`;
+  if(n>=1024)return `${(n/1024).toFixed(0)} KB`;
+  return `${Math.round(n)} B`;
+}
+function accountInstallProgressText(platform,st){
+  if(st.state==="idle"&&accountUpdatesFor(platform).install_in_progress)
+    return "安装进行中…";
+  if(st.state==="done")return `安装完成，已切换到 v${st.version||accountInstallSupported(platform)}`;
+  if(st.state==="error")return `安装失败：${st.error||"请重试"}`;
+  if(st.state==="installing")return `正在校验并安装 v${st.version||accountInstallSupported(platform)}…`;
+  const version=st.version||accountInstallSupported(platform);
+  const downloaded=accountInstallBytes(st.downloaded);
+  if(st.total){
+    return `正在下载 v${version}… ${downloaded} / ${accountInstallBytes(st.total)}`;
+  }
+  return `正在下载 v${version}…${downloaded?` 已下载 ${downloaded}`:""}`;
+}
+function renderAccountInstallStatus(platform,installed,updates){
+  const st=accountInstall[platform];
+  const supported=accountInstallSupported(platform);
+  const managed=accountInstallManaged(updates);
+  const known=accountInstallManagedKnown(updates);
+  const installInProgress=!!(updates&&updates.install_in_progress);
+  const busy=!!st.busy||st.state==="downloading"||st.state==="installing"||installInProgress;
+  const needed=installed===false||(!installInProgress&&accountInstallNeeded(platform,installed,updates));
+  const note=$(`#accountInstallNote-${platform}`);
+  if(note){
+    const show=needed&&!busy&&st.state!=="done";
+    note.hidden=!show;
+    if(show){
+      const version=supported?`${supported}`:"受支持版本";
+      if(installed&&known&&managed===null&&updates&&updates.version){
+        note.textContent=`安装本软件支持版本 ${version}（当前外部安装 v${String(updates.version).replace(/^v/i,"")}，可一键切换）`;
+      }else{
+        note.textContent=`安装本软件支持版本 ${version}`;
+      }
+    }
+  }
+  const box=$(`#accountInstallProgress-${platform}`);
+  const bar=$(`#accountInstallBar-${platform}`);
+  const text=$(`#accountInstallText-${platform}`);
+  if(text){
+    text.textContent=accountInstallProgressText(platform,st);
+    text.className=`account-install-progress-text${st.state==="error"?" error":""}`;
+  }
+  if(bar){
+    let percent=0;
+    if(st.state==="installing"||st.state==="done")percent=100;
+    else if(st.total)percent=Math.max(0,Math.min(100,Math.round(st.downloaded/st.total*100)));
+    bar.style.width=`${percent}%`;
+  }
+  if(box){
+    if(st.state==="error"){
+      box.hidden=false;
+    }else if(busy){
+      box.hidden=false;
+    }else{
+      box.hidden=true;
+    }
+  }
+}
+function accountInstallPoll(platform,seq){
+  const st=accountInstall[platform];
+  if(!st||seq!==st.seq)return;
+  if(st.timer){clearTimeout(st.timer);st.timer=null;}
+  st.timer=setTimeout(()=>{ st.timer=null; accountInstallTick(platform,seq); },500);
+}
+async function accountInstallRefresh(platform,seq){
+  const st=accountInstall[platform];
+  if(platform==="douyin")douyinInvalidateCache();
+  else biliInvalidateCache();
+  await loadCliUpdates(true);
+  if(seq!==st.seq)return;
+  if(platform==="douyin")await loadDouyinStatus(true);
+  else await loadBiliStatus(true);
+  if(seq!==st.seq)return;
+  renderAccountRow(platform);
+  toast(`${ACCOUNT_PLATFORMS[platform].name} CLI 已切换到支持版本 v${st.version||accountInstallSupported(platform)}`,"ok");
+}
+async function accountInstallTick(platform,seq){
+  const p=ACCOUNT_PLATFORMS[platform];
+  const st=accountInstall[platform];
+  if(!p||seq!==st.seq)return;
+  let r=null,failure="";
+  try{ r=await api(p.installProgress); }
+  catch(e){ failure=String(e&&e.message||"未知错误"); }
+  if(seq!==st.seq)return;
+  if(failure){
+    st.busy=false; st.state="error"; st.error=failure;
+    renderAccountRow(platform);
+    toast(`安装${p.name} CLI 失败：${failure}`,"warn");
+    return;
+  }
+  if(r&&r.version)st.version=String(r.version).replace(/^v/i,"");
+  const downloaded=Number(r&&r.downloaded_bytes);
+  if(Number.isFinite(downloaded)&&downloaded>=0)st.downloaded=downloaded;
+  const total=r&&r.total_bytes;
+  st.total=(total===null||total===undefined||!Number.isFinite(Number(total)))?null:Number(total);
+  const state=String(r&&r.state||"idle");
+  if(state==="done"){
+    st.busy=false; st.state="done"; st.error="";
+    renderAccountRow(platform);
+    await accountInstallRefresh(platform,seq);
+    return;
+  }
+  if(state==="error"){
+    st.busy=false; st.state="error"; st.error=String(r&&r.error||"安装失败，请重试");
+    renderAccountRow(platform);
+    toast(`安装${p.name} CLI 失败：${st.error}`,"warn");
+    return;
+  }
+  st.state=state==="installing"?"installing":"downloading";
+  renderAccountRow(platform);
+  accountInstallPoll(platform,seq);
+}
+async function accountInstallStart(platform){
+  const p=ACCOUNT_PLATFORMS[platform];
+  const st=accountInstall[platform];
+  if(!p||!st||st.busy)return;
+  const seq=++st.seq;
+  st.busy=true; st.state="downloading"; st.error=""; st.downloaded=0; st.total=null;
+  // 安装会替换 CLI 可执行文件：先作废发现缓存与在途作业，避免旧副本/旧结果串入新版本。
+  if(platform==="douyin")douyinInvalidateCache();
+  else biliInvalidateCache();
+  renderAccountRow(platform);
+  let r=null,failure="",status=0;
+  try{ r=await api(p.install,{method:"POST"}); }
+  catch(e){ failure=String(e&&e.message||"未知错误"); status=Number(e&&e.status)||0; }
+  if(seq!==st.seq)return;
+  if(failure&&status!==409){
+    st.busy=false; st.state="error"; st.error=failure;
+    renderAccountRow(platform);
+    toast(`安装${p.name} CLI 失败：${failure}`,"warn");
+    return;
+  }
+  if(r&&r.version)st.version=String(r.version).replace(/^v/i,"");
+  if(r&&r.state==="installed"){
+    st.busy=false; st.state="done"; st.error="";
+    renderAccountRow(platform);
+    await accountInstallRefresh(platform,seq);
+    return;
+  }
+  st.state="downloading";
+  renderAccountRow(platform);
+  accountInstallPoll(platform,seq);
+}
+function accountInstallStopAll(){
+  Object.keys(accountInstall).forEach(platform=>{
+    const st=accountInstall[platform];
+    st.seq++;
+    if(st.timer){clearTimeout(st.timer);st.timer=null;}
+    st.busy=false;
+    if(st.state==="downloading"||st.state==="installing")st.state="idle";
+  });
+}
+/* 应用启动时的自动更新或另一标签页触发的安装：接管进度轮询而非重复 POST */
+function accountInstallAdopt(){
+  Object.keys(accountInstall).forEach(platform=>{
+    const row=cliUpdates&&cliUpdates[platform];
+    const st=accountInstall[platform];
+    if(!row||row.install_in_progress!==true)return;
+    if(st.state!=="idle"||st.busy)return;
+    const seq=++st.seq;
+    accountInstallPoll(platform,seq);
+  });
+}
+function renderAccountInstall(platform){
+  const box=$(`#accountInstall-${platform}`);
+  if(!box)return;
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!accountInstallOpen[platform]){
+    box.hidden=true;
+    box.innerHTML="";
+    return;
+  }
+  const updates=accountUpdatesFor(platform);
+  const url=String(updates.install_url||p.installUrl);
+  const link=`<p>安装方式：<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(p.installLinkText)}</a></p>`;
+  const cmd=p.installCmd
+    ?`<p>或运行：<code>${esc(p.installCmd)}</code></p>`
+    :`<p>该 CLI 暂无 winget 包，请按官方文档下载 Windows 版本（默认安装到 %LOCALAPPDATA%\\douyin-open-cli\\bin），安装后重新打开本页。</p>`;
+  box.hidden=false;
+  box.innerHTML=link+cmd;
+}
+function renderAccountRow(platform){
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!p)return;
+  const status=platform==="douyin"?douyinStatus:biliStatus;
+  const updates=accountUpdatesFor(platform);
+  const installed=status?!!status.installed:updates.installed===true;
+  const loggedIn=!!(status&&status.logged_in);
+  const compatible=status&&status.compatible===false?false:updates.compatible!==false;
+  const version=(status&&status.cli_version)||updates.version||"";
+  const rawAccount=status&&status.account_id!==undefined&&status.account_id!==null
+    ?status.account_id
+    :(status&&status.uid!==undefined&&status.uid!==null?status.uid:status&&status.open_id);
+  const accountId=rawAccount!==undefined&&rawAccount!==null?String(rawAccount):"";
+  const displayAccount=status&&String(status.display_account||"").trim();
+  const accountLabel=platform==="douyin"
+    ?(displayAccount||(accountId?`已授权账号（OpenID ${shortAccountId(accountId)}）`:""))
+    :(displayAccount||(accountId?`UID ${shortAccountId(accountId)}`:""));
+  const latest=String(updates.latest||"");
+  const updateAvailable=!!((updates.update_available||(status&&status.update_available))&&latest);
+  const badge=$(`#accountBadge-${platform}`);
+  if(badge){
+    if(!compatible){ badge.textContent="版本不兼容"; badge.className="account-badge err"; }
+    else if(status&&status.checking){ badge.textContent="检测中…"; badge.className="account-badge"; }
+    else if(!status&&cliUpdates===null){ badge.textContent="检测中…"; badge.className="account-badge"; }
+    else if(!installed){ badge.textContent="未安装"; badge.className="account-badge warn"; }
+    else if(loggedIn){ badge.textContent="已登录"; badge.className="account-badge ok"; }
+    else { badge.textContent="未登录"; badge.className="account-badge warn"; }
+  }
+  const update=$(`#accountUpdate-${platform}`);
+  if(update){
+    update.hidden=!updateAvailable;
+    update.textContent=updateAvailable?`新版 ${latest} 可用`:"";
+    update.className="account-update";
+  }
+  const incompat=$(`#accountIncompat-${platform}`);
+  if(incompat){
+    incompat.hidden=compatible;
+    incompat.textContent=compatible?"":
+      ((status&&status.compatible===false&&status.detail)||CLI_INCOMPATIBLE_TEXT);
+  }
+  const meta=$(`#accountMeta-${platform}`);
+  if(meta){
+    const parts=[];
+    parts.push(installed?(version?`版本 v${version}`:"版本未知"):`未安装 · 需要 ${p.cli}`);
+    if(loggedIn)parts.push(accountLabel||"账号已登录");
+    if(status&&status.error&&status.detail)parts.push(status.detail);
+    meta.textContent=parts.join(" · ");
+    meta.title=loggedIn&&accountId
+      ?(platform==="douyin"?`OpenID ${accountId}`:`UID ${accountId}`)
+      :"";
+  }
+  const box=$(`#accountActions-${platform}`);
+  if(box){
+    const active=document.activeElement;
+    const activeAction=active&&box.contains(active)&&active.dataset
+      ?String(active.dataset.accountAction||""):"";
+    const st=accountInstall[platform];
+    const installBusy=!!st.busy||st.state==="downloading"||st.state==="installing"||
+      (updates&&updates.install_in_progress===true);
+    const installNeeded=compatible&&st.state!=="done"&&
+      accountInstallNeeded(platform,installed,updates);
+    const installLabel=accountInstallLabel(installed,updates,st);
+    const actions=[];
+    if(compatible&&!(status&&status.checking)){
+      if(installNeeded)actions.push(["cli_install",installLabel]);
+      if(!installed)actions.push(["install","安装指引"]);
+      else if(!loggedIn)actions.push(["login","登录"]);
+      else { actions.push(["switch","切换账号"]); actions.push(["logout","退出"]); }
+    }
+    box.innerHTML=actions.map(([action,label])=>{
+      const primary=action==="login"||action==="cli_install";
+      const disabled=action==="cli_install"&&installBusy;
+      return `<button class="btn ${primary?"":"ghost"}" type="button" data-account-action="${action}"${disabled?" disabled":""}>${esc(label)}</button>`;
+    }).join("");
+    box.querySelectorAll("button[data-account-action]").forEach(btn=>{
+      btn.onclick=(ev)=>{
+        // 安装/登录会立刻重建这一行按钮：先阻止冒泡，避免 document 外侧点击判定
+        // 拿着已脱离 DOM 的 target 把设置页关掉。
+        if(ev&&typeof ev.stopPropagation==="function")ev.stopPropagation();
+        try{ btn.focus({preventScroll:true}); }catch(e){}
+        accountAction(platform,btn.dataset.accountAction);
+      };
+    });
+    if(activeAction){
+      const next=box.querySelector(`button[data-account-action="${activeAction}"]`);
+      if(next&&typeof next.focus==="function"){
+        try{ next.focus({preventScroll:true}); }catch(e){ next.focus(); }
+      }
+    }
+  }
+  renderAccountInstallStatus(platform,installed,updates);
+  renderAccountInstall(platform);
+}
+function accountAction(platform,action){
+  if(action==="cli_install"){ return accountInstallStart(platform); }
+  if(action==="install"){ accountInstallOpen[platform]=!accountInstallOpen[platform]; renderAccountInstall(platform); return; }
+  if(action==="login"){ accountLoginBegin(platform); return; }
+  if(action==="switch"){ accountSwitch(platform); return; }
+  if(action==="logout"){ accountLogout(platform); }
+}
+function accountConfirmAnswer(ok){
+  const resolve=accountConfirmResolve;
+  accountConfirmResolve=null;
+  const dialog=$("#accountConfirmDialog");
+  if(dialog&&dialog.open)dialog.close();
+  if(resolve)resolve(!!ok);
+}
+function accountConfirmCancel(){
+  if(accountConfirmResolve)accountConfirmAnswer(false);
+}
+function accountConfirmOpen(title,message,okLabel){
+  const dialog=$("#accountConfirmDialog");
+  if(!dialog)return Promise.resolve(false);
+  if(accountConfirmResolve)accountConfirmAnswer(false);
+  const titleEl=$("#accountConfirmTitle"); if(titleEl)titleEl.textContent=title;
+  const messageEl=$("#accountConfirmMessage"); if(messageEl)messageEl.textContent=message;
+  const okEl=$("#accountConfirmOk"); if(okEl)okEl.textContent=okLabel||"确认";
+  if(!dialog.open)dialog.showModal();
+  return new Promise(resolve=>{ accountConfirmResolve=resolve; });
+}
+async function accountLogoutRequest(platform,opts={}){
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!p)return false;
+  try{
+    await api(p.logout,{method:"POST"});
+  }catch(e){
+    toast(`退出${p.name}账号失败：${e.message}`,"warn");
+    return false;
+  }
+  if(platform==="douyin"){
+    douyinStatus=Object.assign({},douyinStatus||{},
+      {logged_in:false,account_id:null,display_account:null});
+    douyinInvalidateCache();
+    douyinItems=[]; douyinSelected=new Set(); douyinWorksSeq++;
+    const list=$("#douyinList"); if(list)list.innerHTML="";
+    if(!opts.silent){
+      const statusEl=$("#douyinStatus");
+      if(statusEl){ statusEl.className="douyin-status"; statusEl.textContent="已退出抖音账号。再次登录请点击“扫码登录”。"; }
+    }
+    douyinShowActions(false);
+    douyinShowAccount(false);
+    douyinShowLogin(!!(douyinStatus&&douyinStatus.installed));
+    renderAccountRow("douyin");
+  }else{
+    biliStatus=Object.assign({},biliStatus||{},{logged_in:false,account_id:null,display_account:null});
+    biliInvalidateCache();
+    biliItems=[]; biliSelected=new Set(); biliWorksSeq++;
+    const list=$("#biliList"); if(list)list.innerHTML="";
+    biliRenderCard();
+    renderAccountRow("bili");
+  }
+  if(!opts.silent)toast(`已退出${p.name}账号`,"ok");
+  return true;
+}
+async function accountSwitch(platform){
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!p)return;
+  const flow=++accountFlowSeq;
+  accountLoginStop();
+  const ok=await accountConfirmOpen(`切换${p.name}账号`,
+    "退出将清除本机该平台登录态；确认后将重新扫码登录。","继续切换");
+  if(flow!==accountFlowSeq||!ok)return;
+  const loggedOut=await accountLogoutRequest(platform,{silent:true});
+  if(flow!==accountFlowSeq||!loggedOut)return;
+  await accountLoginBegin(platform,{mode:"switch"});
+}
+async function accountLogout(platform){
+  const p=ACCOUNT_PLATFORMS[platform];
+  if(!p)return;
+  const flow=++accountFlowSeq;
+  accountLoginStop();
+  const ok=await accountConfirmOpen(`退出${p.name}账号`,
+    "退出将清除本机该平台登录态。","退出登录");
+  if(flow!==accountFlowSeq||!ok)return;
+  await accountLogoutRequest(platform);
+}
+function accountCancelAll(){
+  accountFlowSeq++;
+  accountConfirmCancel();
+  accountLoginStop();
+}
+async function loadBiliStatus(force=false){
+  if(!force&&biliStatus)return biliStatus;
+  if(biliStatusTask)return biliStatusTask;
+  biliStatusTask=(async()=>{
+    try{
+      const r=await api("/api/bili/status");
+      biliStatus=r&&typeof r==="object"?r:{installed:false,logged_in:false};
+    }catch(e){
+      const detail=String(e&&e.message||"未知错误");
+      biliStatus={installed:false,logged_in:false,compatible:!/大版本不兼容/.test(detail),error:true,detail};
+    }
+    biliRenderCard();
+    renderAccountRow("bili");
+    return biliStatus;
+  })();
+  try{ return await biliStatusTask; }
+  finally{ biliStatusTask=null; }
+}
+async function loadCliUpdates(force=false){
+  if(!force&&cliUpdatesLoaded)return cliUpdates;
+  if(cliUpdatesTask)return cliUpdatesTask;
+  cliUpdatesTask=(async()=>{
+    try{
+      const r=await api("/api/system/cli-updates");
+      cliUpdates=r&&typeof r==="object"?r:null;
+      cliUpdatesLoaded=!!cliUpdates;
+    }catch(e){ cliUpdatesLoaded=false; }
+    accountInstallAdopt();
+    renderAccountRow("douyin");
+    renderAccountRow("bili");
+    return cliUpdates;
+  })();
+  try{ return await cliUpdatesTask; }
+  finally{ cliUpdatesTask=null; }
+}
+/* 作品/收藏双 tab：每页 30 条，按 next_max_time 游标追加 */
 function douyinEmptyRow(text,isError){
   return `<div class="douyin-empty${isError?" error":""}" role="status">${esc(text)}</div>`;
 }
@@ -4629,49 +5362,182 @@ async function douyinImportSelected(){
   }
   if(failCount)toast(`有 ${failCount} 条导入失败，可在列表中重试`,'warn');
 }
-async function loadDouyinWorks(source){
+function douyinFailureText(kind,e){
+  const message=String(e&&e.message||"未知错误");
+  const guide=/auth login|安装|扫码|登录/i.test(message)?"":"请重新展开本卡片扫码登录，或在终端运行 douyin-open-cli auth login。";
+  return `暂时无法读取${kind}：${message}${guide?`。${guide}`:""}`;
+}
+function douyinKind(source){ return source==="favorites"?"收藏":"作品"; }
+function douyinLoadingText(source,task,state){
+  const stage=cliJobStageText(state&&state.stage);
+  const prefix=stage?`${stage}，`:"";
+  return `正在读取${douyinKind(source)}…（${prefix}已用 ${cliJobElapsedSeconds(task,state)} 秒）`;
+}
+function douyinShowLoading(source,task,state){
+  if(source!==douyinSource)return;
   const list=$("#douyinList");
-  if(!list)return;
+  if(list&&!douyinItems.length)list.innerHTML=douyinEmptyRow(douyinLoadingText(source,task,state));
+}
+async function douyinFetchWorksSync(source,cursor=null){
+  let url=`/api/douyin/official/works?source=${source}&count=${DOUYIN_PAGE_SIZE}`;
+  if(cursor!==null&&cursor!==undefined)url+=`&max_time=${cursor}`;
+  return api(url);
+}
+async function douyinFetchWorks(source,cursor=null){
   const wanted=source==="favorites"?"favorites":"own";
-  const kind=wanted==="favorites"?"收藏":"作品";
-  const seq=++douyinWorksSeq;
-  douyinSetTab(wanted);
+  const key=`${wanted}:${cursor===null||cursor===undefined?"":cursor}`;
+  const running=douyinInflight.get(key);
+  if(running)return running;
+  const task=(async()=>{
+    const activeTask={startedAt:Date.now()};
+    douyinShowLoading(wanted,activeTask);
+    const result=await cliJobRun({
+      platform:"douyin",
+      action:"works",
+      source:wanted,
+      payload:Object.assign({count:DOUYIN_PAGE_SIZE},
+        cursor===null||cursor===undefined?{}:{max_time:cursor}),
+      onRunning:(state,runningTask)=>douyinShowLoading(wanted,runningTask,state),
+      fallback:()=>douyinFetchWorksSync(wanted,cursor)
+    });
+    if(!result)return null;
+    if(!result.ok)throw new Error(result.error||"读取失败");
+    return douyinCacheState(result.result);
+  })();
+  douyinInflight.set(key,task);
+  try{ return await task; }
+  finally{ if(douyinInflight.get(key)===task)douyinInflight.delete(key); }
+}
+function douyinCacheState(payload,error){
+  if(payload&&payload.nextMaxTime!==undefined){
+    return {
+      items:Array.isArray(payload.items)?payload.items:[],
+      nextMaxTime:payload.nextMaxTime,
+      hasMore:!!payload.hasMore&&payload.nextMaxTime!==null,
+      error:error||null,
+      at:Date.now(),
+      fromCache:!!payload.fromCache
+    };
+  }
+  const next=douyinCursor(payload);
+  return {
+    items:Array.isArray(payload&&payload.items)?payload.items:[],
+    nextMaxTime:next,
+    hasMore:!!(payload&&payload.has_more)&&next!==null,
+    error:error||null,
+    at:Date.now(),
+    fromCache:!!(payload&&payload.from_cache)
+  };
+}
+function douyinCacheFresh(state){
+  return !!(state&&state.at&&Date.now()-state.at<DOUYIN_CACHE_TTL_MS);
+}
+function douyinInvalidateCache(){
+  douyinCacheGen++;
+  douyinCache.own=null;
+  douyinCache.favorites=null;
+  douyinPrefetchTask=null;
+  douyinInflight.clear();
+  cliJobCancelPlatform("douyin");
+}
+function douyinResetList(source){
+  douyinSetTab(source);
+  douyinSource=source;
   douyinItems=[];
   douyinSelected=new Set();
   douyinNextMaxTime=null;
   douyinHasMore=false;
   douyinLoadingMore=false;
+  douyinSetProgress("");
   douyinUpdateSelectionUi();
   douyinSyncMore();
-  douyinSetProgress("");
-  list.innerHTML=douyinEmptyRow(`正在读取${kind}…`);
-  try{
-    const r=await api(`/api/douyin/official/works?source=${wanted}&count=10`);
-    if(seq!==douyinWorksSeq)return;
-    const items=Array.isArray(r&&r.items)?r.items:[];
-    douyinNextMaxTime=douyinCursor(r);
-    douyinHasMore=!!(r&&r.has_more)&&douyinNextMaxTime!==null;
-    if(!items.length){
-      list.innerHTML=douyinEmptyRow(wanted==="favorites"
-        ?"收藏列表为空，暂无可导入的作品。"
-        :"暂无作品，暂无可导入的内容。");
-      douyinSyncMore();
-      douyinUpdateSelectionUi();
-      return;
-    }
+}
+function douyinRenderCached(source){
+  const state=douyinCache[source];
+  if(!state)return false;
+  const list=$("#douyinList");
+  if(!list)return false;
+  const kind=douyinKind(source);
+  douyinResetList(source);
+  list.dataset.fromCache=state.fromCache?"1":"0";
+  douyinNextMaxTime=state.nextMaxTime;
+  douyinHasMore=state.hasMore;
+  if(state.error){
+    list.innerHTML=douyinEmptyRow(douyinFailureText(kind,state.error),true);
+  }else if(!state.items.length){
+    list.innerHTML=douyinEmptyRow(source==="favorites"
+      ?"收藏列表为空，暂无可导入的作品。"
+      :"暂无作品，暂无可导入的内容。");
+  }else{
     list.innerHTML="";
-    douyinAppendRows(items);
-    douyinSyncMore();
-    douyinUpdateSelectionUi();
+    douyinAppendRows(state.items);
+  }
+  douyinSyncMore();
+  douyinUpdateSelectionUi();
+  return true;
+}
+async function douyinPrefetchBoth(){
+  if(douyinPrefetchTask)return douyinPrefetchTask;
+  const gen=douyinCacheGen;
+  const seq=++douyinWorksSeq;
+  const task=(async()=>{
+    const sources=["own","favorites"];
+    const results=await Promise.allSettled(
+      sources.map(source=>douyinFetchWorks(source)));
+    if(gen!==douyinCacheGen||seq!==douyinWorksSeq)return;
+    results.forEach((result,index)=>{
+      const source=sources[index];
+      if(result.status!=="fulfilled") {
+        douyinCache[source]=douyinCacheState(null,result.reason);
+        return;
+      }
+      if(result.value===null)return;   // 任务切换/退出登录已取消，不写入半成品
+      douyinCache[source]=douyinCacheState(result.value);
+    });
+  })();
+  douyinPrefetchTask=task;
+  task.finally(()=>{ if(douyinPrefetchTask===task)douyinPrefetchTask=null; });
+  return task;
+}
+async function douyinLoadInitial(){
+  const list=$("#douyinList");
+  if(list&&!douyinCache[douyinSource])
+    list.innerHTML=douyinEmptyRow(douyinLoadingText(douyinSource,{startedAt:Date.now()}));
+  await douyinPrefetchBoth();
+  if(douyinCache[douyinSource])douyinRenderCached(douyinSource);
+}
+function douyinSelectSource(source){
+  const wanted=source==="favorites"?"favorites":"own";
+  const cached=douyinCache[wanted];
+  if(cached&&!cached.error&&douyinCacheFresh(cached)){ douyinRenderCached(wanted); return Promise.resolve(); }
+  if(douyinPrefetchTask){
+    return douyinPrefetchTask.then(()=>{
+      const state=douyinCache[wanted];
+      if(state&&!state.error)douyinRenderCached(wanted);
+      else return loadDouyinWorks(wanted);
+    });
+  }
+  return loadDouyinWorks(wanted);
+}
+async function loadDouyinWorks(source){
+  const list=$("#douyinList");
+  if(!list)return;
+  const wanted=source==="favorites"?"favorites":"own";
+  const kind=douyinKind(wanted);
+  const seq=++douyinWorksSeq;
+  douyinResetList(wanted);
+  list.innerHTML=douyinEmptyRow(douyinLoadingText(wanted,{startedAt:Date.now()}));
+  try{
+    const state=await douyinFetchWorks(wanted);
+    if(state===null||seq!==douyinWorksSeq)return;
+    douyinCache[wanted]=douyinCacheState(state);
+    if(wanted!==douyinSource)return;
+    douyinRenderCached(wanted);
   }catch(e){
     if(seq!==douyinWorksSeq)return;
-    const message=String(e&&e.message||"未知错误");
-    if(e&&e.status===503){
-      const guide=/auth login|安装|扫码/i.test(message)?"":"请重新展开本卡片扫码登录，或在终端运行 douyin-open-cli auth login。";
-      list.innerHTML=douyinEmptyRow(`暂时无法读取${kind}：${message}${guide?`。${guide}`:""}`,true);
-    }else{
-      list.innerHTML=douyinEmptyRow(`${kind}读取失败：${message}`,true);
-    }
+    douyinCache[wanted]=douyinCacheState(null,e);
+    if(wanted!==douyinSource)return;
+    douyinRenderCached(wanted);
   }
 }
 async function douyinLoadMore(){
@@ -4681,17 +5547,23 @@ async function douyinLoadMore(){
   const seq=douyinWorksSeq;
   const wanted=douyinSource;
   const cursor=douyinNextMaxTime;
-  const kind=wanted==="favorites"?"收藏":"作品";
+  const kind=douyinKind(wanted);
   douyinLoadingMore=true;
   douyinSyncMore();
   douyinUpdateSelectionUi();
   try{
-    const r=await api(`/api/douyin/official/works?source=${wanted}&count=10&max_time=${cursor}`);
-    if(seq!==douyinWorksSeq)return;
-    const items=Array.isArray(r&&r.items)?r.items:[];
-    douyinNextMaxTime=douyinCursor(r);
-    douyinHasMore=!!(r&&r.has_more)&&douyinNextMaxTime!==null;
-    if(items.length)douyinAppendRows(items);
+    const page=await douyinFetchWorks(wanted,cursor);
+    if(seq!==douyinWorksSeq||wanted!==douyinSource||page===null)return;
+    douyinNextMaxTime=page.nextMaxTime;
+    douyinHasMore=page.hasMore;
+    if(page.items.length)douyinAppendRows(page.items);
+    const cached=douyinCache[wanted];
+    if(cached){
+      cached.items=douyinItems.slice();
+      cached.nextMaxTime=douyinNextMaxTime;
+      cached.hasMore=douyinHasMore;
+      cached.at=Date.now();
+    }
   }catch(e){
     if(seq!==douyinWorksSeq)return;
     douyinSetProgress(`加载更多${kind}失败：${String(e&&e.message||"未知错误")}`,true);
@@ -4705,18 +5577,23 @@ async function douyinLoadMore(){
   }
 }
 async function douyinOpenCard(){
-  if(!douyinStatus||!douyinStatus.installed)await loadDouyinStatus(true);
+  if(!douyinStatus||douyinStatus.checking||!douyinStatus.installed)await loadDouyinStatus(true);
   const st=douyinStatus;
-  if(!st||!st.installed)return;
+  if(!st||st.checking||!st.installed||st.compatible===false)return;
   if(st.logged_in){
     douyinShowActions(true);
-    douyinSetTab(douyinSource);
-    await loadDouyinWorks(douyinSource);
+    douyinShowAccount(true,st);
+    const state=douyinCache[douyinSource];
+    if(state&&!state.error&&douyinCacheFresh(state)){
+      douyinRenderCached(douyinSource);
+      return;
+    }
+    await douyinLoadInitial();
     return;
   }
-  if(douyinLogin.autoTried)return;   // 首次展开才自动取码，之后由“扫码登录”/“重新获取二维码”触发
-  douyinLogin.autoTried=true;
-  await douyinLoginBegin();
+  if(accountAutoTried.douyin)return;   // 首次展开才自动取码，之后由“扫码登录”/“重新获取二维码”触发
+  accountAutoTried.douyin=true;
+  await accountLoginBegin("douyin");
 }
 function importDouyinItem(item){
   const url=douyinItemUrl(item);
@@ -4726,17 +5603,467 @@ function importDouyinItem(item){
   if(typeof clearUrlError==="function")clearUrlError();
   $("#go").click();
 }
-if($("#douyinOwn"))$("#douyinOwn").onclick=()=>loadDouyinWorks("own");
-if($("#douyinFav"))$("#douyinFav").onclick=()=>loadDouyinWorks("favorites");
+if($("#douyinOwn"))$("#douyinOwn").onclick=()=>douyinSelectSource("own");
+if($("#douyinFav"))$("#douyinFav").onclick=()=>douyinSelectSource("favorites");
 if($("#douyinMore"))$("#douyinMore").onclick=douyinLoadMore;
 if($("#douyinSelectAll"))$("#douyinSelectAll").onclick=douyinSelectAll;
 if($("#douyinImportSelected"))$("#douyinImportSelected").onclick=douyinImportSelected;
-if($("#douyinLogin"))$("#douyinLogin").onclick=()=>douyinLoginBegin();
-if($("#douyinLoginCancel"))$("#douyinLoginCancel").onclick=douyinLoginCancel;
-if($("#douyinLoginRetry"))$("#douyinLoginRetry").onclick=()=>douyinLoginBegin();
-if($("#douyinLoginDialog"))$("#douyinLoginDialog").addEventListener("close",douyinLoginHandleDialogClose);
+if($("#douyinLogin"))$("#douyinLogin").onclick=()=>accountLoginBegin("douyin");
+if($("#douyinAccountSwitch"))$("#douyinAccountSwitch").onclick=()=>accountSwitch("douyin");
+if($("#accountLoginCancel"))$("#accountLoginCancel").onclick=accountLoginCancel;
+if($("#accountLoginRetry"))$("#accountLoginRetry").onclick=()=>accountLoginBegin(accountLogin.platform||"douyin");
+if($("#accountLoginDialog"))$("#accountLoginDialog").addEventListener("close",accountLoginHandleDialogClose);
+if($("#accountConfirmOk"))$("#accountConfirmOk").onclick=()=>accountConfirmAnswer(true);
+if($("#accountConfirmCancel"))$("#accountConfirmCancel").onclick=()=>accountConfirmAnswer(false);
+if($("#accountConfirmDialog"))$("#accountConfirmDialog").addEventListener("close",()=>{
+  if(accountConfirmResolve)accountConfirmCancel();
+});
 if($("#douyinCard"))$("#douyinCard").addEventListener("toggle",()=>{
   if($("#douyinCard").open)douyinOpenCard();
+});
+/* ---- B站发现列表：与抖音同构，作业端点 + 60 秒缓存（bit 每次调用约 10 秒） ---- */
+let biliItems=[], biliWorksSeq=0;
+let biliSource="history", biliHasMore=false;
+let biliImporting=false, biliSelected=new Set();
+let biliImportSeq=0;
+const BILI_PAGE_SIZE=30;
+const BILI_SOURCES=["history","later"];
+const BILI_SOURCE_LABELS={history:"历史",later:"稍后再看"};
+const BILI_CACHE_TTL_MS=60000;
+const biliCache={history:null,later:null};
+let biliCacheGen=0, biliPrefetchTask=null;
+const biliInflight=new Map();
+function biliIdleText(){
+  return "选择“观看历史 / 稍后再看”，勾选后批量导入或点击条目右侧“导入”。";
+}
+function biliDisplayAccount(status){
+  if(!status)return "";
+  const display=String(status.display_account||"").trim();
+  if(display)return display;
+  const raw=status.account_id!==undefined&&status.account_id!==null
+    ?status.account_id
+    :(status.uid!==undefined&&status.uid!==null?status.uid:"");
+  return raw?`UID ${shortAccountId(raw)}`:"";
+}
+function biliShowActions(show){
+  const tabs=$("#biliActions"), body=$("#biliBody");
+  if(tabs)tabs.hidden=!show;
+  if(body)body.hidden=!show;
+}
+function biliShowLogin(show){
+  const button=$("#biliLogin");
+  if(button)button.hidden=!show;
+}
+function biliShowAccount(show,status){
+  const bar=$("#biliAccountBar");
+  if(bar)bar.hidden=!show;
+  const label=$("#biliAccountId");
+  if(!label)return;
+  const raw=status&&status.account_id!==undefined&&status.account_id!==null
+    ?String(status.account_id)
+    :(status&&status.uid!==undefined&&status.uid!==null?String(status.uid):"");
+  label.textContent=show?(biliDisplayAccount(status)||(raw?"UID …":"已登录")):"";
+  label.title=show&&raw?`UID ${raw}`:"";
+}
+function biliRenderCard(){
+  const statusEl=$("#biliStatus");
+  if(!statusEl)return;
+  const st=biliStatus;
+  const hint=st&&String(st.hint||"").trim();
+  if(!st){
+    statusEl.className="douyin-status error";
+    statusEl.textContent="无法读取 B站 CLI 状态。仍可直接粘贴 B站视频链接导入。";
+    biliShowActions(false); biliShowLogin(false); biliShowAccount(false);
+    return;
+  }
+  if(st.compatible===false){
+    statusEl.className="douyin-status error";
+    statusEl.textContent=String(st.detail||"").trim()||CLI_INCOMPATIBLE_TEXT;
+    biliShowActions(false); biliShowLogin(false); biliShowAccount(false);
+    return;
+  }
+  if(st.checking){
+    statusEl.className="douyin-status";
+    statusEl.textContent="正在检查 B站 CLI（安装/更新可能正在进行）…";
+    biliShowActions(false); biliShowLogin(false); biliShowAccount(false);
+    return;
+  }
+  if(!st.installed){
+    statusEl.className=st.error?"douyin-status error":"douyin-status";
+    statusEl.textContent=st.error
+      ?`无法读取 B站 CLI 状态：${String(st.detail||"未知错误")}。仍可直接粘贴 B站视频链接导入。`
+      :(hint||"未检测到 B站命令行工具 bit（bili-tools）。请在设置页一键安装，或手动粘贴 B站链接导入。");
+    biliShowActions(false); biliShowLogin(false); biliShowAccount(false);
+    return;
+  }
+  if(!st.logged_in){
+    statusEl.className="douyin-status";
+    statusEl.textContent=hint||"B站通道尚未登录。展开本卡片即可扫码登录。";
+    biliShowActions(false); biliShowLogin(true); biliShowAccount(false);
+    return;
+  }
+  statusEl.className="douyin-status ready";
+  const version=st.cli_version?`（v${st.cli_version}）`:"";
+  const account=biliDisplayAccount(st);
+  statusEl.textContent=`B站通道已就绪${version}${account?` · ${account}`:""}。${biliIdleText()}`;
+  biliShowActions(true); biliShowLogin(false); biliShowAccount(true,st);
+}
+function biliItemKey(item){
+  return String(item&&(item.bvid||item.url||item.id)||"");
+}
+function biliItemUrl(item){ return String(item&&item.url||"").trim(); }
+function biliItemRow(item,index){
+  const title=String(item&&item.title||"").trim()||"未命名视频";
+  const duration=item&&item.duration;
+  const durationText=duration===null||duration===undefined||duration===""
+    ?"":fmtDurationSeconds(duration);
+  const meta=[item&&item.author,durationText,
+    douyinCreatedAt(item&&(item.pubdate||item.create_time))].filter(Boolean).join(" · ");
+  const key=biliItemKey(item);
+  const picked=biliSelected.has(key);
+  return `<div class="douyin-item${picked?" selected":""}" data-index="${index}" data-key="${esc(key)}" role="listitem">`+
+    `<label class="douyin-item-check"><input class="douyin-item-select" type="checkbox" data-index="${index}"${picked?" checked":""} aria-label="${esc("选择视频："+title)}" /></label>`+
+    `<span class="douyin-item-main"><span class="douyin-item-title" title="${esc(title)}">${esc(title)}</span>`+
+    `<span class="douyin-item-time">${esc(meta||"信息未知")}</span></span>`+
+    `<button class="btn ghost douyin-item-import" type="button" data-index="${index}" aria-label="${esc("导入视频："+title)}">导入</button>`+
+    `</div>`;
+}
+function biliCacheState(payload,error){
+  const hasMore=payload&&(payload.has_more!==undefined?payload.has_more:payload.hasMore);
+  return {
+    items:Array.isArray(payload&&payload.items)?payload.items:[],
+    hasMore:!!hasMore,
+    error:error||null,
+    at:Date.now(),
+    fromCache:!!(payload&&(payload.from_cache!==undefined?payload.from_cache:payload.fromCache))
+  };
+}
+function biliSetTab(source){
+  biliSource=BILI_SOURCES.includes(source)?source:"history";
+  const map={history:$("#biliHistory"),later:$("#biliLater")};
+  Object.keys(map).forEach(key=>{
+    if(map[key])map[key].setAttribute("aria-selected",String(key===biliSource));
+  });
+  const body=$("#biliBody");
+  if(body)body.setAttribute("aria-labelledby",biliSource==="later"?"biliLater":"biliHistory");
+}
+function biliSyncMore(){
+  const end=$("#biliEnd");
+  if(end){
+    const hasItems=biliItems.length>0;
+    end.hidden=!hasItems;
+    end.textContent=biliHasMore
+      ?`已加载最近 ${biliItems.length} 条`
+      :"已全部加载";
+  }
+  const batch=$("#biliBatch");
+  if(batch)batch.hidden=!biliItems.length;
+}
+function biliUpdateSelectionUi(){
+  const total=biliItems.length;
+  const count=biliItems.filter(item=>biliSelected.has(biliItemKey(item))).length;
+  const importBtn=$("#biliImportSelected"), all=$("#biliSelectAll");
+  if(importBtn){
+    importBtn.textContent=`导入所选 (${count})`;
+    importBtn.disabled=count===0||biliImporting;
+  }
+  if(all){
+    all.disabled=total===0||biliImporting;
+    all.setAttribute("aria-pressed",String(total>0&&count===total));
+    all.textContent=total>0&&count===total?"取消全选":"全选";
+  }
+}
+function biliSetProgress(text,isError){
+  const box=$("#biliProgress");
+  if(!box)return;
+  box.textContent=text||"";
+  box.className=`douyin-progress${isError?" error":""}`;
+  box.hidden=!text;
+}
+function biliEmptyRow(text,isError){
+  return `<div class="douyin-empty${isError?" error":""}" role="status">${esc(text)}</div>`;
+}
+function biliKind(source){ return BILI_SOURCE_LABELS[source]||"历史"; }
+function biliLoadingText(source,task,state){
+  const stage=cliJobStageText(state&&state.stage);
+  const prefix=stage?`${stage}，`:"";
+  return `正在读取${biliKind(source)}…（${prefix}已用 ${cliJobElapsedSeconds(task,state)} 秒）`;
+}
+function biliShowLoading(source,task,state){
+  if(source!==biliSource)return;
+  const list=$("#biliList");
+  if(list&&!biliItems.length)list.innerHTML=biliEmptyRow(biliLoadingText(source,task,state));
+}
+function biliFailureText(kind,error){
+  const message=String(error&&(error.message||error)||"未知错误");
+  const guide=/auth login|安装|扫码|登录/i.test(message)?"":"请重新展开本卡片扫码登录，或在终端运行 bit auth login。";
+  return `暂时无法读取B站${kind}：${message}${guide?`。${guide}`:""}`;
+}
+function biliCacheFresh(state){
+  return !!(state&&state.at&&Date.now()-state.at<BILI_CACHE_TTL_MS);
+}
+function biliInvalidateCache(){
+  biliCacheGen++;
+  biliCache.history=null;
+  biliCache.later=null;
+  biliPrefetchTask=null;
+  biliInflight.clear();
+  cliJobCancelPlatform("bili");
+}
+async function biliFetchWorks(source){
+  const wanted=BILI_SOURCES.includes(source)?source:"history";
+  const key=wanted;
+  const running=biliInflight.get(key);
+  if(running)return running;
+  const task=(async()=>{
+    biliShowLoading(wanted,{startedAt:Date.now()});
+    const result=await cliJobRun({
+      platform:"bili",
+      action:"works",
+      source:wanted,
+      // 作业层的 B站契约只有 history/later，不提供翻页游标（收藏夹需先选夹）。
+      payload:{count:BILI_PAGE_SIZE},
+      onRunning:(state,runningTask)=>biliShowLoading(wanted,runningTask,state)
+    });
+    if(!result)return null;
+    if(!result.ok)throw new Error(result.error||"读取失败");
+    return biliCacheState(result.result);
+  })();
+  biliInflight.set(key,task);
+  try{ return await task; }
+  finally{ if(biliInflight.get(key)===task)biliInflight.delete(key); }
+}
+function biliBindRows(nodes){
+  nodes.forEach(node=>{
+    const button=node.querySelector(".douyin-item-import");
+    if(button)button.onclick=()=>importBiliItem(biliItems[Number(button.dataset.index)]);
+    const box=node.querySelector(".douyin-item-select");
+    if(box)box.addEventListener("change",()=>biliToggleItem(Number(box.dataset.index),!!box.checked));
+  });
+}
+function biliAppendRows(items){
+  const list=$("#biliList");
+  if(!list)return;
+  const start=biliItems.length;
+  biliItems=biliItems.concat(items);
+  const holder=document.createElement("div");
+  holder.innerHTML=items.map((item,index)=>biliItemRow(item,start+index)).join("");
+  const nodes=[...holder.children];
+  nodes.forEach(node=>list.appendChild(node));
+  biliBindRows(nodes);
+}
+function biliToggleItem(index,checked){
+  const item=biliItems[index];
+  if(!item)return;
+  const key=biliItemKey(item);
+  if(!key)return;
+  if(checked)biliSelected.add(key); else biliSelected.delete(key);
+  const list=$("#biliList");
+  const row=list?[...list.querySelectorAll(".douyin-item")].find(el=>el.dataset.index===String(index)):null;
+  if(row)row.classList.toggle("selected",checked);
+  biliUpdateSelectionUi();
+}
+function biliSelectAll(){
+  const total=biliItems.length;
+  const count=biliItems.filter(item=>biliSelected.has(biliItemKey(item))).length;
+  const want=count!==total;
+  biliItems.forEach(item=>{
+    const key=biliItemKey(item);
+    if(!key)return;
+    if(want)biliSelected.add(key); else biliSelected.delete(key);
+  });
+  const list=$("#biliList");
+  if(list)[...list.querySelectorAll(".douyin-item")].forEach(row=>{
+    const box=row.querySelector(".douyin-item-select");
+    if(box)box.checked=want;
+    row.classList.toggle("selected",want);
+  });
+  biliUpdateSelectionUi();
+}
+function biliMarkItem(item,state){
+  const key=biliItemKey(item);
+  const list=$("#biliList");
+  if(!key||!list)return;
+  const row=[...list.querySelectorAll(".douyin-item")].find(el=>el.dataset.key===key);
+  if(!row)return;
+  row.classList.toggle("failed",state==="failed");
+  row.dataset.state=state;
+  let note=row.querySelector(".douyin-item-note");
+  if(!note){
+    note=document.createElement("span");
+    note.className="douyin-item-note";
+    row.appendChild(note);
+  }
+  note.textContent=state==="failed"?"导入失败":"已导入";
+}
+async function biliImportSelected(){
+  if(biliImporting)return;
+  const targets=biliItems.filter(item=>biliSelected.has(biliItemKey(item)));
+  if(!targets.length)return;
+  const seq=++biliImportSeq;
+  const total=targets.length;
+  let okCount=0, failCount=0;
+  biliImporting=true;
+  biliUpdateSelectionUi();
+  biliSetProgress(`正在导入 0/${total}…`);
+  try{
+    for(let i=0;i<total;i++){
+      if(seq!==biliImportSeq)return;
+      const item=targets[i];
+      biliSetProgress(`正在导入 ${i+1}/${total}…`);
+      const url=biliItemUrl(item);
+      let result={ok:false,error:"缺少链接"};
+      if(url){
+        if($("#url"))$("#url").value=url;
+        if(typeof clearUrlError==="function")clearUrlError();
+        result=await submitVideoUrl(url);
+      }
+      if(seq!==biliImportSeq)return;
+      if(result&&result.ok){
+        okCount++;
+        biliSelected.delete(biliItemKey(item));
+        biliMarkItem(item,"ok");
+      }else{
+        failCount++;
+        biliMarkItem(item,"failed");
+      }
+    }
+    biliSetProgress(failCount
+      ?`导入完成：成功 ${okCount} 条，失败 ${failCount} 条`
+      :`导入完成：共 ${okCount} 条`,failCount>0);
+  }
+  finally{
+    biliImporting=false;
+    biliUpdateSelectionUi();
+  }
+  if(failCount)toast(`有 ${failCount} 条导入失败，可在列表中重试`,'warn');
+}
+function biliResetList(source){
+  biliSetTab(source);
+  biliItems=[];
+  biliSelected=new Set();
+  biliHasMore=false;
+  biliSetProgress("");
+  biliUpdateSelectionUi();
+  biliSyncMore();
+}
+function biliRenderCached(source){
+  const state=biliCache[source];
+  if(!state)return false;
+  const list=$("#biliList");
+  if(!list)return false;
+  const kind=biliKind(source);
+  biliResetList(source);
+  list.dataset.fromCache=state.fromCache?"1":"0";
+  biliHasMore=state.hasMore;
+  if(state.error){
+    list.innerHTML=biliEmptyRow(biliFailureText(kind,state.error),true);
+  }else if(!state.items.length){
+    list.innerHTML=biliEmptyRow(`暂无${kind}内容，暂无可导入的视频。`);
+  }else{
+    list.innerHTML="";
+    biliAppendRows(state.items);
+  }
+  biliSyncMore();
+  biliUpdateSelectionUi();
+  return true;
+}
+async function biliPrefetchBoth(){
+  if(biliPrefetchTask)return biliPrefetchTask;
+  const gen=biliCacheGen;
+  const seq=++biliWorksSeq;
+  const task=(async()=>{
+    const sources=["history","later"];
+    const results=await Promise.allSettled(
+      sources.map(source=>biliFetchWorks(source)));
+    if(gen!==biliCacheGen||seq!==biliWorksSeq)return;
+    results.forEach((result,index)=>{
+      const source=sources[index];
+      if(result.status!=="fulfilled"){
+        biliCache[source]=biliCacheState(null,result.reason);
+        return;
+      }
+      if(result.value===null)return;
+      biliCache[source]=biliCacheState(result.value);
+    });
+  })();
+  biliPrefetchTask=task;
+  task.finally(()=>{ if(biliPrefetchTask===task)biliPrefetchTask=null; });
+  return task;
+}
+async function biliLoadInitial(){
+  const list=$("#biliList");
+  if(list&&!biliCache[biliSource])
+    list.innerHTML=biliEmptyRow(biliLoadingText(biliSource,{startedAt:Date.now()}));
+  await biliPrefetchBoth();
+  if(biliCache[biliSource])biliRenderCached(biliSource);
+}
+function biliSelectSource(source){
+  const wanted=BILI_SOURCES.includes(source)?source:"history";
+  const cached=biliCache[wanted];
+  if(cached&&!cached.error&&biliCacheFresh(cached)){ biliRenderCached(wanted); return Promise.resolve(); }
+  if(biliPrefetchTask){
+    return biliPrefetchTask.then(()=>{
+      const state=biliCache[wanted];
+      if(state&&!state.error)biliRenderCached(wanted);
+      else return loadBiliWorks(wanted);
+    });
+  }
+  return loadBiliWorks(wanted);
+}
+async function loadBiliWorks(source){
+  const list=$("#biliList");
+  if(!list)return;
+  const wanted=BILI_SOURCES.includes(source)?source:"history";
+  const seq=++biliWorksSeq;
+  biliResetList(wanted);
+  list.innerHTML=biliEmptyRow(biliLoadingText(wanted,{startedAt:Date.now()}));
+  try{
+    const state=await biliFetchWorks(wanted);
+    if(state===null||seq!==biliWorksSeq)return;
+    biliCache[wanted]=biliCacheState(state);
+    if(wanted!==biliSource)return;
+    biliRenderCached(wanted);
+  }catch(e){
+    if(seq!==biliWorksSeq)return;
+    biliCache[wanted]=biliCacheState(null,e);
+    if(wanted!==biliSource)return;
+    biliRenderCached(wanted);
+  }
+}
+async function biliOpenCard(){
+  if(!biliStatus||biliStatus.checking)await loadBiliStatus(true);
+  const st=biliStatus;
+  if(!st||st.checking||!st.installed||st.compatible===false)return;
+  if(st.logged_in){
+    biliShowActions(true);
+    biliShowAccount(true,st);
+    const state=biliCache[biliSource];
+    if(state&&!state.error&&biliCacheFresh(state)){ biliRenderCached(biliSource); return; }
+    await biliLoadInitial();
+    return;
+  }
+  biliShowLogin(true);
+  if(accountAutoTried.bili)return;
+  accountAutoTried.bili=true;
+  await accountLoginBegin("bili");
+}
+function importBiliItem(item){
+  const url=biliItemUrl(item);
+  if(!url){ toast("该视频缺少可导入的链接","warn"); return; }
+  if(!$("#url")||!$("#go")){ toast("导入入口不可用，请刷新页面后重试","warn"); return; }
+  $("#url").value=url;
+  if(typeof clearUrlError==="function")clearUrlError();
+  $("#go").click();
+}
+if($("#biliHistory"))$("#biliHistory").onclick=()=>biliSelectSource("history");
+if($("#biliLater"))$("#biliLater").onclick=()=>biliSelectSource("later");
+if($("#biliSelectAll"))$("#biliSelectAll").onclick=biliSelectAll;
+if($("#biliImportSelected"))$("#biliImportSelected").onclick=biliImportSelected;
+if($("#biliLogin"))$("#biliLogin").onclick=()=>accountLoginBegin("bili");
+if($("#biliAccountSwitch"))$("#biliAccountSwitch").onclick=()=>accountSwitch("bili");
+if($("#biliCard"))$("#biliCard").addEventListener("toggle",()=>{
+  if($("#biliCard").open)biliOpenCard();
 });
 /* 分享文案粘贴即解析：自动改成规范链接，标题/标签写入输入框提示，导入无需二次编辑 */
 let previewSeq=0;
@@ -4844,7 +6171,21 @@ function escRegExp(text){ return String(text).replace(/[.*+?^${}()|[\]\\]/g,"\\$
 /* ---- 多格式一键导出：顶部按钮 + role=menu 菜单，不依赖 Popover API ---- */
 const EXPORT_FORMAT_KEYS=["md","srt","vtt","txt"];
 const EXPORT_MENU_DEFAULT="md";
+/* hover-intent：指针离开按钮/菜单约 200ms 后才收起，移回任一侧即取消。 */
+const EXPORT_MENU_HOVER_DELAY=200;
 let exportMenuOpen=false;
+let exportHoverTimer=null;
+function cancelExportHoverClose(){
+  if(exportHoverTimer){clearTimeout(exportHoverTimer);exportHoverTimer=null;}
+}
+function scheduleExportHoverClose(){
+  cancelExportHoverClose();
+  if(!exportMenuOpen)return;
+  exportHoverTimer=setTimeout(()=>{
+    exportHoverTimer=null;
+    if(exportMenuOpen)closeExportMenu(true);
+  },EXPORT_MENU_HOVER_DELAY);
+}
 function exportUrl(fmt){ return current?`/api/videos/${current}/export?fmt=${fmt}`:""; }
 function exportMenuEl(){ return $("#exportMenu"); }
 function exportMenuItems(){
@@ -4868,6 +6209,7 @@ function exportReady(){ return !!(current&&data&&data.video&&data.video.id===cur
 function setExportMenuOpen(open,opts={}){
   const menu=exportMenuEl(), btn=$("#exportBtn");
   if(!menu||!btn)return;
+  cancelExportHoverClose();
   const next=!!open&&exportReady()&&!btn.disabled;
   exportMenuOpen=next;
   menu.hidden=!next;
@@ -6145,11 +7487,17 @@ function chapterList(){
   return items.map((c,i)=>Object.assign({},c,{end:i+1<items.length?items[i+1].t:(duration||c.t)}));
 }
 // 悬浮字幕纯函数：字号、字宽、滚动方案、分段位移。只做纯计算，不碰 DOM，方便 Node 单测。
-// 字号即设置值（12-28px）：窗口、全屏、不同画面高度都不再缩放，保证设置值稳定可读。
+// 预览窗口字号即设置值（12-28px）；全屏字号独立（12-48px），都按设置值稳定显示。
 function subsBaseFontPx(size){
   const base=Number(size);
   if(!Number.isFinite(base)||base<=0)return SUBS_DEFAULT_FONT_SIZE;
   return Math.max(12,Math.min(28,Math.round(base)));
+}
+// 全屏字幕字号独立于预览窗口：默认 25px，范围 12-48px。
+function subsFullscreenFontPx(size){
+  const base=Number(size);
+  if(!Number.isFinite(base)||base<=0)return SUBS_DEFAULT_FULLSCREEN_FONT_SIZE;
+  return Math.max(12,Math.min(48,Math.round(base)));
 }
 // 平均字宽估算：CJK 约 1em，拉丁字母约 0.55em，空白与窄字符约 0.3em。
 // 真实浏览器优先用“内容宽 / 字数”实测值，这里只是拿不到布局时的兜底。
@@ -6355,7 +7703,12 @@ function initChaptersAndSubs(ctx){
     return {seg,key:String(seg.idx!=null?seg.idx:i)};
   };
   // 悬浮字幕限制在“视频画面”范围内：按视频宽高比算出实际画面区域，
-  // 字幕宽度取画面的 96%（左右各约 2% 边距），字号固定等于设置值（窗口与全屏一致），位置贴近画面底部
+  // 字幕宽度取画面的 96%（左右各约 2% 边距）。预览窗口贴近进度条（bottom 8px），
+  // 全屏回到标准字幕位（bottom 84px），两边各用自己的字号设置。
+  const inFullscreen=()=>!!document.fullscreenElement;
+  const activeSubsFontPx=()=>inFullscreen()
+    ?subsFullscreenFontPx(subsState.fullscreenFontSize)
+    :subsBaseFontPx(subsState.fontSize);
   let subsKey="",subsSegStart=0,subsSegEnd=0;
   const applySubsMetrics=font=>{
     const base=Math.max(1,Math.round(Number(font)||0));
@@ -6367,21 +7720,22 @@ function initChaptersAndSubs(ctx){
   const layoutSubs=m=>{
     // 以播放器区域为基准（视频元素与轮播幻灯片都铺满该区域）
     const bw=Number(wrap.clientWidth)||0,bh=Number(wrap.clientHeight)||0;
+    const bottom=inFullscreen()?"84px":"8px";
     if(!bw||!bh){
       subs.style.left="2%";subs.style.right="2%";subs.style.width="";
-      subs.style.bottom="";subs.style.fontSize="";
-      applySubsMetrics(subsBaseFontPx(subsState.fontSize));
+      subs.style.bottom=bottom;subs.style.fontSize="";
+      applySubsMetrics(activeSubsFontPx());
       return;
     }
     const vw=Number(m.videoWidth)||0,vh=Number(m.videoHeight)||0;
-    let cw=bw,ch=bh;
-    if(vw&&vh){ const r=vw/vh; if(bw/bh>r){ch=bh;cw=bh*r;} else {cw=bw;ch=bw/r;} }
-    const cwFinal=Math.round(cw),chFinal=Math.round(ch);
+    let cw=bw;
+    if(vw&&vh){ const r=vw/vh; if(bw/bh>r)cw=bh*r; }
+    const cwFinal=Math.round(cw);
     subs.style.left=((bw-cwFinal)/2+Math.round(cwFinal*0.02))+"px";
     subs.style.width=Math.round(cwFinal*0.96)+"px";subs.style.right="auto";
-    subs.style.bottom=Math.max(64,Math.round(chFinal*0.10))+"px";
+    subs.style.bottom=bottom;
     subs.style.fontSize="";
-    applySubsMetrics(subsBaseFontPx(subsState.fontSize));
+    applySubsMetrics(activeSubsFontPx());
   };
   let subsScrollMetrics=[];
   const measureSubsScroll=()=>{
@@ -6404,7 +7758,7 @@ function initChaptersAndSubs(ctx){
         const chars=Array.from(fullText).length;
         const charPx=!vertical&&sw>0&&chars>0
           ?sw/chars
-          :subsCharWidth(fullText,subsBaseFontPx(subsState.fontSize));
+          :subsCharWidth(fullText,activeSubsFontPx());
         const plan=subsScrollPlan({
           start:subsSegStart,
           duration:subsSegEnd-subsSegStart,
@@ -6469,7 +7823,8 @@ function initChaptersAndSubs(ctx){
     subsSegStart=Number(hit.seg.start)||0;
     subsSegEnd=Number(hit.seg.end)||subsSegStart;
     const key=[hit.key,hit.seg.text||"",subsSegStart,subsSegEnd,transText,
-      subsState.fontSize,subsState.bgOpacity].join("\u0000");
+      subsState.fontSize,subsState.fullscreenFontSize,subsState.bgOpacity,
+      inFullscreen()?"1":"0"].join("\u0000");
     subs.dataset.hasTrans=hasTrans?"1":"0";
     subs.style.background=`rgba(17,24,32,${(subsState.bgOpacity/100).toFixed(3)})`;
     if(key!==subsKey){
@@ -6674,17 +8029,25 @@ function initChaptersAndSubs(ctx){
     }catch(e){ toast("无法进入全屏："+(e.message||"未知错误"),"warn"); }
   };
   document.addEventListener("fullscreenchange",()=>{ if(fsBtn)fsBtn.setAttribute("aria-label",document.fullscreenElement?"退出全屏":"全屏"); });
-  // 画面尺寸变化（拖动分隔条 / 窗口缩放 / 全屏 / 轮播切换）时重新计算字幕位置
-  const relayout=()=>{ if(!subs.hidden){ subsKey=""; renderSubs(); } };
+  // 画面尺寸/全屏/跳转变化：先刷新必要的字幕内容，再重算位置、字号与滚动。
+  // 内容键未变时不重建 DOM，避免丢失已测宽度导致滚动中断。
+  const relayout=()=>{
+    renderSubs();
+    if(subs.hidden)return;
+    const media=ctx.media();
+    if(media)layoutSubs(media);
+    syncSubsScroll();
+  };
   if(typeof ResizeObserver==="function"){ try{ new ResizeObserver(relayout).observe(wrap); }catch(e){} }
-  document.addEventListener("fullscreenchange",()=>{ setTimeout(relayout,60); },true);
+  document.addEventListener("fullscreenchange",()=>{ relayout(); setTimeout(relayout,60); },true);
   document.addEventListener("loadedmetadata",()=>{ setTimeout(relayout,0); },true);
   // 时间更新时刷新悬浮字幕；播放 / 暂停时显示或隐藏
   const hook=()=>renderSubs();
   document.addEventListener("timeupdate",hook,true);
   document.addEventListener("play",hook,true);
   document.addEventListener("pause",hook,true);
-  document.addEventListener("seeked",hook,true);
+  // 跳转后重新测量位置/字号，预览与全屏在 seek 时也按当前状态重算。
+  document.addEventListener("seeked",relayout,true);
   // 章节标记：悬停复用全局提示浮层 #hintTooltip（与说明图标同一个组件、同一套出现与消失逻辑）
   const enter=el=>{
     if(hintTipTrigger&&hintTipTrigger!==el){ hintTipPinned=false; hintTipTrigger.classList.remove("tip-open"); }
@@ -7088,6 +8451,7 @@ $("#setSearchKeyClear").onclick=async()=>{
 };
 $("#envRefresh").onclick=()=>{
   loadEnvironment(); loadStorage(); loadDiarizationStatus();
+  loadDouyinStatus(true); loadBiliStatus(true); loadCliUpdates(true);
   toast("正在重新检测运行环境…");
 };
 $("#storageCleanup").onclick=cleanupStorage;
@@ -7108,6 +8472,15 @@ if($("#exportBtn")){
     if($("#exportBtn").disabled)return;
     setExportMenuOpen(!exportMenuOpen);
   };
+  $("#exportBtn").addEventListener("mouseenter",cancelExportHoverClose);
+  $("#exportBtn").addEventListener("mouseleave",e=>{
+    const menu=exportMenuEl();
+    if(e&&e.relatedTarget&&menu&&menu.contains(e.relatedTarget)){
+      cancelExportHoverClose();
+      return;
+    }
+    scheduleExportHoverClose();
+  });
   $("#exportBtn").addEventListener("keydown",e=>{
     if(e.key!=="ArrowDown"&&e.key!=="ArrowUp")return;
     if($("#exportBtn").disabled)return;
@@ -7117,6 +8490,15 @@ if($("#exportBtn")){
   });
 }
 if($("#exportMenu")){
+  $("#exportMenu").addEventListener("mouseenter",cancelExportHoverClose);
+  $("#exportMenu").addEventListener("mouseleave",e=>{
+    const trigger=$("#exportBtn");
+    if(e&&e.relatedTarget&&trigger&&trigger.contains(e.relatedTarget)){
+      cancelExportHoverClose();
+      return;
+    }
+    scheduleExportHoverClose();
+  });
   $("#exportMenu").addEventListener("keydown",exportMenuKeydown);
   $("#exportMenu").addEventListener("click",exportMenuClick);
 }
@@ -7276,8 +8658,11 @@ function stopAllAppActivity(){
   stopTranslationPoll();
   translateState.translating=false; translateState.progress=null; translateState.pendingPoll=false;
   if(entityLinkState.timer){clearInterval(entityLinkState.timer);entityLinkState.timer=null;}
-  douyinLoginStop();
+  accountCancelAll();
+  accountInstallStopAll();
+  cliJobCancelAll();
   douyinImportSeq++; douyinImporting=false;
+  biliImportSeq++; biliImporting=false;
   if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}
   if(toastTimer){clearTimeout(toastTimer);toastTimer=null;}
   if(searchTimer){clearTimeout(searchTimer);searchTimer=null;}
@@ -7332,4 +8717,4 @@ syncExportControls();
 renderSearchProviderOptions();
 setSumView("summary");
 loadSetupWizardState();
-loadList(); loadSettings(); loadDouyinStatus();
+loadList(); loadSettings(); loadDouyinStatus(); loadBiliStatus(); loadCliUpdates();
