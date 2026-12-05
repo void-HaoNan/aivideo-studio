@@ -2708,9 +2708,9 @@ class CliJobAndDiscoveryContractTest(unittest.TestCase):
         self.assertIn("count:BILI_PAGE_SIZE", bili)
         self.assertNotIn("max_time", bili,
                          "作业层的 B站契约不提供翻页游标")
-        self.assertIn('const BILI_SOURCES=["history","later"]', self.src,
-                      "B站作业只支持 history/later（收藏夹需先选夹）")
-        for source in ("favorites", "history", "later"):
+        self.assertIn('const BILI_SOURCES=["history","fav"]', self.src,
+                      "B站面板只保留 history/fav 两个来源")
+        for source in ("favorites", "history"):
             self.assertIn('"%s"' % source, self.src)
 
     def test_discovery_jobs_are_cancelled_on_task_switch_and_terminal_page(self):
@@ -2749,15 +2749,97 @@ class CliJobAndDiscoveryContractTest(unittest.TestCase):
 
     def test_bili_discovery_card_shares_the_douyin_layout_and_styles(self):
         for element_id in ("biliCard", "biliStatus", "biliActions",
-                           "biliHistory", "biliLater", "biliBody", "biliList",
+                           "biliHistory", "biliFav", "biliBody", "biliList",
                            "biliEnd", "biliSelectAll",
                            "biliImportSelected", "biliProgress"):
             self.assertIn('id="%s"' % element_id, self.html,
                           "B站发现列表缺少 #%s" % element_id)
+        self.assertNotIn('id="biliLater"', self.html,
+                         "B站“稍后再看”tab 必须从面板删除")
+        self.assertNotIn('id="biliLater"', self.src)
+        self.assertNotIn('biliSelectSource("later")', self.src)
         self.assertRegex(self.css, r"\.bili-import\{[^}]*position:relative")
         self.assertIn("function biliItemRow(", self.src)
         self.assertIn("douyin-item-select", _function_block(
             self.src, "function biliItemRow(item,index){"))
+
+    def test_discovery_item_titles_render_as_original_links_with_images_badge(self):
+        for header, label in (
+                ("function douyinItemRow(item,index){", "抖音"),
+                ("function biliItemRow(item,index){", "B站")):
+            block = _function_block(self.src, header)
+            self.assertIn('target="_blank"', block,
+                          "%s条目标题必须在新窗口打开原内容" % label)
+            self.assertIn('rel="noopener noreferrer"', block,
+                          "%s原始链接必须带 noopener noreferrer" % label)
+            self.assertIn("href=", block)
+            self.assertIn("douyin-item-title", block)
+            self.assertIn('item.kind==="images"', block,
+                          "%s条目必须按 kind 识别图文" % label)
+            self.assertIn("图文", block)
+            self.assertIn("douyin-item-kind", block)
+        self.assertIn("--badge-blue:", self.css, "图文徽标必须使用蓝色令牌")
+        self.assertRegex(
+            self.css,
+            r"\.douyin-item-kind\{[^}]*color:var\(--badge-blue\)",
+            "图文小徽标必须使用蓝色令牌着色")
+
+    def test_download_quality_setting_loads_default_and_saves_enum(self):
+        self.assertIn('id="setDownloadQuality"', self.html)
+        self.assertIn('name="download_quality"', self.html)
+        for value, label in (("480p", "480P"), ("720p", "720P"),
+                             ("1080p", "1080P"), ("1080p60", "1080P60"),
+                             ("4k", "4K")):
+            self.assertRegex(
+                self.html,
+                r'<option value="%s"[^>]*>%s</option>' % (value, label),
+                "缺失画质选项 %s" % label)
+        self.assertIn('value="720p" selected', self.html, "默认画质必须是 720P")
+        self.assertIn("选择 1080P 但当前视频不支持时自动回退 720P", self.html)
+        self.assertIn('const DOWNLOAD_QUALITY_VALUES=["480p","720p","1080p",'
+                      '"1080p60","4k"]', self.src)
+        load = _function_block(self.src, "async function loadSettings(){")
+        self.assertIn('$("#setDownloadQuality").value=normalizeDownloadQuality(',
+                      load)
+        save = _arrow_block(self.src, '$("#setSave").onclick=async()=>{')
+        self.assertIn("download_quality:normalizeDownloadQuality(", save,
+                      "保存载荷必须携带归一化后的 download_quality")
+        self.assertIn("SETTINGS_DRAFT_FIELDS", self.src)
+        self.assertIn('"#setDownloadQuality"', self.src)
+
+    def test_bili_favorites_tab_uses_folders_and_fav_jobs(self):
+        for element_id in ("biliFav", "biliFolderBar", "biliFolderSelect",
+                           "biliMore"):
+            self.assertIn('id="%s"' % element_id, self.html,
+                          "收藏夹 tab 缺少 #%s" % element_id)
+        folders = _function_block(
+            self.src, "async function biliLoadFavFolders(force=false){")
+        self.assertIn('/api/bili/folders', folders)
+        render = _function_block(self.src, "function biliRenderFolders(items){")
+        self.assertIn("media_id", render)
+        self.assertIn("count", render)
+        fetch = _function_block(
+            self.src, "async function biliFetchFavPage(folderId,page){")
+        self.assertIn('platform:"bili"', fetch)
+        self.assertIn('action:"fav"', fetch)
+        self.assertIn("media_id:folderId", fetch)
+        self.assertIn("page,", fetch)
+        self.assertIn("page_size:BILI_FAV_PAGE_SIZE", fetch)
+        self.assertIn("const BILI_FAV_PAGE_SIZE=20", self.src)
+        page = _function_block(
+            self.src, "async function biliLoadFavPage(folderId,page,opts={}){")
+        self.assertIn("biliFavCache", page)
+        apply = _function_block(
+            self.src, "function biliApplyFavPage(folderId,page,state,reset){")
+        self.assertIn("biliFavNextPage", apply)
+        self.assertIn("next_page", apply)
+        invalidate = _function_block(self.src, "function biliInvalidateCache(){")
+        self.assertIn("biliFavCache.clear()", invalidate)
+        self.assertIn("biliFavFolders=null", invalidate)
+        self.assertIn('cliJobCancelPlatform("bili")', invalidate)
+        self.assertIn("biliFav", self.src)
+        self.assertIn("biliFolderSelect", self.src)
+        self.assertIn("biliMore", self.src)
 
 
 class EnvironmentAndShutdownCopyContractTest(unittest.TestCase):

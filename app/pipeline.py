@@ -29,6 +29,7 @@ for _p in (BASE, os.path.dirname(os.path.abspath(__file__))):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import bili_tools
 import control
 import db
 import events
@@ -1613,12 +1614,67 @@ def download_douyin(url, workdir, cfg, checkpoint=None, vid=None):
         raise
 
 
+def _download_quality():
+    """当前下载画质；未知/损坏的存量值一律回落到 720p。"""
+    try:
+        quality = db.get_setting("download_quality", bili_tools.DEFAULT_QUALITY)
+    except Exception:
+        quality = bili_tools.DEFAULT_QUALITY
+    quality = str(quality or "").strip().lower()
+    return quality if quality in bili_tools.QUALITY_IDS else bili_tools.DEFAULT_QUALITY
+
+
+def _bit_download_ready():
+    """bit 已安装且已登录时才走登录态下载；任何探测失败都视为不可用。"""
+    try:
+        info = bili_tools.status() or {}
+    except Exception:
+        return False
+    return bool(info.get("installed") and info.get("logged_in"))
+
+
+def download_bili(url, workdir, cfg=None, checkpoint=None, vid=None):
+    """按当前画质用 bit 登录态下载 B站视频，返回 download_video 的结果。"""
+    quality = _download_quality()
+    if checkpoint is not None:
+        checkpoint()
+    return bili_tools.download_video(
+        url, quality, os.path.join(workdir, "source"))
+
+
+def _bili_stage_text(result):
+    quality = result.get("quality") or _download_quality()
+    text = "bit 登录态下载完成（%s）" % quality
+    fallback = result.get("fallback") or ""
+    if fallback:
+        text += "，已回退：%s" % fallback
+    return text
+
+
 def download(url, workdir, cfg, checkpoint=None, vid=None):
     if os.path.isfile(url):
         return os.path.abspath(url), "local"
     platform = metadata.detect_platform(url)
     if platform == "douyin":
         return download_douyin(url, workdir, cfg, checkpoint, vid=vid), platform
+    if platform == "bilibili" and _bit_download_ready():
+        try:
+            result = download_bili(url, workdir, cfg, checkpoint, vid=vid)
+        except Exception as exc:
+            # bit 失败（未登录的高清、清晰度不支持、网络/超时）都不阻断任务，
+            # 回到原有 yt-dlp 路径继续；暂停/取消是 BaseException，不会进这里。
+            message = str(exc).strip()[:200]
+            log.warning("B站 bit 下载失败，回退 yt-dlp：%s", message)
+            if vid:
+                stage = "bit 下载失败，改用 yt-dlp：%s" % message
+                db.update(vid, stage=stage)
+                events.publish(vid, {"type": "stage", "stage": stage})
+        else:
+            if vid:
+                stage = _bili_stage_text(result)
+                db.update(vid, stage=stage)
+                events.publish(vid, {"type": "stage", "stage": stage})
+            return result["path"], platform
     return download_generic(url, workdir, cfg, checkpoint), platform
 
 

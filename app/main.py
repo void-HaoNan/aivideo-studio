@@ -154,6 +154,7 @@ RANGED_INT_SETTING_KEYS = {"subs_font_size": (12, 28),
                            "subs_font_size_fullscreen": (12, 48),
                            "subs_bg_opacity": (0, 100)}
 SEARCH_PROVIDER_KEYS = ("", "deepseek")
+DOWNLOAD_QUALITIES = tuple(bili_tools.QUALITY_IDS)
 
 # 插件配对相关设置只能由专用端点维护：通用 PUT 直接改写等于绕过配对与一次性配对码。
 EXTENSION_CONTROL_SETTINGS = {"extension_token", "extension_origin", "extension_pair_code"}
@@ -1193,6 +1194,9 @@ class CliJobReq(BaseModel):
     source: str | None = None
     count: int | None = None
     max_time: int | None = None
+    media_id: str | int | None = None
+    page: int | str | None = None
+    page_size: int | str | None = None
 
 
 @app.post("/api/cli-jobs", status_code=202)
@@ -1201,7 +1205,8 @@ def cli_job_create(req: CliJobReq):
     try:
         return cli_runtime.submit(
             req.platform, action=req.action, source=req.source,
-            count=req.count, max_time=req.max_time)
+            count=req.count, max_time=req.max_time,
+            media_id=req.media_id, page=req.page, page_size=req.page_size)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -3883,6 +3888,10 @@ def _validate_settings(vals: dict):
         raise HTTPException(400, "summary_template 必须是内置总结模板之一")
     if "search_provider" in vals and vals["search_provider"] not in SEARCH_PROVIDER_KEYS:
         raise HTTPException(400, "search_provider 只能是 deepseek 或留空")
+    if "download_quality" in vals \
+            and vals["download_quality"] not in DOWNLOAD_QUALITIES:
+        raise HTTPException(
+            400, "download_quality 只能是 480p / 720p / 1080p / 1080p60 / 4k")
 
 
 def _draft_secret_values(values, keys):

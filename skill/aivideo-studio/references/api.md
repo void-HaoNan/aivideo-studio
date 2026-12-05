@@ -119,7 +119,7 @@ aivideo-cli api GET /api/videos/0123456789ab/cover -o D:\out\cover.jpg
 | GET | `/api/entity-overview` | `entity-overview` | 全库实体归并 |
 | GET | `/api/app/events` | `events` | 全局 SSE：心跳 + `app_shutdown` |
 | GET | `/api/settings` | `settings get` | 密钥以掩码返回 |
-| PUT | `/api/settings` | `settings set --yes` | 体 `{"values": {...}}`；字幕字号拆分为预览 `subs_font_size`（12–28，默认 15）与全屏 `subs_font_size_fullscreen`（12–48，默认 25）；清密钥用值 `"__CLEAR__"`；`setup_completed`/`privacy_accepted`/`copyright_accepted` 由向导写入，不接受通用写入；`subs_overflow` 已废止，写入按未知键返回 400 |
+| PUT | `/api/settings` | `settings set --yes` | 体 `{"values": {...}}`；字幕字号拆分为预览 `subs_font_size`（12–28，默认 15）与全屏 `subs_font_size_fullscreen`（12–48，默认 25）；B站画质 `download_quality` 取 `480p`/`720p`/`1080p`/`1080p60`/`4k`，默认 `720p`，非法值 400；清密钥用值 `"__CLEAR__"`；`setup_completed`/`privacy_accepted`/`copyright_accepted` 由向导写入，不接受通用写入；`subs_overflow` 已废止，写入按未知键返回 400 |
 | GET | `/api/providers` | `settings providers` | 总结服务商预设 |
 | GET | `/api/search-providers` | `settings search-providers` | 检索服务商清单 |
 | GET | `/api/summary-templates` | `settings templates` | 总结模板 |

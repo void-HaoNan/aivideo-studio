@@ -52,6 +52,17 @@ BILI_LATER_RESULT = {
                "pubdate": None}],
 }
 
+BILI_FAV_RESULT = {
+    "media_id": "111111",
+    "page": 1,
+    "items": [{"bvid": "BV1ff411c7mF", "title": "收藏A",
+               "url": "https://www.bilibili.com/video/BV1ff411c7mF",
+               "author": "UP主F", "duration": 75, "cover": None,
+               "pubdate": 1690000300}],
+    "has_more": True,
+    "next_page": 2,
+}
+
 
 class JobTestBase(unittest.TestCase):
     def setUp(self):
@@ -272,6 +283,151 @@ class CacheTests(JobTestBase):
             bili = cli_runtime.submit("bili", source="later", runner=object(),
                                       path="bit", wait=True)
         self.assertTrue(bili["result"]["from_cache"])
+
+
+class FavJobTests(JobTestBase):
+    def test_fav_dispatch_passes_media_page_and_page_size(self):
+        seen = {}
+
+        def fake_fav(media_id, page=1, page_size=20, **kwargs):
+            seen.update(media_id=media_id, page=page, page_size=page_size,
+                        kwargs=kwargs)
+            return dict(BILI_FAV_RESULT)
+
+        with mock.patch.object(bili_tools, "fav_contents",
+                               side_effect=fake_fav):
+            final = cli_runtime.submit(
+                "bili", action="fav", media_id="111111", page=1,
+                page_size=20, runner=object(), path="bit", wait=True)
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(final["action"], "fav")
+        self.assertEqual(final["media_id"], "111111")
+        self.assertEqual(final["page"], 1)
+        self.assertEqual(final["page_size"], 20)
+        self.assertEqual(final["result"]["items"], BILI_FAV_RESULT["items"])
+        self.assertTrue(final["result"]["has_more"])
+        self.assertEqual(final["result"]["next_page"], 2)
+        self.assertEqual(seen["media_id"], "111111")
+        self.assertEqual(seen["page"], 1)
+        self.assertEqual(seen["page_size"], 20)
+        self.assertEqual(seen["kwargs"], {"runner": mock.ANY, "path": "bit"})
+
+    def test_fav_next_page_is_null_when_no_more(self):
+        with mock.patch.object(
+                bili_tools, "fav_contents",
+                return_value={"media_id": "1", "page": 2, "items": [],
+                              "has_more": False}):
+            final = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=2,
+                page_size=20, runner=object(), path="bit", wait=True)
+        self.assertEqual(final["state"], "done")
+        self.assertFalse(final["result"]["has_more"])
+        self.assertIsNone(final["result"]["next_page"])
+
+    def test_fav_defaults_page_and_page_size(self):
+        seen = {}
+
+        def fake_fav(media_id, page=1, page_size=20, **kwargs):
+            seen.update(media_id=media_id, page=page, page_size=page_size)
+            return dict(BILI_FAV_RESULT)
+
+        with mock.patch.object(bili_tools, "fav_contents",
+                               side_effect=fake_fav):
+            final = cli_runtime.submit(
+                "bili", action="fav", media_id="111111", runner=object(),
+                path="bit", wait=True)
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(seen, {"media_id": "111111", "page": 1,
+                                "page_size": 20})
+
+    def test_fav_cache_key_includes_media_page_and_page_size(self):
+        calls = []
+
+        def fake_fav(media_id, page=1, page_size=20, **kwargs):
+            calls.append((media_id, page, page_size))
+            return {"items": [], "has_more": page < 2, "next_page": None}
+
+        with mock.patch.object(bili_tools, "fav_contents",
+                               side_effect=fake_fav):
+            first = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+            cached = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+            next_page = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=2, page_size=20,
+                runner=object(), path="bit", wait=True)
+            other_size = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=1, page_size=10,
+                runner=object(), path="bit", wait=True)
+            other_folder = cli_runtime.submit(
+                "bili", action="fav", media_id="2", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+        self.assertFalse(first["result"]["from_cache"])
+        self.assertTrue(cached["result"]["from_cache"])
+        self.assertFalse(next_page["result"]["from_cache"])
+        self.assertFalse(other_size["result"]["from_cache"])
+        self.assertFalse(other_folder["result"]["from_cache"])
+        self.assertEqual(calls, [("1", 1, 20), ("1", 2, 20),
+                                 ("1", 1, 10), ("2", 1, 20)])
+
+    def test_fav_invalidate_clears_cache_and_marks_inflight_stale(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow(media_id, page=1, page_size=20, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5), "在途收藏夹作业未释放")
+            return dict(BILI_FAV_RESULT)
+
+        with mock.patch.object(bili_tools, "fav_contents", side_effect=slow):
+            job = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=1, page_size=20,
+                runner=object(), path="bit")
+            self.assertTrue(entered.wait(5))
+            cli_runtime.invalidate("bili")
+            release.set()
+            final = cli_runtime.wait(job["job_id"], timeout=5)
+        self.assertEqual(final["state"], "error")
+        self.assertEqual(final["error_kind"], "stale")
+
+        with mock.patch.object(bili_tools, "fav_contents",
+                               return_value=dict(BILI_FAV_RESULT)) as called:
+            fresh = cli_runtime.submit(
+                "bili", action="fav", media_id="1", page=1, page_size=20,
+                runner=object(), path="bit", wait=True)
+        self.assertFalse(fresh["result"]["from_cache"],
+                         "登录变化后不得复用旧账号收藏夹缓存")
+        called.assert_called_once()
+
+    def test_fav_validation(self):
+        cases = (
+            {"media_id": None},
+            {"media_id": "   "},
+            {"media_id": "1", "page": 0},
+            {"media_id": "1", "page": -1},
+            {"media_id": "1", "page": "abc"},
+            {"media_id": "1", "page": 1.5},
+            {"media_id": "1", "page": True},
+            {"media_id": "1", "page_size": 0},
+            {"media_id": "1", "page_size": 21},
+            {"media_id": "1", "page_size": "abc"},
+            {"media_id": "1", "page_size": 1.5},
+            {"media_id": "1", "page_size": True},
+        )
+        for kwargs in cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    cli_runtime.submit("bili", action="fav", **kwargs)
+        with self.assertRaises(ValueError):
+            cli_runtime.submit("douyin", action="fav", media_id="1")
+        with self.assertRaises(ValueError):
+            cli_runtime.submit("bili", action="fav", media_id="1",
+                               source="history")
+        with self.assertRaises(ValueError):
+            cli_runtime.submit("bili", action="fav", media_id="1",
+                               max_time=1)
 
 
 class TimeoutTests(JobTestBase):
@@ -529,6 +685,50 @@ class CliJobEndpointTests(_ApiBase):
         self.assertEqual(final["result"]["items"],
                          BILI_HISTORY_RESULT["items"])
 
+    def test_create_and_poll_bili_fav(self):
+        with mock.patch.object(bili_tools, "fav_contents",
+                               return_value=dict(BILI_FAV_RESULT)) as called:
+            status, created = self._post_job({
+                "platform": "bili", "action": "fav", "media_id": "111111",
+                "page": 1, "page_size": 20})
+            self.assertEqual(status, 202)
+            final = self._poll(created["job_id"])
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(final["action"], "fav")
+        self.assertEqual(final["result"]["items"], BILI_FAV_RESULT["items"])
+        self.assertTrue(final["result"]["has_more"])
+        self.assertEqual(final["result"]["next_page"], 2)
+        called.assert_called_once()
+        args, kwargs = called.call_args
+        self.assertEqual(args[:1], ("111111",))
+        self.assertEqual(kwargs.get("page"), 1)
+        self.assertEqual(kwargs.get("page_size"), 20)
+
+    def test_fav_invalid_parameters_are_400_without_job(self):
+        cases = (
+            {"platform": "bili", "action": "fav"},
+            {"platform": "bili", "action": "fav", "media_id": "  "},
+            {"platform": "bili", "action": "fav", "media_id": "1", "page": 0},
+            {"platform": "bili", "action": "fav", "media_id": "1",
+             "page": -1},
+            {"platform": "bili", "action": "fav", "media_id": "1",
+             "page": "abc"},
+            {"platform": "bili", "action": "fav", "media_id": "1",
+             "page_size": 0},
+            {"platform": "bili", "action": "fav", "media_id": "1",
+             "page_size": 21},
+            {"platform": "bili", "action": "fav", "media_id": "1",
+             "source": "history"},
+            {"platform": "douyin", "action": "fav", "media_id": "1"},
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                with mock.patch.object(bili_tools, "fav_contents") as called:
+                    status, body = self._post_job(payload)
+                self.assertEqual(status, 400)
+                self.assertIn("detail", body)
+                called.assert_not_called()
+
     def test_cache_hit_is_reported(self):
         with mock.patch.object(douyin_official, "list_works",
                                return_value=dict(DOUYIN_RESULT)):
@@ -576,6 +776,26 @@ class CliJobEndpointTests(_ApiBase):
 
 
 class MainCacheInvalidationTests(_ApiBase):
+    def test_bili_logout_invalidates_fav_cache(self):
+        with mock.patch.object(bili_tools, "fav_contents",
+                               return_value=dict(BILI_FAV_RESULT)):
+            _, created = self._post_job({
+                "platform": "bili", "action": "fav", "media_id": "111111",
+                "page": 1, "page_size": 20})
+            self._poll(created["job_id"])
+        with mock.patch.object(bili_tools, "logout",
+                               return_value={"ok": True}):
+            status, _ = self._request("POST", "/api/bili/logout")
+        self.assertEqual(status, 200)
+        with mock.patch.object(bili_tools, "fav_contents",
+                               return_value=dict(BILI_FAV_RESULT)) as called:
+            _, created = self._post_job({
+                "platform": "bili", "action": "fav", "media_id": "111111",
+                "page": 1, "page_size": 20})
+            final = self._poll(created["job_id"])
+        self.assertFalse(final["result"]["from_cache"])
+        called.assert_called_once()
+
     def test_logout_invalidates_job_cache(self):
         payload = {"items": [], "has_more": False}
         with mock.patch.object(douyin_official, "list_works",

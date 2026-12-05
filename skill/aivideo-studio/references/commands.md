@@ -823,8 +823,15 @@ aivideo-cli --timeout 600 videos translate run 0123456789ab --yes-cost
 | `subs_font_size_fullscreen` | 12–48 的整数 | 25 | 全屏字幕字号（px） |
 | `subs_bg_opacity` | 0–100 的整数 | 62 | 悬浮字幕背景不透明度（%） |
 | `auto_summarize_enabled` | 布尔 | `true` | 新任务完成后是否自动生成付费摘要 |
+| `download_quality` | `480p` / `720p` / `1080p` / `1080p60` / `4k` | `720p` | B站下载画质；非法值返回 400 |
 
 字幕字号按显示模式拆分：预览窗口用 `subs_font_size`（12–28，默认 15），全屏用 `subs_font_size_fullscreen`（12–48，默认 25），两者独立保存、互不影响。位置规则随模式变化：预览窗口字幕下移至播放预览条（贴近进度条，bottom 约 6–8px），全屏保持标准字幕位（bottom 84px），进出全屏时自动重算布局。
+
+`download_quality` 只影响 B站链接：本机 `bit` 已安装且已登录时用登录态取流（`bit video download -Q <id> -e avc`，质量 id：480p=32、720p=64、1080p=80、1080p60=116、4k=120），1080P 及以上不支持时自动回退 720P；`bit` 不可用、未登录或回退后仍失败则走 yt-dlp 默认路径。抖音、YouTube 与本地文件不使用该设置。
+
+```powershell
+aivideo-cli settings set --set download_quality=1080p --yes
+```
 
 悬浮字幕溢出固定为平滑滚动（三段曲线 + 20 字符/秒封顶 + 超速自动分段），没有对应设置项；
 `subs_overflow` 已废止，写入会按未知键返回 400。

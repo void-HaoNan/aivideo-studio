@@ -46,8 +46,8 @@ PENDING_STATUSES = frozenset({
 })
 EXPIRED_STATUSES = frozenset({"expired", "timeout", "timed_out"})
 DEFAULT_RETRY_SECONDS = 2
-PROBE_TIMEOUT = 5.0
-PROBE_CACHE_TTL_SECONDS = 30.0
+PROBE_TIMEOUT = 25.0
+PROBE_CACHE_TTL_SECONDS = 3600.0
 STATUS_CACHE_TTL_SECONDS = 10.0
 
 INSTALL_HINT = (
@@ -218,9 +218,9 @@ def probe_cli(path, runner=None, timeout=PROBE_TIMEOUT, force=False):
     except FileNotFoundError:
         outcome = {"state": "missing", "version": None}
     except (subprocess.TimeoutExpired, TimeoutError):
-        outcome = {"state": "checking", "version": None}
+        outcome = {"state": "degraded", "version": None}
     except (OSError, subprocess.SubprocessError):
-        outcome = {"state": "checking", "version": None}
+        outcome = {"state": "degraded", "version": None}
     else:
         _returncode, stdout, stderr = _unpack(result)
         # 能启动就说明已安装；--version 不支持的 CLI 也只是版本未知，
@@ -627,8 +627,9 @@ def _status_payload(runner, exe, update_available):
         return _not_installed_payload(update_available)
     version = probe["version"] or known_cli_version(exe)
     compatible = cli_versions.is_compatible(version)
-    if probe["state"] == "checking":
-        # 超时/文件被占用等瞬时失败：保持“检查中”，不误报未安装。
+    if probe["state"] == "degraded" and _install_pending("douyin"):
+        # 只有真实安装/替换进行时才显示“检查中”；探测超时仅视为版本未知，
+        # 不再让界面卡在“正在检查 CLI”。
         return _checking_payload(update_available, installed=True,
                                  version=version)
     if version:
@@ -739,8 +740,17 @@ def _item_from_entry(entry):
     if not item_id:
         return None
 
+    # 收藏夹 Items 里图文作品带非空 ``Images``，没有视频媒体；保留下来供前端
+    # 标注并打开分享页，而不是当作无效条目丢弃。
+    images = info.get("Images")
+    if images is None:
+        images = entry.get("Images")
+    kind = "images" if isinstance(images, (list, dict)) and images else "video"
+
     title = ""
-    for key in ("ItemTitle", "Caption", "Desc"):
+    title_keys = (("Caption", "Desc", "ItemTitle") if kind == "images"
+                  else ("ItemTitle", "Caption", "Desc"))
+    for key in title_keys:
         value = base.get(key)
         if isinstance(value, str) and value.strip():
             title = value.strip()
@@ -749,14 +759,15 @@ def _item_from_entry(entry):
     url = share.get("Url")
     url = url.strip() if isinstance(url, str) else ""
     if not url:
-        url = "https://www.douyin.com/video/%s" % item_id
+        url = ("https://www.douyin.com/note/%s" if kind == "images"
+               else "https://www.douyin.com/video/%s") % item_id
 
     try:
         create_time = int(base.get("CreateTime") or 0)
     except (TypeError, ValueError):
         create_time = 0
     return {"item_id": item_id, "title": title, "url": url,
-            "create_time": create_time}
+            "create_time": create_time, "kind": kind}
 
 
 def _nickname_from_entry(entry):

@@ -390,6 +390,23 @@ class SettingsReorgContractTest(unittest.TestCase):
                               if node.attrs.get("data-a")]), 7,
                          "强调色色块应随外观并入常规页")
 
+    def test_general_page_exposes_default_download_quality_dropdown(self):
+        general = self._section("常规")
+        select = _by_id(general, "setDownloadQuality")
+        self.assertIsNotNone(select, "常规页缺少默认下载画质下拉")
+        self.assertEqual(select.tag, "select")
+        self.assertEqual(select.attrs.get("name"), "download_quality")
+        options = [node for node in select.walk() if node.tag == "option"]
+        self.assertEqual(
+            [(node.attrs.get("value"), _normalized_text(node)) for node in options],
+            [("480p", "480P"), ("720p", "720P"), ("1080p", "1080P"),
+             ("1080p60", "1080P60"), ("4k", "4K")])
+        self.assertEqual([node.attrs.get("value") for node in options
+                          if "selected" in node.attrs], ["720p"],
+                         "默认下载画质必须是 720P")
+        self.assertIn("选择 1080P 但当前视频不支持时自动回退 720P",
+                      _normalized_text(general))
+
     def test_models_system_and_account_tabs_keep_their_controls(self):
         expected = {
             "模型与 API": ("setKey", "setTest", "setAsrBackend", "setAsrKey",
@@ -1183,6 +1200,24 @@ class DouyinScanLoginAndBatchLayoutTest(unittest.TestCase):
         self.assertIn("douyin-item-select", block)
         self.assertIn('type="checkbox"', block)
         self.assertIn("douyin-item-import", block)
+        self.assertIn('target="_blank"', block,
+                      "条目标题应是可点击原始链接")
+        self.assertIn('rel="noopener noreferrer"', block)
+        self.assertIn("douyin-item-kind", block, "图文条目需要小徽标")
+        self.assertIn("图文", block)
+
+    def test_bili_row_template_links_to_original_video(self):
+        start = JS.index("function biliItemRow(item,index){")
+        block = JS[start:JS.index("\n}\n", start)]
+        self.assertIn('target="_blank"', block)
+        self.assertIn('rel="noopener noreferrer"', block)
+        self.assertIn("douyin-item-title", block)
+
+    def test_images_badge_and_title_link_use_blue_tokens(self):
+        self.assertIn("--badge-blue:", CSS, "图文徽标需要独立蓝色令牌")
+        self.assertRegex(CSS, r"\.douyin-item-kind\{[^}]*color:var\(--badge-blue\)")
+        self.assertRegex(CSS, r"a\.douyin-item-title\{[^}]*text-decoration:none")
+        self.assertRegex(CSS, r"\.douyin-item-title-row\{[^}]*display:flex")
 
     def test_blue_theme_styles_for_tabs_selection_and_qr(self):
         self.assertRegex(CSS, r'\.douyin-tab\[aria-selected="true"\]\{[^}]*var\(--accent')
@@ -1211,27 +1246,48 @@ class BiliDiscoveryCardLayoutTest(unittest.TestCase):
         tabs = _by_id(DOCUMENT, "biliActions")
         self.assertIsNotNone(tabs)
         self.assertEqual(tabs.attrs.get("role"), "tablist")
-        expected = {"biliHistory": "观看历史", "biliLater": "稍后再看"}
+        expected = {"biliHistory": "观看历史", "biliFav": "我的收藏"}
         for element_id, label in expected.items():
             tab = _by_id(DOCUMENT, element_id)
             self.assertIsNotNone(tab, "缺少 #%s" % element_id)
             self.assertEqual(tab.attrs.get("role"), "tab")
             self.assertIn(label, _normalized_text(tab))
+        self.assertIsNone(_by_id(DOCUMENT, "biliLater"),
+                          "B站“稍后再看”tab 必须从面板删除")
         self.assertEqual(_by_id(DOCUMENT, "biliHistory").attrs.get("aria-selected"),
                          "true")
-        self.assertEqual(_by_id(DOCUMENT, "biliLater").attrs.get("aria-selected"),
+        self.assertEqual(_by_id(DOCUMENT, "biliFav").attrs.get("aria-selected"),
                          "false")
-        self.assertIsNone(_by_id(DOCUMENT, "biliFav"),
-                          "作业层不提供 B站收藏夹来源，界面不得保留无效 tab")
+        self.assertEqual(len(tabs.children), 2,
+                         "B站来源 tabs 只保留观看历史与我的收藏")
+
+    def test_later_tab_loading_logic_is_removed_from_panel(self):
+        self.assertNotIn('#biliLater', JS, "面板不得再绑定稍后再看入口")
+        self.assertNotIn('"稍后再看"', JS, "面板文案不得再出现稍后再看")
+        self.assertIn('const BILI_SOURCES=["history","fav"]', JS)
+        start = JS.index("async function biliPrefetchBoth(){")
+        block = JS[start:JS.index("\n}\n", start)]
+        self.assertIn('const sources=["history"]', block,
+                      "展开 B站卡片只预取观看历史")
+        self.assertNotIn('"later"', block)
 
     def test_body_has_list_pagination_batch_progress_and_login(self):
         body = _by_id(DOCUMENT, "biliBody")
         self.assertEqual(body.attrs.get("role"), "tabpanel")
         self.assertIn("hidden", body.attrs)
         self.assertIsNotNone(_by_id(DOCUMENT, "biliList"))
+        folder_bar = _by_id(DOCUMENT, "biliFolderBar")
+        self.assertIsNotNone(folder_bar, "收藏夹 tab 缺少收藏夹下拉容器")
+        self.assertIn("hidden", folder_bar.attrs)
+        folder_select = _by_id(DOCUMENT, "biliFolderSelect")
+        self.assertEqual(folder_select.tag, "select")
+        self.assertIn("收藏夹", folder_select.attrs.get("aria-label", ""))
         end = _by_id(DOCUMENT, "biliEnd")
         self.assertIn("已全部加载", _normalized_text(end))
         self.assertIn("hidden", end.attrs)
+        more = _by_id(DOCUMENT, "biliMore")
+        self.assertIn("加载更多", _normalized_text(more))
+        self.assertIn("hidden", more.attrs)
         select_all = _by_id(DOCUMENT, "biliSelectAll")
         self.assertEqual(select_all.attrs.get("aria-pressed"), "false")
         self.assertIn("全选", _normalized_text(select_all))

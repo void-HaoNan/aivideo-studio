@@ -876,31 +876,32 @@ class LoginBeginTests(unittest.TestCase):
         self.assertIsNone(data["qr_data_url"])
 
 
-class VisibleTerminalSpawnerTests(unittest.TestCase):
-    def test_default_spawner_opens_title_window_with_qr_method(self):
+class HiddenSpawnerTests(unittest.TestCase):
+    def test_default_spawner_launches_hidden_process_without_terminal(self):
         exe = r"C:\Program Files\bit\bit.exe"
         with mock.patch.object(bili_tools.subprocess, "Popen") as popen:
             bili_tools.default_spawner(
                 [exe, "auth", "login", "--method", "qr"])
         self.assertEqual(popen.call_count, 1)
         command = popen.call_args.args[0]
-        self.assertIsInstance(command, str)
-        self.assertTrue(command.startswith("cmd /c start "), command)
-        self.assertIn('"B站登录"', command)
-        self.assertIn("cmd /k", command)
-        self.assertIn('auth login --method qr', command)
-        self.assertIn('"%s"' % exe, command)
+        self.assertIsInstance(command, list)
+        self.assertEqual(command, [exe, "auth", "login", "--method", "qr"])
         kwargs = popen.call_args.kwargs
-        self.assertNotIn("creationflags", kwargs,
-                         "可见终端不能再带 CREATE_NO_WINDOW")
-        self.assertNotIn("stdin", kwargs)
+        self.assertEqual(kwargs.get("creationflags"),
+                         bili_tools.CREATE_NO_WINDOW,
+                         "后台隐藏进程必须带 CREATE_NO_WINDOW，不再弹终端")
+        self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+        self.assertEqual(kwargs.get("stdout"), subprocess.PIPE)
+        self.assertEqual(kwargs.get("stderr"), subprocess.PIPE)
 
-    def test_command_quotes_bare_executable(self):
-        command = bili_tools.terminal_command(
-            [r"C:\tools\bit.exe", "auth", "login", "--method", "qr"])
-        self.assertIn("start", command)
-        self.assertIn(r"C:\tools\bit.exe", command)
-        self.assertIn("--method qr", command)
+    def test_spawner_preserves_executable_path_with_spaces(self):
+        with mock.patch.object(bili_tools.subprocess, "Popen") as popen:
+            bili_tools.default_spawner(
+                [r"C:\Program Files\bit\bit.exe", "auth", "login",
+                 "--method", "qr"])
+        command = popen.call_args.args[0]
+        self.assertEqual(command[0], r"C:\Program Files\bit\bit.exe",
+                         "含空格路径按参数列表原样传递，不经 shell 引号处理")
 
 
 class LoginCompleteTests(unittest.TestCase):
@@ -1081,14 +1082,68 @@ class FavContentsTests(unittest.TestCase):
         self.assertEqual(items[2]["duration"], 3723)
         self.assertIsNone(items[2]["cover"])
         self.assertEqual(runner.calls[0]["argv"],
-                         ["bit", "fav", "show", "111111", "--json"])
+                         ["bit", "fav", "show", "111111", "--page-size", "20",
+                          "--json"])
 
     def test_page_flag_is_forwarded(self):
         runner = FakeRunner(business=_proc(_envelope(FAV_PAYLOAD)))
         bili_tools.fav_contents("111111", runner=runner, path="bit", page=3)
         self.assertEqual(runner.calls[0]["argv"],
                          ["bit", "fav", "show", "111111", "--page", "3",
-                          "--json"])
+                          "--page-size", "20", "--json"])
+
+    def test_page_size_flag_is_forwarded(self):
+        runner = FakeRunner(business=_proc(_envelope(FAV_PAYLOAD)))
+        bili_tools.fav_contents("111111", runner=runner, path="bit", page=2,
+                                page_size=5)
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["bit", "fav", "show", "111111", "--page", "2",
+                          "--page-size", "5", "--json"])
+
+    def test_page_size_is_validated(self):
+        runner = FakeRunner(business=_proc(_envelope(FAV_PAYLOAD)))
+        for value in (0, 21, "abc", 1.5, True):
+            with self.subTest(page_size=value):
+                with self.assertRaises(ValueError):
+                    bili_tools.fav_contents("1", runner=runner, path="bit",
+                                            page_size=value)
+        for value in (1, 20):
+            with self.subTest(page_size=value):
+                result = bili_tools.fav_contents("1", runner=runner,
+                                                 path="bit", page_size=value)
+                self.assertIn("items", result)
+
+    def test_full_page_infers_has_more(self):
+        payload = {"items": [{"bvid": "BV1xx411c7mD"},
+                             {"bvid": "BV1yy411c7mE"}]}
+        runner = FakeRunner(business=_proc(_envelope(payload)))
+        full = bili_tools.fav_contents("1", runner=runner, path="bit",
+                                       page=1, page_size=2)
+        self.assertTrue(full["has_more"])
+        self.assertEqual(full["next_page"], 2)
+        partial = bili_tools.fav_contents("1", runner=runner, path="bit",
+                                          page=1, page_size=3)
+        self.assertFalse(partial["has_more"])
+        self.assertIsNone(partial["next_page"])
+
+    def test_camel_case_and_total_pagination_are_tolerated(self):
+        runner = FakeRunner(business=_proc(_envelope({
+            "items": [{"bvid": "BV1xx411c7mD"}],
+            "hasMore": True,
+        })))
+        camel = bili_tools.fav_contents("1", runner=runner, path="bit",
+                                        page=4)
+        self.assertTrue(camel["has_more"])
+        self.assertEqual(camel["next_page"], 5)
+
+        runner = FakeRunner(business=_proc(_envelope({
+            "items": [{"bvid": "BV1xx411c7mD"}],
+            "total": 3,
+        })))
+        total = bili_tools.fav_contents("1", runner=runner, path="bit",
+                                        page=1)
+        self.assertTrue(total["has_more"])
+        self.assertEqual(total["next_page"], 2)
 
     def test_shared_name_is_tolerated(self):
         runner = FakeRunner(business=_proc(_envelope({

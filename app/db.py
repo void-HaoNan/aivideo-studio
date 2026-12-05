@@ -1776,6 +1776,8 @@ DEFAULT_SETTINGS = {
     "setup_completed": False,
     # 上次打开的本地导入目录，便于下次直接定位
     "last_local_dir": "",
+    # B站下载画质：bit 已登录时优先按此清晰度取流；1080P 及以上不支持时回退 720P
+    "download_quality": "720p",
     # 画面文字优化开关（感知哈希去重 / 场景切换抽帧）
     "ocr_dedup_phash": False,
     "ocr_scene_detect": False,

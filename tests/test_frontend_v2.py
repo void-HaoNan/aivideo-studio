@@ -186,6 +186,31 @@ globalThis.__v2scenarios = {
     };
   },
 
+  async v2_download_quality_setting() {
+    await v2flush(120);
+    const select = v2q('#setDownloadQuality');
+    const hint = v2q('#setDownloadQualityHint');
+    const before = {
+      value: select ? select.value : null,
+      options: select ? v2all('#setDownloadQuality option')
+        .map(option => [option.value, option.textContent]) : [],
+      hint: hint ? hint.textContent : ''
+    };
+    v2q('#settingsBtn').onclick();
+    await v2flush(120);
+    select.value = '1080p';
+    v2fire(select, 'change', { target: select });
+    const dirty = v2q('#setSave').textContent;
+    await v2q('#setSave').onclick();
+    await v2flush(120);
+    return {
+      before,
+      dirty,
+      savedValue: v2body('PUT', '/api/settings') ?
+        v2body('PUT', '/api/settings').values.download_quality : null
+    };
+  },
+
   async v2_qa_flow() {
     const data = {
       video: { status: 'done', tags: [], ocr_status: 'ok', vision_status: 'skipped' },
@@ -4475,6 +4500,28 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       text: acText('#accountInstallText-douyin'),
       posts: acCount('/api/douyin/official/install')
     };
+  },
+
+  async v2_douyin_original_links_and_images() {
+    await v2flush(160);
+    await dyOpenCard();
+    await v2flush(260);
+    const rows = [...v2q('#douyinList').querySelectorAll('.douyin-item')];
+    return {
+      rows: rows.map(row => {
+        const title = row.querySelector('.douyin-item-title');
+        const link = row.querySelector('a.douyin-item-title');
+        const badge = row.querySelector('.douyin-item-kind');
+        return {
+          title: title ? title.textContent : '',
+          tag: title ? title.tagName : '',
+          href: link ? link.getAttribute('href') : '',
+          target: link ? link.getAttribute('target') : '',
+          rel: link ? link.getAttribute('rel') : '',
+          badge: badge ? badge.textContent : ''
+        };
+      })
+    };
   }
 });
 """
@@ -4743,15 +4790,16 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       rows: cjRows('#biliList').length,
       titles: cjTitles('#biliList'),
       text: dyText('#biliList'),
-      gets: cjGets().length
-    };
-    await dyClick('#biliLater');
-    await v2flush(80);
-    const later = {
-      rows: cjRows('#biliList').length,
-      titles: cjTitles('#biliList'),
-      posts: cjBodies().filter(body => body.platform === 'bili').length,
-      selected: v2q('#biliLater').getAttribute('aria-selected')
+      gets: cjGets().length,
+      links: cjRows('#biliList').map(row => {
+        const link = row.querySelector('a.douyin-item-title');
+        return link ? {
+          tag: link.tagName,
+          href: link.getAttribute('href'),
+          target: link.getAttribute('target'),
+          rel: link.getAttribute('rel')
+        } : null;
+      })
     };
     await dyClick('#biliHistory');
     await v2flush(80);
@@ -4773,10 +4821,106 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
       starting,
       done,
       history,
-      later,
       posts: dyPosts().map(row => row.body && row.body.url),
-      progress: dyText('#biliProgress')
+      progress: dyText('#biliProgress'),
+      laterExists: !!v2q('#biliLater')
     };
+  },
+
+  async v2_bili_fav_jobs() {
+    await v2flush(240);
+    const card = v2q('#biliCard');
+    card.open = true;
+    v2fire(card, 'toggle', { target: card });
+    await v2flush(160);
+    await dyClick('#biliFav');
+    await v2flush(160);
+    const folderSelect = v2q('#biliFolderSelect');
+    const folderCalls = v2details()
+      .filter(row => row.url === '/api/bili/folders').length;
+    const favPosts = () => cjBodies().filter(body =>
+      body.platform === 'bili' && body.action === 'fav');
+    const first = {
+      folderCalls,
+      options: [...folderSelect.querySelectorAll('option')]
+        .map(option => option.textContent),
+      value: folderSelect.value,
+      folderBarHidden: dyProp('#biliFolderBar', 'hidden'),
+      posts: favPosts(),
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      links: cjRows('#biliList').map(row => {
+        const link = row.querySelector('a.douyin-item-title');
+        return link ? {
+          href: link.getAttribute('href'),
+          target: link.getAttribute('target'),
+          rel: link.getAttribute('rel')
+        } : null;
+      }),
+      moreHidden: dyProp('#biliMore', 'hidden'),
+      endHidden: dyProp('#biliEnd', 'hidden')
+    };
+    const moreTask = dyClick('#biliMore');
+    await v2flush(60);
+    const pending = {
+      label: dyText('#biliMore'),
+      disabled: dyProp('#biliMore', 'disabled'),
+      hidden: dyProp('#biliMore', 'hidden'),
+      posts: favPosts().length
+    };
+    runTimers();
+    await v2flush(80);
+    runTimers();
+    await v2flush(120);
+    await moreTask;
+    const appended = {
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      posts: favPosts(),
+      moreHidden: dyProp('#biliMore', 'hidden'),
+      endHidden: dyProp('#biliEnd', 'hidden'),
+      endText: dyText('#biliEnd')
+    };
+    const rows = cjRows('#biliList');
+    [0, 1].forEach(index => {
+      const box = rows[index].querySelector('.douyin-item-select');
+      box.checked = true;
+      v2fire(box, 'change', { target: box });
+    });
+    await dyClick('#biliImportSelected');
+    await v2flush(400);
+    const imported = {
+      posts: dyPosts().map(row => row.body && row.body.url),
+      progress: dyText('#biliProgress'),
+      failed: rows.filter(row => row.dataset.state === 'failed').length,
+      notes: rows.map(row => {
+        const note = row.querySelector('.douyin-item-note');
+        return note ? note.textContent : '';
+      }),
+      batchLabel: dyText('#biliImportSelected')
+    };
+    folderSelect.value = '222';
+    v2fire(folderSelect, 'change', { target: folderSelect });
+    await v2flush(160);
+    const switched = {
+      value: v2q('#biliFolderSelect').value,
+      rows: cjRows('#biliList').length,
+      titles: cjTitles('#biliList'),
+      posts: favPosts().slice(-1)[0],
+      moreHidden: dyProp('#biliMore', 'hidden'),
+      endHidden: dyProp('#biliEnd', 'hidden'),
+      endText: dyText('#biliEnd'),
+      checked: cjRows('#biliList')
+        .filter(row => row.querySelector('.douyin-item-select').checked).length
+    };
+    await dyClick('#biliHistory');
+    await v2flush(120);
+    const back = {
+      folderBarHidden: dyProp('#biliFolderBar', 'hidden'),
+      selected: v2q('#biliHistory').getAttribute('aria-selected'),
+      rows: cjRows('#biliList').length
+    };
+    return { first, pending, appended, imported, switched, back };
   }
 });
 """
@@ -4818,6 +4962,9 @@ function v2JobPick(body) {
     if (def.source !== undefined && String(def.source) !== String(body.source || '')) return false;
     if (def.max_time !== undefined && Number(def.max_time) !== Number(body.max_time)) return false;
     if (def.count !== undefined && Number(def.count) !== Number(body.count)) return false;
+    if (def.media_id !== undefined && String(def.media_id) !== String(body.media_id)) return false;
+    if (def.page !== undefined && Number(def.page) !== Number(body.page)) return false;
+    if (def.page_size !== undefined && Number(def.page_size) !== Number(body.page_size)) return false;
     return true;
   });
 }
@@ -5160,6 +5307,26 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(r["saved"]["putBody"]["values"]["token_budget_per_task"], 12000)
         self.assertFalse(r["closed"]["open"])
         self.assertEqual(r["closed"]["puts"], 1, "关闭设置不得写入后端")
+
+    def test_download_quality_setting_defaults_to_720p_and_saves_selected_value(self):
+        r = self.run_scenario("v2_download_quality_setting", self.config())
+        before = r["before"]
+        self.assertEqual(before["value"], "720p", "未保存时默认 720P")
+        self.assertEqual(before["options"], [
+            ["480p", "480P"], ["720p", "720P"], ["1080p", "1080P"],
+            ["1080p60", "1080P60"], ["4k", "4K"],
+        ])
+        self.assertIn("选择 1080P 但当前视频不支持时自动回退 720P",
+                      before["hint"])
+        self.assertEqual(r["dirty"], "保存设置（有未保存修改）")
+        self.assertEqual(r["savedValue"], "1080p",
+                         "保存载荷必须携带 download_quality")
+
+    def test_download_quality_setting_loads_saved_value(self):
+        cfg = self.config(settings=dict(BASE_SETTINGS, download_quality="4k"))
+        r = self.run_scenario("v2_download_quality_setting", cfg)
+        self.assertEqual(r["before"]["value"], "4k",
+                         "已保存的画质必须在设置页回显")
 
     # ---------------- Q&A ----------------
     def test_qa_stream_load_render_status_and_clear(self):
@@ -7496,9 +7663,8 @@ class FrontendV2Test(unittest.TestCase):
         self.assertTrue(r["escaped"]["hidden"], "Esc 关闭必须保留")
         self.assertEqual(r["escaped"]["expanded"], "false")
 
-    def test_bili_discovery_uses_jobs_for_history_and_later(self):
+    def test_bili_discovery_uses_jobs_for_history_only(self):
         history_first = self._bili_items(2)
-        later = self._bili_items(1, start=7)
         cfg = self.config(v2Routes=[
             {"method": "GET", "url": "/api/bili/status",
              "response": {"installed": True, "logged_in": True,
@@ -7513,25 +7679,22 @@ class FrontendV2Test(unittest.TestCase):
                                             "has_more": False,
                                             "next_max_time": None}},
             ]},
-            {"platform": "bili", "source": "later", "states": [
-                {"state": "running"},
-                {"state": "done", "result": {"items": later,
-                                            "has_more": False,
-                                            "next_max_time": None}},
-            ]},
         ])
         r = self.run_scenario("v2_bili_discovery_jobs", cfg)
-        self.assertEqual(sorted(r["starting"]["sources"]), ["history", "later"],
-                         "展开 B站卡片时并行预取观看历史与稍后再看两个 tab")
+        self.assertEqual(r["starting"]["sources"], ["history"],
+                         "展开 B站卡片只预取观看历史")
         self.assertFalse(r["starting"]["actionsHidden"])
         self.assertIn("正在读取", r["starting"]["text"])
         self.assertEqual(r["done"]["rows"], 2)
         self.assertEqual(r["done"]["titles"], ["B站视频1", "B站视频2"])
-        self.assertEqual(r["later"]["rows"], 1, "稍后再看 tab 应复用预取缓存")
-        self.assertEqual(r["later"]["titles"], ["B站视频7"])
-        self.assertEqual(r["later"]["selected"], "true")
-        self.assertEqual(r["later"]["posts"], 2,
-                         "两个 tab 各提交一次作业，切换只读缓存")
+        self.assertFalse(r["laterExists"],
+                         "B站“稍后再看”tab 必须从面板删除")
+        self.assertEqual(r["done"]["links"], [
+            {"tag": "A", "href": "https://www.bilibili.com/video/BV1xx411c7m1",
+             "target": "_blank", "rel": "noopener noreferrer"},
+            {"tag": "A", "href": "https://www.bilibili.com/video/BV1xx411c7m2",
+             "target": "_blank", "rel": "noopener noreferrer"},
+        ], "B站条目标题必须渲染为新窗口打开的原始链接")
         self.assertEqual(r["history"]["rows"], 2, "历史 tab 仍复用预取缓存")
         self.assertEqual(r["history"]["titles"], ["B站视频1", "B站视频2"])
         self.assertEqual(r["history"]["selected"], "true")
@@ -7542,6 +7705,106 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("导入完成", r["progress"])
         self.assertFalse(any(body.get("max_time") for body in r["starting"]["posts"]),
                          "B站作业不得发送只属于抖音的 max_time 游标")
+
+    def test_bili_favorites_folder_select_pagination_and_batch_import(self):
+        first_page = self._bili_items(2)
+        second_page = self._bili_items(1, start=11)
+        other_folder = self._bili_items(2, start=21)
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/bili/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.4", "account_id": "42",
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/bili/folders",
+             "response": {"items": [
+                 {"media_id": "111", "title": "默认收藏夹", "count": 3},
+                 {"media_id": "222", "title": "学习收藏", "count": 1},
+             ]}},
+            {"method": "POST", "url": "/api/videos", "responses": [
+                {"id": "new1", "reused": False},
+                {"status": 409, "detail": "该链接已在任务列表中"},
+            ]},
+        ], v2Jobs=[
+            {"platform": "bili", "source": "history", "immediate": {
+                "state": "done", "result": {"items": [], "has_more": False}}},
+            {"platform": "bili", "action": "fav", "source": "fav",
+             "media_id": "111", "page": 1, "page_size": 20, "immediate": {
+                 "state": "done", "result": {
+                     "media_id": "111", "page": 1, "items": first_page,
+                     "has_more": True, "next_page": 2, "from_cache": False}}},
+            {"platform": "bili", "action": "fav", "source": "fav",
+             "media_id": "111", "page": 2, "page_size": 20, "states": [
+                 {"state": "running"},
+                 {"state": "done", "result": {
+                     "media_id": "111", "page": 2, "items": second_page,
+                     "has_more": False, "next_page": None,
+                     "from_cache": False}}]},
+            {"platform": "bili", "action": "fav", "source": "fav",
+             "media_id": "222", "page": 1, "page_size": 20, "immediate": {
+                 "state": "done", "result": {
+                     "media_id": "222", "page": 1, "items": other_folder,
+                     "has_more": False, "next_page": None,
+                     "from_cache": False}}},
+        ])
+        r = self.run_scenario("v2_bili_fav_jobs", cfg)
+        first = r["first"]
+        self.assertEqual(first["folderCalls"], 1, "收藏 tab 必须读取一次收藏夹列表")
+        self.assertEqual(first["options"],
+                         ["默认收藏夹（3）", "学习收藏（1）"],
+                         "下拉必须显示标题与数量")
+        self.assertEqual(first["value"], "111", "默认选中第一个收藏夹")
+        self.assertFalse(first["folderBarHidden"])
+        self.assertEqual(len(first["posts"]), 1)
+        self.assertEqual(first["posts"][0], {
+            "platform": "bili", "action": "fav", "source": "fav",
+            "media_id": "111", "page": 1, "page_size": 20})
+        self.assertEqual(first["rows"], 2)
+        self.assertEqual(first["titles"], ["B站视频1", "B站视频2"])
+        self.assertEqual([link["href"] for link in first["links"]], [
+            "https://www.bilibili.com/video/BV1xx411c7m1",
+            "https://www.bilibili.com/video/BV1xx411c7m2",
+        ], "收藏 tab 条目同样要能点击原标题链接")
+        for link in first["links"]:
+            self.assertEqual(link["target"], "_blank")
+            self.assertEqual(link["rel"], "noopener noreferrer")
+        self.assertFalse(first["moreHidden"], "还有下一页时必须显示加载更多")
+        self.assertTrue(first["endHidden"], "还有下一页时不得显示已全部加载")
+        self.assertEqual(r["pending"]["label"], "正在加载…")
+        self.assertTrue(r["pending"]["disabled"])
+        self.assertFalse(r["pending"]["hidden"])
+        appended = r["appended"]
+        self.assertEqual(appended["rows"], 3, "加载更多必须追加而不是替换")
+        self.assertEqual(appended["titles"],
+                         ["B站视频1", "B站视频2", "B站视频11"])
+        self.assertEqual(appended["posts"][-1], {
+            "platform": "bili", "action": "fav", "source": "fav",
+            "media_id": "111", "page": 2, "page_size": 20})
+        self.assertTrue(appended["moreHidden"])
+        self.assertFalse(appended["endHidden"])
+        self.assertEqual(appended["endText"], "已全部加载")
+        imported = r["imported"]
+        self.assertEqual(imported["posts"], [
+            "https://www.bilibili.com/video/BV1xx411c7m1",
+            "https://www.bilibili.com/video/BV1xx411c7m2",
+        ], "收藏夹多选必须复用现有单条导入流程")
+        self.assertIn("成功 1 条", imported["progress"])
+        self.assertIn("失败 1 条", imported["progress"], "409 必须计入失败")
+        self.assertEqual(imported["failed"], 1)
+        self.assertIn("已导入", imported["notes"])
+        self.assertIn("导入失败", imported["notes"])
+        switched = r["switched"]
+        self.assertEqual(switched["value"], "222")
+        self.assertEqual(switched["rows"], 2, "切换收藏夹必须重置列表与分页")
+        self.assertEqual(switched["titles"], ["B站视频21", "B站视频22"])
+        self.assertEqual(switched["posts"]["media_id"], "222")
+        self.assertEqual(switched["posts"]["page"], 1)
+        self.assertEqual(switched["checked"], 0, "切换收藏夹必须清空勾选")
+        self.assertTrue(switched["moreHidden"])
+        self.assertFalse(switched["endHidden"])
+        self.assertEqual(switched["endText"], "已全部加载")
+        self.assertTrue(r["back"]["folderBarHidden"],
+                        "切回观看历史必须收起收藏夹下拉")
+        self.assertEqual(r["back"]["selected"], "true")
 
     def test_bili_account_prefers_display_account_nickname(self):
         cfg = self.config(v2Routes=[
@@ -8149,6 +8412,42 @@ class AccountPlatformFrontendTest(FrontendV2Test):
         self.assertEqual(r["switched"]["selected"], "true")
         self.assertEqual(len(r["switched"]["urls"]), 2,
                          "预取完成后再切 tab 不得重复请求")
+
+    def test_douyin_items_render_original_links_and_images_badge(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+            {"method": "GET",
+             "url": "/api/douyin/official/works?source=own&count=30",
+             "response": {"items": [
+                 {"item_id": "7300000000000000001", "title": "视频标题A",
+                  "url": "https://www.douyin.com/video/7300000000000000001",
+                  "create_time": 1700000000, "kind": "video"},
+                 {"item_id": "7300000000000000002", "title": "图文标题B",
+                  "url": "https://www.douyin.com/note/7300000000000000002",
+                  "create_time": 1700000001, "kind": "images"},
+             ], "has_more": False, "next_max_time": None}},
+            {"method": "GET",
+             "url": "/api/douyin/official/works?source=favorites&count=30",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_douyin_original_links_and_images", cfg)
+        rows = r["rows"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["tag"], "A",
+                         "抖音条目标题必须渲染为可点击原始链接")
+        self.assertEqual(rows[0]["href"],
+                         "https://www.douyin.com/video/7300000000000000001")
+        self.assertEqual(rows[0]["target"], "_blank")
+        self.assertEqual(rows[0]["rel"], "noopener noreferrer")
+        self.assertEqual(rows[0]["badge"], "", "视频条目不加图文徽标")
+        self.assertEqual(rows[1]["tag"], "A")
+        self.assertEqual(rows[1]["href"],
+                         "https://www.douyin.com/note/7300000000000000002")
+        self.assertEqual(rows[1]["badge"], "图文",
+                         "图文条目必须带蓝色“图文”小徽标")
+        self.assertEqual(rows[1]["title"], "图文标题B")
 
 
 if __name__ == "__main__":

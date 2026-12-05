@@ -26,13 +26,16 @@ import bili_tools
 import douyin_official
 
 PLATFORMS = ("douyin", "bili")
-ACTIONS = ("works",)
-# 平台 → 动作 → 允许的来源。抖音 ``works`` 读自有作品/收藏；B站没有“自有作品”，
-# 只读观看历史与稍后再看（收藏夹需要先选收藏夹，不在本作业层契约内）。
+ACTIONS = ("works", "fav")
+# 平台 → 动作 → 允许的来源。抖音 ``works`` 读自有作品/收藏；B站
+# ``works`` 读观看历史与稍后再看，``fav`` 按收藏夹 media_id 分页读取内容。
 ACTION_SOURCES = {
     "douyin": {"works": ("own", "favorites")},
-    "bili": {"works": ("history", "later")},
+    "bili": {"works": ("history", "later"), "fav": ("fav",)},
 }
+FAV_DEFAULT_PAGE_SIZE = 20
+FAV_MIN_PAGE_SIZE = 1
+FAV_MAX_PAGE_SIZE = 20
 DEFAULT_SOURCE = {"douyin": "own", "bili": "history"}
 DEFAULT_COUNT = {
     ("douyin", "own"): 10,
@@ -60,17 +63,21 @@ _GENERATION = {platform: 0 for platform in PLATFORMS}
 
 class _Job(object):
     __slots__ = ("job_id", "platform", "action", "source", "count",
-                 "max_time", "key", "state", "stage", "started_at",
-                 "finished_at", "result", "error", "error_kind",
-                 "http_status", "done", "timer")
+                 "max_time", "media_id", "page", "page_size", "key", "state",
+                 "stage", "started_at", "finished_at", "result", "error",
+                 "error_kind", "http_status", "done", "timer")
 
-    def __init__(self, platform, action, source, count, max_time, key):
+    def __init__(self, platform, action, source, count, max_time, key,
+                 media_id=None, page=None, page_size=None):
         self.job_id = uuid.uuid4().hex
         self.platform = platform
         self.action = action
         self.source = source
         self.count = count
         self.max_time = max_time
+        self.media_id = media_id
+        self.page = page
+        self.page_size = page_size
         self.key = key
         self.state = "running"
         self.stage = "queued"
@@ -110,12 +117,34 @@ def _int_param(value, name, minimum=0, maximum=None):
     return value
 
 
-def _normalize(platform, action, source, count, max_time):
+def _normalize(platform, action, source, count, max_time,
+               media_id=None, page=None, page_size=None):
     if platform not in PLATFORMS:
         raise ValueError("platform 只支持 douyin 或 bili")
     if action not in ACTIONS:
-        raise ValueError("action 只支持 works")
-    allowed = ACTION_SOURCES[platform][action]
+        raise ValueError("action 只支持 works 或 fav")
+    platform_actions = ACTION_SOURCES.get(platform, {})
+    if action not in platform_actions:
+        raise ValueError("%s 不支持 %s 动作" % (platform, action))
+    allowed = platform_actions[action]
+    if action == "fav":
+        if source not in (None, "", "fav"):
+            raise ValueError("bili 的 fav 只支持来源：fav")
+        if media_id is None or isinstance(media_id, bool):
+            raise ValueError("media_id 不能为空")
+        media_id = str(media_id).strip()
+        if not media_id:
+            raise ValueError("media_id 不能为空")
+        if max_time is not None:
+            raise ValueError("max_time 只适用于抖音翻页游标")
+        page = 1 if page in (None, "") else _int_param(page, "page", 1)
+        if page_size in (None, ""):
+            page_size = FAV_DEFAULT_PAGE_SIZE
+        page_size = _int_param(page_size, "page_size", FAV_MIN_PAGE_SIZE,
+                               FAV_MAX_PAGE_SIZE)
+        return (platform, action, "fav", None, None, media_id, page,
+                page_size)
+
     source = DEFAULT_SOURCE[platform] if source in (None, "") else str(source)
     if source not in allowed:
         raise ValueError("%s 的 %s 只支持来源：%s" % (
@@ -131,7 +160,7 @@ def _normalize(platform, action, source, count, max_time):
         if platform != "douyin":
             raise ValueError("max_time 只适用于抖音翻页游标")
         max_time = _int_param(max_time, "max_time", 0)
-    return platform, action, source, count, max_time
+    return platform, action, source, count, max_time, None, None, None
 
 
 def _timeout_value(timeout):
@@ -225,18 +254,27 @@ def _error_kind(error):
     return "cli_error", 502
 
 
-def _normalize_result(platform, result):
+def _normalize_result(platform, result, page=None):
     payload = dict(result) if isinstance(result, dict) else {}
     items = payload.get("items")
     payload["items"] = list(items) if isinstance(items, list) else []
-    payload["has_more"] = bool(payload.get("has_more"))
+    has_more = payload.get("has_more")
+    if has_more is None:
+        has_more = payload.get("hasMore")
+    payload["has_more"] = bool(has_more)
+    if page is not None:
+        payload["page"] = page
+        payload["next_page"] = page + 1 if payload["has_more"] else None
+    elif "next_page" not in payload:
+        payload["next_page"] = None
     if "next_max_time" not in payload and platform == "douyin":
         payload["next_max_time"] = None
     payload["from_cache"] = False
     return payload
 
 
-def _call(platform, action, source, count, max_time, runner, path):
+def _call(platform, action, source, count, max_time, media_id, page,
+          page_size, runner, path):
     kwargs = {}
     if runner is not None:
         kwargs["runner"] = runner
@@ -245,6 +283,9 @@ def _call(platform, action, source, count, max_time, runner, path):
     if platform == "douyin":
         return douyin_official.list_works(source, count, max_time=max_time,
                                           **kwargs)
+    if action == "fav":
+        return bili_tools.fav_contents(media_id, page=page,
+                                       page_size=page_size, **kwargs)
     if source == "history":
         return bili_tools.history(count, **kwargs)
     return bili_tools.later(**kwargs)
@@ -257,7 +298,8 @@ def _execute(job, generation, runner, path):
         job.stage = "calling"
     try:
         result = _call(job.platform, job.action, job.source, job.count,
-                       job.max_time, runner, path)
+                       job.max_time, job.media_id, job.page, job.page_size,
+                       runner, path)
     except BaseException as error:  # 作业线程不能把异常抛给解释器
         kind, status = _error_kind(error)
         _finish_error(job, error, kind, status)
@@ -271,7 +313,7 @@ def _execute(job, generation, runner, path):
     with _LOCK:
         if job.state != "running":
             return
-        payload = _normalize_result(job.platform, result)
+        payload = _normalize_result(job.platform, result, job.page)
         job.state = "done"
         job.stage = "done"
         job.result = payload
@@ -309,6 +351,9 @@ def _snapshot(job, now=None):
         "platform": job.platform,
         "action": job.action,
         "source": job.source,
+        "media_id": job.media_id,
+        "page": job.page,
+        "page_size": job.page_size,
         "state": job.state,
         "stage": job.stage,
         "started_at": round(job.started_at, 3),
@@ -344,19 +389,23 @@ def wait(job_id, timeout=5.0):
 
 
 def submit(platform, action="works", source=None, count=None, max_time=None,
-           runner=None, path=None, timeout=None, wait=False):
+           media_id=None, page=None, page_size=None, runner=None, path=None,
+           timeout=None, wait=False):
     """提交只读发现作业并立即返回快照；``wait=True`` 仅供测试/脚本同步。"""
-    platform, action, source, count, max_time = _normalize(
-        platform, action, source, count, max_time)
+    (platform, action, source, count, max_time, media_id, page,
+     page_size) = _normalize(platform, action, source, count, max_time,
+                             media_id, page, page_size)
     timeout_value = _timeout_value(timeout)
-    key = (platform, action, source, count, max_time)
+    key = (platform, action, source, count, max_time, media_id, page,
+           page_size)
     now = time.time()
 
     with _LOCK:
         _prune_locked(now)
         cached = _cache_get_locked(key, now)
         if cached is not None:
-            job = _Job(platform, action, source, count, max_time, key)
+            job = _Job(platform, action, source, count, max_time, key,
+                       media_id, page, page_size)
             job.state = "done"
             job.stage = "done"
             job.result = dict(cached, from_cache=True)
@@ -371,7 +420,8 @@ def submit(platform, action="works", source=None, count=None, max_time=None,
             if running is not None and running.state == "running":
                 return _snapshot(running, now)
 
-        job = _Job(platform, action, source, count, max_time, key)
+        job = _Job(platform, action, source, count, max_time, key,
+                   media_id, page, page_size)
         _JOBS[job.job_id] = job
         _RUNNING_BY_KEY[key] = job.job_id
         generation = _GENERATION[platform]

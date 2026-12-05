@@ -1,8 +1,8 @@
 {
   "checked_at": null,
   "douyin": {
-    "installed": false,
-    "version": null,
+    "installed": true,
+    "version": "1.0.12",
     "latest": "1.0.12",
     "update_available": false,
     "compatible": true,

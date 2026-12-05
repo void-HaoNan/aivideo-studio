@@ -91,12 +91,17 @@
       </div>
       <div class="douyin-tabs" id="biliActions" role="tablist" aria-label="B站内容来源" hidden>
         <button class="btn ghost douyin-tab" id="biliHistory" type="button" role="tab" aria-selected="true" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 观看历史</button>
-        <button class="btn ghost douyin-tab" id="biliLater" type="button" role="tab" aria-selected="false" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-play"/></svg> 稍后再看</button>
+        <button class="btn ghost douyin-tab" id="biliFav" type="button" role="tab" aria-selected="false" aria-controls="biliBody"><svg class="ico sm" aria-hidden="true"><use href="#i-plus"/></svg> 我的收藏</button>
       </div>
       <button class="btn ghost douyin-login-btn" id="biliLogin" type="button" hidden><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 扫码登录</button>
       <div class="douyin-body" id="biliBody" role="tabpanel" aria-labelledby="biliHistory" hidden>
+        <div class="douyin-folder" id="biliFolderBar" hidden>
+          <label for="biliFolderSelect">收藏夹</label>
+          <select id="biliFolderSelect" aria-label="选择收藏夹"></select>
+        </div>
         <div class="douyin-list" id="biliList" role="list" aria-live="polite"></div>
         <div class="douyin-more-row">
+          <button class="btn ghost douyin-more" id="biliMore" type="button" hidden>加载更多</button>
           <p class="douyin-end" id="biliEnd" role="status" hidden>已全部加载</p>
         </div>
         <div class="douyin-batch" id="biliBatch" hidden>
@@ -155,6 +160,20 @@
       <div class="setting-row"><label class="switch" for="setAutoSummary">任务完成后自动生成总结 <input type="checkbox" id="setAutoSummary" checked /></label><button class="hint-icon" type="button" data-tip="关闭后不再自动生成总结，可随时手动点击生成；有助于控制费用。" aria-label="自动总结说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="setting-row"><label class="switch" for="setSpeakerAutoName">AI 自动命名说话人 <input type="checkbox" id="setSpeakerAutoName" name="speaker_auto_name_enabled" /></label><button class="hint-icon" type="button" data-tip="默认关闭。开启后，说话人分离完成时会把带说话人编号和段号的字幕片段发送到你配置的 AI 总结接口以推断姓名；关闭时字幕不会因此外发。" aria-label="说话人自动命名说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="field"><label for="setTokenBudget">单任务 Token 上限（0=不限）</label><input id="setTokenBudget" name="token_budget_per_task" type="number" min="0" step="1000" value="0" inputmode="numeric" /></div>
+    </div>
+
+    <div class="sec accent sec-base">下载画质</div>
+    <div class="card">
+      <div class="field"><label for="setDownloadQuality">默认下载画质</label>
+        <select id="setDownloadQuality" name="download_quality" aria-describedby="setDownloadQualityHint">
+          <option value="480p">480P</option>
+          <option value="720p" selected>720P</option>
+          <option value="1080p">1080P</option>
+          <option value="1080p60">1080P60</option>
+          <option value="4k">4K</option>
+        </select>
+      </div>
+      <p class="hintline" id="setDownloadQualityHint">选择 1080P 但当前视频不支持时自动回退 720P</p>
     </div>
 
     <div class="sec accent sec-subs">字幕与翻译</div>

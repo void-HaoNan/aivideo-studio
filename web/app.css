@@ -30,6 +30,7 @@
   --ctrl-h:36px; --ctrl-r:10px;   /* 顶栏控件统一规格 */
   /* 与插件弹窗共享的基线令牌；实际主题由下方 [data-accent] 覆盖 */
   --accent:#2563eb; --accent-weak:#eff6ff; --accent-deep:#1d4ed8; --accent-ink:#1e40af;
+  --badge-blue:#2563eb; --badge-blue-bg:#eff6ff;  /* 图文徽标：固定蓝色，不随强调色变化 */
   --ring:var(--accent-weak);
 }
 /* 强调色：浅色模式。accent 为按钮底色，accent-ink 为可读的文字/图标色 */
@@ -43,6 +44,7 @@
 [data-theme="dark"]{
   --bg:#0d1117; --surface:#161b22; --surface-2:#1c232d; --line:#2a323e;
   --text:#e7eaee; --text-2:#a7b0bc; --text-3:#7b8492;
+  --badge-blue:#93c5fd; --badge-blue-bg:rgba(59,130,246,.18);
   --ok:#4ade80; --ok-bg:#16301f; --warn:#fbbf24; --warn-bg:#2e2414; --err:#f87171; --err-bg:#33201f;
   --warn-text:#fbbf24;
   color-scheme:dark;                    /* 原生控件（下拉面板、滚动条、复选框）跟随暗色 */
@@ -242,6 +244,12 @@ header h1 .brand-text{min-width:0;overflow-wrap:anywhere}
   border-color:var(--accent);color:var(--accent-ink);font-weight:600;box-shadow:none}
 .douyin-login-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .douyin-body{display:flex;flex-direction:column;gap:var(--s2);min-height:0}
+.douyin-folder{display:flex;align-items:center;gap:var(--s2);padding:2px var(--s2)}
+.douyin-folder label{flex:none;font-size:var(--fs-small);color:var(--text-2);white-space:nowrap}
+.douyin-folder select{flex:1 1 auto;min-width:0;height:var(--ctrl-h);padding:0 var(--s2);
+  border:1px solid var(--glass-line-strong);border-radius:var(--ctrl-r);background:var(--glass-input);
+  color:var(--text);font-size:var(--fs-small);outline:none}
+.douyin-folder select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
 .douyin-list{display:flex;flex-direction:column;gap:var(--s1);max-height:min(46dvh,360px);
   overflow-y:auto;scrollbar-gutter:stable}
 .douyin-list:empty{display:none}
@@ -256,6 +264,13 @@ header h1 .brand-text{min-width:0;overflow-wrap:anywhere}
 .douyin-item-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .douyin-item-title{font-size:var(--fs-small);color:var(--text);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.douyin-item-title-row{display:flex;align-items:center;gap:6px;min-width:0}
+a.douyin-item-title{color:var(--text);text-decoration:none;min-width:0}
+a.douyin-item-title:hover{color:var(--accent-ink);text-decoration:underline}
+a.douyin-item-title:focus-visible{border-radius:4px}
+.douyin-item-kind{flex:none;padding:0 6px;border:1px solid var(--badge-blue);
+  border-radius:999px;background:var(--badge-blue-bg);color:var(--badge-blue);
+  font-size:var(--fs-aux);line-height:16px;white-space:nowrap}
 .douyin-item-time{font-size:var(--fs-aux);color:var(--text-3)}
 .douyin-item-note{flex:none;font-size:var(--fs-aux);color:var(--accent-ink)}
 .douyin-item.failed .douyin-item-note{color:var(--err)}

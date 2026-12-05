@@ -135,6 +135,64 @@ FAVORITES_ITEMS_PAYLOAD = {
     },
 }
 
+# 图文作品：收藏夹 Items 里部分条目带非空 ``Images``，没有视频媒体；标题优先
+# Caption/Desc，链接优先 ShareInfo.Url。``Images`` 为空列表仍按视频处理。
+IMAGES_ITEMS_PAYLOAD = {
+    "err_no": 0,
+    "err_msg": "",
+    "data": {
+        "Cursor": 1700000000000000000,
+        "HasMore": False,
+        "Items": [
+            {
+                "ItemInfo": {
+                    "BaseInfo": {
+                        "Id": 7500000000000000001,
+                        "Caption": "图文标题A",
+                        "Desc": "图文描述A",
+                        "CreateTime": 1690000500,
+                    },
+                    "Images": [
+                        {"Url": "https://example.invalid/1.jpg"},
+                        {"Url": "https://example.invalid/2.jpg"},
+                    ],
+                    "ShareInfo": {
+                        "Url": "https://www.douyin.com/note/"
+                               "7500000000000000001",
+                    },
+                },
+            },
+            {
+                "ItemInfo": {
+                    "BaseInfo": {
+                        "Id": 7500000000000000002,
+                        "Caption": "视频标题B",
+                        "CreateTime": 1690000600,
+                    },
+                    "Images": [],
+                    "ShareInfo": {
+                        "Url": "https://www.douyin.com/video/"
+                               "7500000000000000002",
+                    },
+                },
+            },
+            {
+                "ItemInfo": {
+                    "BaseInfo": {
+                        "Id": 7500000000000000003,
+                        "ItemTitle": "不应优先的标题",
+                        "Caption": "",
+                        "Desc": "图文描述C",
+                        "CreateTime": 1690000700,
+                    },
+                    "Images": [{"Url": "https://example.invalid/3.jpg"}],
+                    "ShareInfo": {},
+                },
+            },
+        ],
+    },
+}
+
 # 自有作品包络：首个非空 RelatedUserInfo.BaseInfo.Nickname 即本人昵称。
 NICKNAME_VIDEO_LIST_PAYLOAD = {
     "err_no": 0,
@@ -606,6 +664,7 @@ class ListWorksTests(unittest.TestCase):
             "url": "https://www.iesdouyin.com/share/video/"
                    "7300000000000000001/",
             "create_time": 1690000000,
+            "kind": "video",
         })
         self.assertEqual(items[1]["title"], "标题B")
         self.assertEqual(items[1]["url"],
@@ -641,6 +700,26 @@ class ListWorksTests(unittest.TestCase):
         self.assertEqual(runner.calls[0]["argv"],
                          ["cli", "user", "favorites", "--count", "5",
                           "--max-time", "1700000000000000"])
+
+    def test_images_items_are_kept_with_kind_and_caption_title(self):
+        result, _ = self._works(IMAGES_ITEMS_PAYLOAD, source="favorites",
+                                count=5)
+        items = result["items"]
+        self.assertEqual(len(items), 3, "带 Images 的图文作品不得被丢弃")
+        self.assertEqual(items[0]["kind"], "images")
+        self.assertEqual(items[0]["title"], "图文标题A")
+        self.assertEqual(items[0]["url"],
+                         "https://www.douyin.com/note/7500000000000000001",
+                         "图文作品必须使用 ShareInfo.Url")
+        self.assertEqual(items[0]["create_time"], 1690000500)
+        self.assertEqual(items[1]["kind"], "video", "Images 为空仍按视频处理")
+        self.assertEqual(items[1]["title"], "视频标题B")
+        self.assertEqual(items[2]["kind"], "images")
+        self.assertEqual(items[2]["title"], "图文描述C",
+                         "图文标题必须优先 Caption/Desc，而不是 ItemTitle")
+        self.assertEqual(items[2]["url"],
+                         "https://www.douyin.com/note/7500000000000000003",
+                         "缺少 ShareInfo.Url 时图文回退到 note 链接")
 
     def test_items_takes_precedence_over_awemelist(self):
         payload = dict(FAVORITES_ITEMS_PAYLOAD)
@@ -784,19 +863,19 @@ class ProbeCliTests(unittest.TestCase):
         self.assertEqual([call["argv"] for call in runner.calls],
                          [["cli-probe", "--version"]])
 
-    def test_timeout_is_checking_not_missing(self):
+    def test_timeout_is_degraded_not_missing(self):
         error = subprocess.TimeoutExpired(["cli-timeout"], 5)
         with mock.patch.object(douyin_official, "default_runner",
                                side_effect=error):
             result = douyin_official.probe_cli("cli-timeout")
-        self.assertEqual(result["state"], "checking")
+        self.assertEqual(result["state"], "degraded")
         self.assertIsNone(result["version"])
 
-    def test_locked_file_is_checking(self):
+    def test_locked_file_is_degraded(self):
         with mock.patch.object(douyin_official, "default_runner",
                                side_effect=OSError("file in use")):
             result = douyin_official.probe_cli("cli-locked")
-        self.assertEqual(result["state"], "checking")
+        self.assertEqual(result["state"], "degraded")
 
     def test_missing_executable(self):
         with mock.patch.object(douyin_official, "default_runner",
@@ -827,18 +906,19 @@ class StatusCheckingTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="douyin-checking-")
         self.addCleanup(self.temp.cleanup)
 
-    def test_probe_transient_failure_is_checking(self):
+    def test_probe_transient_failure_is_degraded_not_stuck(self):
         error = subprocess.TimeoutExpired(["cli-transient"], 5)
         with mock.patch.object(douyin_official, "default_runner",
                                side_effect=error) as runner:
             data = douyin_official.status(path="cli-transient",
                                           data_dir=self.temp.name)
         self.assertTrue(data["installed"])
-        self.assertTrue(data["checking"])
+        self.assertFalse(data["checking"],
+                         "探测超时只视为版本未知，不得卡在“正在检查 CLI”")
         self.assertFalse(data["logged_in"])
-        self.assertIn("检查", data["hint"])
-        self.assertEqual(runner.call_count, 1,
-                         "检查中不应继续执行 auth status")
+        self.assertNotEqual(data["hint"], douyin_official.CHECKING_HINT)
+        self.assertEqual(runner.call_count, 2,
+                         "探测降级后仍应继续读取真实 auth status")
 
     def test_managed_replacement_is_checking_not_missing(self):
         with mock.patch.object(douyin_official.cli_install,
@@ -1133,6 +1213,20 @@ class OfficialWorksEndpointTests(_ApiBase):
         self.assertEqual(status, 200)
         self.assertEqual(payload, dict(expected, from_cache=False))
         called.assert_called_once_with("favorites", 5, max_time=None)
+
+    def test_endpoint_passes_images_kind_through(self):
+        expected = {"items": [{
+            "item_id": "7500000000000000001", "title": "图文标题A",
+            "url": "https://www.douyin.com/note/7500000000000000001",
+            "create_time": 1690000500, "kind": "images"}],
+            "has_more": False}
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=expected):
+            status, payload = self._get("/api/douyin/official/works",
+                                        b"source=favorites&count=5")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["items"][0]["kind"], "images",
+                         "端点必须原样透传图文 kind")
 
     def test_defaults_to_own_and_ten(self):
         with mock.patch.object(douyin_official, "list_works",

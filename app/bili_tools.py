@@ -18,7 +18,8 @@
   ``cover``/``pic``、``pubdate``/``ctime``；条目可能再包一层
   ``media``/``archive``/``video``/``item`` 对象；
 - 分页：``has_more``/``hasMore``/``more``、``next_page``/``nextPage``，或按
-  当前页 +1 推断；``fav show`` 的分页旗标假定为 ``--page N``（1 起）。
+  当前页 +1 推断；``fav show`` 使用 ``--page N``（1 起）与
+  ``--page-size N``（1-20，默认 20），无分页旗标时按满页推断还有下一页。
 
 这些是待真实安装后联调校准的**结构假设**，缺失字段一律容忍，不让单条坏数据
 拖垮整页。所有函数都支持注入 ``runner``；默认 runner 不访问网络、不起 shell。
@@ -39,7 +40,19 @@ import cli_versions
 
 CLI_NAME = "bit"
 DEFAULT_TIMEOUT = 30
+DOWNLOAD_TIMEOUT = 600
 CREATE_NO_WINDOW = 0x08000000
+
+# bit video download -Q 的画质编号；1080P 及以上依赖登录态，未登录时只能拿到低清。
+QUALITY_IDS = {"480p": 32, "720p": 64, "1080p": 80, "1080p60": 116, "4k": 120}
+DEFAULT_QUALITY = "720p"
+FALLBACK_QUALITY = "720p"
+# 命中这些词说明失败与“该视频没有请求的清晰度”有关，可降级重试；单纯网络/登录
+# 错误不重试，交给管线回退 yt-dlp。
+_QUALITY_ERROR_MARKERS = ("清晰度", "画质", "quality", "qn", "unsupported",
+                          "not support")
+_MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".flv", ".mov", ".m4v", ".ts",
+                     ".m4a", ".mp3", ".aac", ".flac", ".wav", ".opus")
 
 SUPPORTED_MAJOR = cli_versions.SUPPORTED_MAJOR
 INCOMPATIBLE_HINT = cli_versions.INCOMPATIBLE_HINT
@@ -58,6 +71,10 @@ STATUS_CACHE_TTL_SECONDS = 10.0
 DEFAULT_HISTORY_LIMIT = 30
 MIN_HISTORY_LIMIT = 1
 MAX_HISTORY_LIMIT = 100
+
+DEFAULT_FAV_PAGE_SIZE = 20
+MIN_FAV_PAGE_SIZE = 1
+MAX_FAV_PAGE_SIZE = 20
 
 INSTALL_HINT = (
     "未检测到 B站命令行工具 bit（bili-tools）。请在终端运行 "
@@ -476,8 +493,14 @@ def run_cli(args, timeout=DEFAULT_TIMEOUT, runner=None, path=None):
 
 
 def _payload_data(envelope):
-    data = envelope.get("data") if isinstance(envelope, dict) else None
-    return data if isinstance(data, dict) else {}
+    if isinstance(envelope, dict):
+        data = envelope.get("data")
+        if isinstance(data, dict):
+            return data
+        # bit auth status 直接在顶层给 is_login/mid/level 等字段，没有 data 信封。
+        if any(key in envelope for key in ("is_login", "uid", "mid", "user", "level")):
+            return envelope
+    return {}
 
 
 def _entry_list(node, depth=0):
@@ -660,7 +683,7 @@ def _pagination_nodes(envelope):
     return nodes
 
 
-def _has_more(envelope, items):
+def _has_more(envelope, items, page_size=None):
     nodes = _pagination_nodes(envelope)
     for node in nodes:
         for key in ("has_more", "hasMore", "more"):
@@ -672,6 +695,8 @@ def _has_more(envelope, items):
             total = _int_or_none(node.get(key))
             if total is not None:
                 return len(items) < total
+    if page_size is not None and page_size > 0:
+        return len(items) >= page_size
     return False
 
 
@@ -853,33 +878,25 @@ class _LoginSession(object):
         self.stopper = stopper
 
 
-def terminal_command(argv, title=LOGIN_WINDOW_TITLE):
-    """拼出 ``cmd /c start "标题" cmd /k "<exe> auth login ..."``。
-
-    ``start`` 的第一个带引号参数是窗口标题，因此标题必须先占位；命令整段
-    再包一层引号，路径含空格时 cmd 会剥掉最外层引号并保留 exe 自身引号。
-    """
-    inner = subprocess.list2cmdline(
-        [str(item) for item in argv])
-    return 'cmd /c start "%s" cmd /k "%s"' % (title, inner)
-
-
 def default_spawner(argv):
-    """在可见终端窗口启动 bit 登录；不设 CREATE_NO_WINDOW、不接 stdin。"""
-    return subprocess.Popen(terminal_command(argv))
+    """后台隐藏启动 bit 登录：不弹终端窗口，二维码由本软件界面展示。"""
+    kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                  stdin=subprocess.DEVNULL)
+    if sys.platform == "win32":
+        kwargs["creationflags"] = CREATE_NO_WINDOW
+    return subprocess.Popen([str(item) for item in argv], **kwargs)
 
 
 def default_stopper():
-    """按窗口标题结束可见登录终端；找不到窗口也算清理成功。"""
-    kwargs = dict(capture_output=True, text=True, encoding="utf-8",
-                  errors="replace", timeout=5)
-    if sys.platform == "win32":
-        kwargs["creationflags"] = CREATE_NO_WINDOW
+    """结束后台登录进程；句柄在会话里登记，已退出则跳过。"""
+    with _STATE_LOCK:
+        session = _LOGIN_SESSION
+        process = getattr(session, "process", None) if session else None
+    if process is None:
+        return
     try:
-        subprocess.run(
-            ["taskkill", "/FI",
-             "WINDOWTITLE eq %s*" % LOGIN_WINDOW_TITLE, "/T", "/F"],
-            **kwargs)
+        if process.poll() is None:
+            process.terminate()
     except Exception:
         pass
 
@@ -1136,23 +1153,34 @@ def folders(runner=None, path=None):
     return {"items": items}
 
 
-def fav_contents(media_id, page=1, runner=None, path=None):
-    """收藏夹内容；``page`` 从 1 起，返回条目与下一页游标。"""
+def fav_contents(media_id, page=1, page_size=DEFAULT_FAV_PAGE_SIZE,
+                 runner=None, path=None):
+    """收藏夹内容；``page`` 从 1 起，``page_size`` 范围 1-20。
+
+    未显式传 ``page_size`` 时也补上 ``--page-size 20``，与 bit 的默认页宽
+    对齐；响应没有分页旗标时按满页推断 ``has_more``。
+    """
     media_id = "" if media_id is None else str(media_id).strip()
     if not media_id:
         raise ValueError("media_id 不能为空")
     page = _positive_int(page, "page 必须是 ≥1 的整数")
+    page_size = _positive_int(
+        page_size,
+        "page_size 必须是 %d-%d 的整数" % (MIN_FAV_PAGE_SIZE,
+                                           MAX_FAV_PAGE_SIZE),
+        minimum=MIN_FAV_PAGE_SIZE, maximum=MAX_FAV_PAGE_SIZE)
     _ensure_compatible(path, runner)
     args = ["fav", "show", media_id]
     if page > 1:
         args.extend(["--page", str(page)])
+    args.extend(["--page-size", str(page_size)])
     envelope = run_cli(args, runner=runner, path=path)
     items = []
     for entry in _entries(envelope):
         item = _video_item(entry)
         if item["bvid"] or item["url"] or item["title"]:
             items.append(item)
-    has_more = _has_more(envelope, items)
+    has_more = _has_more(envelope, items, page_size)
     return {
         "media_id": media_id,
         "page": page,
@@ -1206,3 +1234,152 @@ def resolve(text, runner=None, path=None):
         raise CliCallError("B站 CLI 未返回可识别的视频信息，无法解析：%s" %
                            _safe_text(text))
     return {"item": item}
+
+
+# ------------------------------------------------------------------ 登录态下载
+def _download_output_dir(template):
+    """输出模板所在目录；模板可能带 ``%(ext)s`` 之类的占位符。"""
+    return os.path.dirname(os.path.abspath(str(template)))
+
+
+def _download_output_prefix(template):
+    base = os.path.basename(str(template))
+    return base.split("%")[0].rstrip(".")
+
+
+def _payload_path(envelope):
+    """从下载结果信封里探测成品路径（字段名按常见写法容错）。"""
+    data = _payload_data(envelope)
+    nodes = [data]
+    for key in ("result", "output", "video", "media", "file"):
+        node = data.get(key)
+        if isinstance(node, dict):
+            nodes.append(node)
+    for node in nodes:
+        for key in ("path", "file", "filepath", "file_path", "output",
+                    "output_path", "video_path", "saved_path", "filename"):
+            value = node.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
+def _latest_output_file(template):
+    """按模板前缀在输出目录里找最新的媒体文件。"""
+    directory = _download_output_dir(template)
+    prefix = _download_output_prefix(template).lower()
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return ""
+    candidates = []
+    for name in names:
+        lower = name.lower()
+        if prefix and not lower.startswith(prefix):
+            continue
+        if not lower.endswith(_MEDIA_EXTENSIONS):
+            continue
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            mtime = os.stat(path).st_mtime_ns
+        except OSError:
+            continue
+        candidates.append((mtime, path))
+    if not candidates:
+        return ""
+    return max(candidates)[1]
+
+
+def _resolve_output(envelope, template):
+    """确定 bit 落盘的成品；信封没给路径时按输出目录扫描。"""
+    candidate = _payload_path(envelope)
+    if candidate:
+        if not os.path.isabs(candidate):
+            candidate = os.path.join(_download_output_dir(template), candidate)
+        if os.path.isfile(candidate):
+            return candidate
+    found = _latest_output_file(template)
+    if found:
+        return found
+    raise CliCallError("B站下载完成但未找到媒体文件：%s" %
+                       _safe_text(template))
+
+
+def _is_quality_error(message):
+    text = str(message or "").lower()
+    return any(marker.lower() in text for marker in _QUALITY_ERROR_MARKERS)
+
+
+def _spawner_runner(spawner):
+    """把 Popen 风格的启动器包装成 run_cli 需要的 runner。"""
+
+    def runner(argv, timeout=DEFAULT_TIMEOUT):
+        process = spawner(argv)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+                process.communicate()
+            except Exception:
+                pass
+            raise
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", "replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        return {"returncode": getattr(process, "returncode", None),
+                "stdout": stdout or "", "stderr": stderr or ""}
+
+    return runner
+
+
+def download_video(url, quality, output_template, runner=None, spawner=None):
+    """用 bit 的登录态下载 B站视频并混流，返回落盘路径与实际画质。
+
+    ``quality`` 取 ``QUALITY_IDS`` 的键（480p/720p/1080p/1080p60/4k）。1080P 及
+    以上依赖登录态；若 bit 明确回报“该清晰度不支持”，自动用 720P 重试一次并
+    返回 ``fallback="1080p→720p"``。第二次仍失败则抛 ``CliCallError``，由管线
+    回退 yt-dlp。``runner`` 与 ``spawner`` 二选一：显式 runner 优先，spawner 是
+    Popen 风格启动器（便于自行承接进度输出）。
+    """
+    quality = "" if quality is None else str(quality).strip().lower()
+    if quality not in QUALITY_IDS:
+        raise ValueError("不支持的下载画质：%s（可选 %s）" %
+                         (quality, "、".join(QUALITY_IDS)))
+    url = "" if url is None else str(url).strip()
+    if not url:
+        raise ValueError("url 不能为空")
+    template = str(output_template)
+
+    if runner is None and spawner is not None:
+        runner = _spawner_runner(spawner)
+
+    def attempt(name):
+        args = ["video", "download", url, "-Q", str(QUALITY_IDS[name]),
+                "-e", "avc", "--json", "-o", template]
+        return run_cli(args, timeout=DOWNLOAD_TIMEOUT, runner=runner)
+
+    try:
+        envelope = attempt(quality)
+    except AuthRequiredError:
+        raise
+    except CliCallError as exc:
+        if quality == FALLBACK_QUALITY or not _is_quality_error(str(exc)):
+            raise
+        try:
+            envelope = attempt(FALLBACK_QUALITY)
+        except AuthRequiredError:
+            raise
+        except CliCallError as second:
+            raise CliCallError(
+                "B站 %s 下载失败，回退 %s 仍失败：%s" %
+                (quality, FALLBACK_QUALITY, _safe_text(second))) from second
+        return {"ok": True, "path": _resolve_output(envelope, template),
+                "quality": FALLBACK_QUALITY,
+                "fallback": "%s→%s" % (quality, FALLBACK_QUALITY)}
+
+    return {"ok": True, "path": _resolve_output(envelope, template),
+            "quality": quality, "fallback": ""}
