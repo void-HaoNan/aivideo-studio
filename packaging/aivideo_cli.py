@@ -236,6 +236,14 @@ def _add_douyin(sub):
     _leaf(dsub, "status",
           "官方通道安装/登录状态 GET /api/douyin/official/status",
           cmd_douyin_status)
+    _leaf(dsub, "login-begin",
+          "扫码登录第一步 POST /api/douyin/official/login/begin"
+          "（只读授权，无需 --yes；pending 时把 qr_image_path 原样路径展示给"
+          "用户扫码）", cmd_douyin_login_begin)
+    _leaf(dsub, "login-complete",
+          "扫码登录状态查询 GET /api/douyin/official/login/complete"
+          "（串行调用；pending 时按 retry_after_seconds 间隔重试，禁止并发）",
+          cmd_douyin_login_complete)
     works = _leaf(
         dsub, "works",
         "官方发现作品 GET /api/douyin/official/works（只读，不创建任务）",
@@ -244,6 +252,10 @@ def _add_douyin(sub):
                        help="作品来源：own=自己的作品（默认），favorites=收藏")
     works.add_argument("--count", type=int, default=10,
                        help="返回条数 1-30（默认 10）")
+    works.add_argument("--max-time", type=int, default=None,
+                       metavar="CURSOR",
+                       help="分页游标：上一页返回的 next_max_time，原样传回；"
+                            "own 单位毫秒、favorites 单位微秒")
 
 
 def _add_videos(sub):
@@ -777,10 +789,20 @@ def cmd_douyin_status(args, ctx):
     return ctx.client().json("GET", "/api/douyin/official/status")
 
 
+def cmd_douyin_login_begin(args, ctx):
+    return ctx.client().json("POST", "/api/douyin/official/login/begin")
+
+
+def cmd_douyin_login_complete(args, ctx):
+    return ctx.client().json("GET", "/api/douyin/official/login/complete")
+
+
 def cmd_douyin_works(args, ctx):
+    params = {"source": args.source, "count": args.count}
+    if args.max_time is not None:
+        params["max_time"] = args.max_time
     return ctx.client().json(
-        "GET", "/api/douyin/official/works",
-        params={"source": args.source, "count": args.count})
+        "GET", "/api/douyin/official/works", params=params)
 
 
 def cmd_stop(args, ctx):

@@ -9,6 +9,7 @@
 所有函数都支持注入 ``runner``，便于离线测试；默认 runner 只调用本机 CLI，
 不访问网络，也不会打印令牌或凭据。
 """
+import base64
 import json
 import os
 import re
@@ -27,15 +28,25 @@ REQUIRED_SCOPES = frozenset({
     "user.video.engagement.records",
 })
 
+LOGGED_IN_STATUSES = frozenset({
+    "success", "ok", "logged_in", "loggedin", "authorized", "valid", "done",
+})
+PENDING_STATUSES = frozenset({
+    "pending", "waiting", "scanning", "scanned", "awaiting_scan",
+})
+EXPIRED_STATUSES = frozenset({"expired", "timeout", "timed_out"})
+DEFAULT_RETRY_SECONDS = 2
+
 INSTALL_HINT = (
     "未检测到抖音官方命令行工具 douyin-open-cli。请按官方文档安装（Windows 默认"
     "安装到 %LOCALAPPDATA%\\douyin-open-cli\\bin，可选加入 PATH），安装后重新打开"
     "终端再试；本软件只读调用该工具。也可继续手动粘贴作品链接导入，媒体获取仍由"
     "本机 Edge 抓取管线完成。")
 LOGIN_HINT = (
-    "抖音官方通道未登录或授权已失效。请在终端运行 douyin-open-cli auth login "
-    "扫码授权（需要 scope：user_info、user.video.list.info、"
-    "user.video.engagement.records），完成后重试；也可继续手动粘贴作品链接导入。")
+    "抖音官方通道未登录或授权已失效。展开「从抖音账号导入」会自动弹出二维码，"
+    "用抖音扫一扫完成登录（需要 scope：user_info、user.video.list.info、"
+    "user.video.engagement.records）；也可在终端运行 douyin-open-cli auth login，"
+    "或继续手动粘贴作品链接导入。")
 FALLBACK_HINT = (
     "无法读取官方账号状态；可继续手动粘贴链接导入，媒体获取仍由本机 Edge "
     "抓取管线完成。")
@@ -176,6 +187,99 @@ def _error_message(payload):
 def _err_no(payload):
     data = payload.get("data")
     return data.get("err_no") if isinstance(data, dict) else None
+
+
+def _payload_data(envelope):
+    data = envelope.get("data") if isinstance(envelope, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _status_text(data):
+    for key in ("status", "state", "phase"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    return ""
+
+
+def _retry_seconds(value):
+    """扫码轮询间隔：非法值回退 2 秒，且不低于 2 秒避免并发扫接口。"""
+    try:
+        seconds = int(float(value))
+    except (TypeError, ValueError):
+        seconds = DEFAULT_RETRY_SECONDS
+    return max(DEFAULT_RETRY_SECONDS, seconds)
+
+
+def _qr_data_url(raw_path):
+    path = os.path.expanduser(str(raw_path or "").strip())
+    if not path:
+        raise CliCallError("抖音官方 CLI 未返回二维码文件路径")
+    try:
+        with open(path, "rb") as file:
+            content = file.read()
+    except OSError as exc:
+        raise CliCallError("无法读取抖音登录二维码文件：%s（%s）" % (
+            _safe_text(path), _safe_text(exc)))
+    if not content:
+        raise CliCallError("抖音登录二维码文件为空：%s" % _safe_text(path))
+    suffix = os.path.splitext(path)[1].lower()
+    mime = "image/jpeg" if suffix in (".jpg", ".jpeg") else "image/png"
+    return "data:%s;base64,%s" % (
+        mime, base64.b64encode(content).decode("ascii"))
+
+
+def login_begin(runner=None, path=None):
+    """启动扫码登录；已登录直接返回，待扫码时返回二维码 data URL 与轮询参数。"""
+    envelope = run_cli(["auth", "login", "--begin"], runner=runner, path=path)
+    data = _payload_data(envelope)
+    status = _status_text(data)
+    if status in LOGGED_IN_STATUSES:
+        return {"state": "logged_in"}
+    if status in PENDING_STATUSES:
+        raw_path = data.get("qr_image_path") or data.get("qr_path") or ""
+        return {
+            "state": "pending",
+            "qr_data_url": _qr_data_url(raw_path),
+            "qr_image_path": str(raw_path),
+            "expires_at": data.get("expires_at"),
+            "retry_after_seconds": _retry_seconds(
+                data.get("retry_after_seconds")),
+        }
+    if status in EXPIRED_STATUSES:
+        raise CliCallError(
+            "抖音登录二维码已过期（%s），请重新获取二维码。" % status)
+    detail = _error_message(envelope) or _safe_text(
+        data.get("message") or data.get("err_msg"))
+    raise CliCallError("抖音官方登录未返回可识别的状态%s" % (
+        "：%s" % detail if detail else ""))
+
+
+def login_complete(runner=None, path=None):
+    """串行查询一次扫码结果，返回 logged_in/pending/expired/error 四态之一。"""
+    try:
+        envelope = run_cli(["auth", "login", "--complete"],
+                           runner=runner, path=path)
+    except AuthRequiredError as exc:
+        return {"state": "error", "detail": _safe_text(exc)}
+    data = _payload_data(envelope)
+    status = _status_text(data)
+    detail = _error_message(envelope) or _safe_text(
+        data.get("message") or data.get("err_msg"))
+    if status in LOGGED_IN_STATUSES:
+        return {"state": "logged_in", "detail": detail or "登录成功"}
+    if status in PENDING_STATUSES:
+        return {
+            "state": "pending",
+            "detail": detail or "等待扫码确认",
+            "retry_after_seconds": _retry_seconds(
+                data.get("retry_after_seconds")),
+        }
+    if status in EXPIRED_STATUSES:
+        return {"state": "expired",
+                "detail": detail or "二维码已过期，请重新获取二维码。"}
+    return {"state": "error",
+            "detail": detail or "无法识别的登录状态：%s" % (status or "空")}
 
 
 def run_cli(args, timeout=DEFAULT_TIMEOUT, runner=None, path=None):
@@ -337,11 +441,26 @@ def _item_from_entry(entry):
             "create_time": create_time}
 
 
-def list_works(source, count, runner=None, path=None, now_ms=None):
-    """列出自己的作品或收藏作品，返回 ``{"items": [...], "has_more": bool}``。
+def _cursor_value(value):
+    if isinstance(value, bool):
+        raise ValueError("max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError("max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
+        value = int(value)
+    text = str(value).strip()
+    if not re.fullmatch(r"[0-9]+", text):
+        raise ValueError("max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
+    return int(text)
+
+
+def list_works(source, count, runner=None, path=None, now_ms=None,
+               max_time=None):
+    """列出自己的作品或收藏作品，返回 ``{"items", "has_more", "next_max_time"}``。
 
     只读发现：不下载媒体、不创建任务。时间上界按接口单位显式传入，
-    ``video list`` 用毫秒、``user favorites`` 用微秒。
+    ``video list`` 用毫秒、``user favorites`` 用微秒；``max_time`` 是上一页
+    返回的 ``next_max_time`` 原样游标，不再做单位换算。
     """
     if source not in SOURCES:
         raise ValueError("source 只支持 own 或 favorites")
@@ -353,12 +472,16 @@ def list_works(source, count, runner=None, path=None, now_ms=None):
         raise ValueError("count 取值范围是 1-30")
 
     bound_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    if max_time is None:
+        cursor = bound_ms * 1000 if source == "favorites" else bound_ms
+    else:
+        cursor = _cursor_value(max_time)
     if source == "favorites":
         args = ["user", "favorites", "--count", str(count),
-                "--max-time", str(bound_ms * 1000)]
+                "--max-time", str(cursor)]
     else:
         args = ["video", "list", "--count", str(count),
-                "--max-time", str(bound_ms)]
+                "--max-time", str(cursor)]
 
     envelope = run_cli(args, runner=runner, path=path)
     data = envelope.get("data")
@@ -381,4 +504,14 @@ def list_works(source, count, runner=None, path=None, now_ms=None):
         item = _item_from_entry(entry)
         if item:
             items.append(item)
-    return {"items": items, "has_more": bool(inner.get("HasMore"))}
+    has_more = bool(inner.get("HasMore"))
+    next_max_time = None
+    if has_more:
+        raw_cursor = inner.get("Cursor")
+        if raw_cursor not in (None, ""):
+            try:
+                next_max_time = int(raw_cursor)
+            except (TypeError, ValueError):
+                next_max_time = None
+    return {"items": items, "has_more": has_more,
+            "next_max_time": next_max_time}

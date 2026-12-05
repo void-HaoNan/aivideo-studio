@@ -62,7 +62,7 @@ class ReleaseGateTest(unittest.TestCase):
         import shutil
         shutil.rmtree(self.tmp, True)
 
-    def _run(self, events, self_check=None, heartbeat=True):
+    def _run(self, events, self_check=None, heartbeat=True, audit_ok=True):
         process = _FakeProcess()
         exe = os.path.join(self.tmp, "AIVideoStudio.exe")
         with open(exe, "wb") as file:
@@ -71,6 +71,18 @@ class ReleaseGateTest(unittest.TestCase):
         def _build(*_args):
             events.append("build")
             return exe
+
+        def _audit(dist):
+            events.append(("audit", dist))
+            if audit_ok:
+                return {"ok": True, "checks": [],
+                        "summary": {"total": 1, "failed": 0}}
+            return {
+                "ok": False,
+                "checks": [{"id": "vad.silero_vad_v6.onnx", "status": "fail",
+                            "detail": "缺少文件"}],
+                "summary": {"total": 1, "failed": 1},
+            }
 
         def _launch(exe, port, env):
             events.append(("start", port))
@@ -101,6 +113,7 @@ class ReleaseGateTest(unittest.TestCase):
             wait_for_health=_health,
             run_self_check=_check,
             stop_server=_stop,
+            audit_dist=_audit,
         )
         return result, events, process
 
@@ -109,12 +122,12 @@ class ReleaseGateTest(unittest.TestCase):
         result, events, _process = self._run(events)
         self.assertTrue(result["ok"], result)
         self.assertEqual(events, [
-            "build", ("start", 8123),
+            "build", ("audit", self.tmp), ("start", 8123),
             ("health", "http://127.0.0.1:8123/healthz"),
             ("self_check", os.path.join(self.tmp, "AIVideoStudio.exe")),
             "stop",
         ])
-        for name in ("build", "start", "health", "self_check", "stop"):
+        for name in ("build", "audit", "start", "health", "self_check", "stop"):
             self.assertIn(name, [step["name"] for step in result["steps"]])
         with open(self.report, encoding="utf-8") as file:
             self.assertTrue(json.load(file)["ok"])
@@ -127,6 +140,46 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertIn("self-check failed", result["error"])
         self.assertEqual(events[-1], "stop")
         self.assertFalse(process.terminated, "官方 --stop 成功时不应强杀")
+
+    def test_gate_blocks_start_when_dist_audit_fails(self):
+        events = []
+        result, events, _process = self._run(events, audit_ok=False)
+        self.assertFalse(result["ok"])
+        self.assertIn("silero_vad_v6", result["error"])
+        self.assertNotIn(("start", 8123), events,
+                         "dist 审核失败时不得启动服务")
+        self.assertNotIn("stop", events, "未启动服务时不得调用 --stop")
+        audit_step = [step for step in result["steps"]
+                      if step["name"] == "audit"]
+        self.assertEqual(len(audit_step), 1)
+        self.assertFalse(audit_step[0]["ok"])
+
+    def test_gate_uses_dist_audit_module_by_default(self):
+        seen = {}
+
+        def _run_audit(dist, **_kwargs):
+            seen["dist"] = dist
+            return {"ok": True, "checks": [],
+                    "summary": {"total": 1, "failed": 0}}
+
+        with mock.patch.object(self.gate.dist_audit, "run_audit",
+                               side_effect=_run_audit):
+            result = self.gate.run_gate(
+                root=ROOT,
+                exe_path=self.exe,
+                data_dir=self.data,
+                port=8123,
+                require_bundle=False,
+                build_project=lambda: None,
+                launch_server=lambda exe, port, env: _FakeProcess(),
+                wait_for_health=lambda url, timeout: True,
+                run_self_check=lambda exe, out: None,
+                stop_server=lambda exe, env: 0,
+                report_path=self.report,
+            )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(seen["dist"], os.path.dirname(self.exe))
+        self.assertIn("audit", [step["name"] for step in result["steps"]])
 
     def test_gate_escalates_to_terminate_when_stop_fails(self):
         process = _FakeProcess()
@@ -145,6 +198,8 @@ class ReleaseGateTest(unittest.TestCase):
             wait_for_health=lambda url, timeout: True,
             run_self_check=lambda exe, out: None,
             stop_server=_stop,
+            audit_dist=lambda dist: {"ok": True, "checks": [],
+                                     "summary": {"failed": 0}},
             report_path=self.report,
         )
         self.assertFalse(result["ok"])
@@ -295,6 +350,8 @@ class ReleaseGateTest(unittest.TestCase):
             wait_for_health=lambda url, timeout: True,
             run_self_check=lambda exe, out: None,
             stop_server=_stop,
+            audit_dist=lambda dist: {"ok": True, "checks": [],
+                                     "summary": {"failed": 0}},
             report_path=self.report,
         )
         self.assertTrue(result["ok"], result)
@@ -312,6 +369,8 @@ class ReleaseGateTest(unittest.TestCase):
             wait_for_health=lambda url, timeout: True,
             run_self_check=lambda exe, out: None,
             stop_server=mock.Mock(),
+            audit_dist=lambda dist: {"ok": True, "checks": [],
+                                     "summary": {"failed": 0}},
             report_path=self.report,
         )
         self.assertFalse(result["ok"])

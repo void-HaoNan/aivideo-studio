@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""发布自动门禁：构建 → 启动 → /healthz → --self-check → --stop。
+"""发布自动门禁：构建 → dist 审核 → 启动 → /healthz → --self-check → --stop。
 
 用法（仓库根目录）::
 
@@ -8,7 +8,10 @@
 默认会先运行 PyInstaller，再用独立的临时数据目录启动冻结包，确认
 ``/healthz`` 返回 ``service=video-asr``，执行 ``--self-check``，最后只用官方
 ``--stop`` 路径停止进程。启动前还会确认产物包含
-``_internal/skill/aivideo-studio/SKILL.md``，避免安装器复制不到随包 skill。构建默认设置 ``AIVIDEO_REQUIRE_SOURCE_OFFER=1`` 与
+``_internal/skill/aivideo-studio/SKILL.md``，并在启动服务前运行
+``audit_dist`` 完整性审核（可执行入口、web/extension/skill、VAD 模型、
+RapidOCR、ffmpeg/ffprobe、Qt 插件与合规文档逐项检查），缺任何一项都不启动
+服务。构建默认设置 ``AIVIDEO_REQUIRE_SOURCE_OFFER=1`` 与
 ``AIVIDEO_REQUIRE_PYSIDE6=1``，缺少真实 ``packaging/SOURCE_OFFER.md`` 或
 PySide6 时门禁失败，不产出不合规发布包。任何一步失败都会留下 JSON 报告并
 返回 1；不会安装、覆盖或启动用户现有的应用实例。
@@ -29,6 +32,7 @@ ROOT = os.path.dirname(_HERE)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import audit_dist as dist_audit
 import build_checks
 
 HOST = "127.0.0.1"
@@ -202,7 +206,8 @@ def run_gate(root=ROOT, dist_dir=None, exe_path=None, data_dir=None,
              port=DEFAULT_PORT, timeout=60.0, report_path=None,
              skip_build=False, require_bundle=True,
              build_project=None, launch_server=None, wait_for_health=None,
-             run_self_check=None, stop_server=None, compile_installer=None):
+             run_self_check=None, stop_server=None, compile_installer=None,
+             audit_dist=None):
     """执行完整发布门禁并返回报告；失败时也保证走官方 --stop 收尾。"""
     root = os.path.abspath(root)
     build_project = build_project or globals()["build_project"]
@@ -210,6 +215,7 @@ def run_gate(root=ROOT, dist_dir=None, exe_path=None, data_dir=None,
     wait_for_health = wait_for_health or globals()["wait_for_health"]
     run_self_check = run_self_check or globals()["run_self_check"]
     stop_server = stop_server or globals()["stop_server"]
+    audit_dist = audit_dist or (lambda dist: dist_audit.run_audit(dist))
     dist_dir = os.path.abspath(dist_dir or dist_dir_for(root))
     created_data = data_dir is None
     data_dir = os.path.abspath(data_dir or tempfile.mkdtemp(
@@ -244,8 +250,28 @@ def run_gate(root=ROOT, dist_dir=None, exe_path=None, data_dir=None,
         report["exe"] = exe_path
         if not os.path.isfile(exe_path):
             raise RuntimeError(f"构建产物缺失：{exe_path}")
-        step("skill", lambda: require_bundled_skill(
-            os.path.dirname(exe_path)))
+        audit_dir = os.path.dirname(exe_path)
+        step("skill", lambda: require_bundled_skill(audit_dir))
+
+        def _audit():
+            result = audit_dist(audit_dir)
+            if not isinstance(result, dict) or not result.get("ok"):
+                checks = result.get("checks", []) if isinstance(
+                    result, dict) else []
+                failed = [check for check in checks
+                          if isinstance(check, dict)
+                          and check.get("status") == "fail"]
+                names = ", ".join(str(check.get("id")) for check in failed[:8])
+                raise RuntimeError(
+                    "dist 完整性审核未通过：%d 项失败%s"
+                    % (len(failed), ("：" + names) if names else ""))
+            report["dist_audit"] = {
+                "ok": True,
+                "summary": result.get("summary", {}),
+            }
+            return result
+
+        step("audit", _audit)
 
         process = step("start", lambda: launch_server(exe_path, port, env))
         url = f"http://{HOST}:{int(port)}{HEALTH_PATH}"

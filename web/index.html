@@ -58,11 +58,23 @@
     <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从抖音账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
     <div class="douyin-panel glass-panel" role="group" aria-label="从抖音账号导入">
       <p class="douyin-status" id="douyinStatus" role="status" aria-live="polite">正在检查抖音官方 CLI…</p>
-      <div class="douyin-actions" id="douyinActions" hidden>
-        <button class="btn ghost" id="douyinOwn" type="button"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 我的作品</button>
-        <button class="btn ghost" id="douyinFav" type="button"><svg class="ico sm" aria-hidden="true"><use href="#i-plus"/></svg> 我的收藏</button>
+      <div class="douyin-tabs" id="douyinActions" role="tablist" aria-label="抖音作品来源" hidden>
+        <button class="btn ghost douyin-tab" id="douyinOwn" type="button" role="tab" aria-selected="true" aria-controls="douyinBody"><svg class="ico sm" aria-hidden="true"><use href="#i-list"/></svg> 我的作品</button>
+        <button class="btn ghost douyin-tab" id="douyinFav" type="button" role="tab" aria-selected="false" aria-controls="douyinBody"><svg class="ico sm" aria-hidden="true"><use href="#i-plus"/></svg> 我的收藏</button>
       </div>
-      <div class="douyin-list" id="douyinList" role="list" aria-live="polite"></div>
+      <button class="btn ghost douyin-login-btn" id="douyinLogin" type="button" hidden><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 扫码登录</button>
+      <div class="douyin-body" id="douyinBody" role="tabpanel" aria-labelledby="douyinOwn" hidden>
+        <div class="douyin-list" id="douyinList" role="list" aria-live="polite"></div>
+        <div class="douyin-more-row">
+          <button class="btn ghost douyin-more" id="douyinMore" type="button" hidden>加载更多</button>
+          <p class="douyin-end" id="douyinEnd" role="status" hidden>已全部加载</p>
+        </div>
+        <div class="douyin-batch" id="douyinBatch" hidden>
+          <button class="btn ghost douyin-select-all" id="douyinSelectAll" type="button" aria-pressed="false" disabled>全选</button>
+          <button class="btn douyin-import-selected" id="douyinImportSelected" type="button" disabled>导入所选 (0)</button>
+        </div>
+        <p class="douyin-progress" id="douyinProgress" role="status" aria-live="polite" hidden></p>
+      </div>
     </div>
   </details>
   <div class="top-actions" role="group" aria-label="任务操作">
@@ -429,6 +441,20 @@
   <p class="dialog-description" id="importDialogMessage">请输入本地视频文件路径或网络视频地址。</p>
   <div class="dialog-actions">
     <button class="btn" id="importDialogClose" type="button" autofocus>去输入</button>
+  </div>
+</dialog>
+
+<dialog class="app-dialog douyin-login-dialog glass-panel" id="douyinLoginDialog" aria-labelledby="douyinLoginTitle" aria-describedby="douyinLoginHint">
+  <h2 id="douyinLoginTitle">扫码登录抖音</h2>
+  <div class="douyin-qr" id="douyinQrBox">
+    <img class="douyin-qr-img" id="douyinQrImage" alt="抖音登录二维码" width="220" height="220" />
+  </div>
+  <p class="dialog-description douyin-login-hint" id="douyinLoginHint">请用抖音扫一扫扫描下方二维码完成登录</p>
+  <p class="douyin-login-countdown" id="douyinLoginCountdown" role="status" aria-live="polite"></p>
+  <p class="douyin-login-error" id="douyinLoginError" role="alert" hidden></p>
+  <div class="dialog-actions">
+    <button class="btn ghost" id="douyinLoginRetry" type="button" hidden>重新获取二维码</button>
+    <button class="btn ghost" id="douyinLoginCancel" type="button" autofocus>取消</button>
   </div>
 </dialog>
 

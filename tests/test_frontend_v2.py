@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from tests.test_frontend_behavior import APP_JS, HARNESS_JS, NODE, ROOT
 
@@ -3701,6 +3702,266 @@ globalThis.__v2scenarios = {
 };
 """
 
+# 抖音扫码登录 / 双 tab 分页 / 多选批量：场景追加在 __v2scenarios 字面量之后。
+# 组合式写法避免改动既有场景列表，也避免与模板字符串的 ${} 插值冲突。
+DOUYIN_SCENARIOS_JS = r"""
+const dyText = selector => { const el = v2q(selector); return el ? el.textContent : ''; };
+const dyProp = (selector, name) => { const el = v2q(selector); return el ? el[name] : null; };
+const dyClick = selector => {
+  const el = v2q(selector);
+  if (!el || typeof el.onclick !== 'function') return null;
+  return el.onclick({ target: el, preventDefault() {} });
+};
+const dyCount = url => v2details().filter(row => row.url === url).length;
+const dyPosts = () => v2details()
+  .filter(row => row.method === 'POST' && row.url === '/api/videos');
+const dyOpenCard = async () => {
+  const card = v2q('#douyinCard');
+  card.open = true;
+  v2fire(card, 'toggle', { target: card });
+  await v2flush(240);
+};
+
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+
+  async v2_douyin_login_qr_flow() {
+    await v2flush(160);
+    await dyOpenCard();
+    const begun = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      src: dyProp('#douyinQrImage', 'src'),
+      hint: dyText('#douyinLoginHint'),
+      countdown: dyText('#douyinLoginCountdown'),
+      begins: dyCount('/api/douyin/official/login/begin'),
+      timers: timerSpecs(),
+      status: dyText('#douyinStatus'),
+      tabsHidden: dyProp('#douyinActions', 'hidden'),
+      bodyHidden: dyProp('#douyinBody', 'hidden')
+    };
+    runTimers();
+    await v2flush(240);
+    const firstPoll = {
+      completes: dyCount('/api/douyin/official/login/complete'),
+      timers: timerSpecs(),
+      open: dyProp('#douyinLoginDialog', 'open')
+    };
+    runTimers();
+    await v2flush(320);
+    const done = {
+      completes: dyCount('/api/douyin/official/login/complete'),
+      open: dyProp('#douyinLoginDialog', 'open'),
+      timers: timerSpecs(),
+      tabsHidden: dyProp('#douyinActions', 'hidden'),
+      bodyHidden: dyProp('#douyinBody', 'hidden'),
+      works: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0),
+      rows: v2q('#douyinList').querySelectorAll('.douyin-item').length,
+      titles: [...v2q('#douyinList').querySelectorAll('.douyin-item-title')]
+        .slice(0, 2).map(el => el.textContent),
+      selectedTab: (v2q('#douyinOwn') || {}).getAttribute
+        ? v2q('#douyinOwn').getAttribute('aria-selected') : null,
+      status: dyText('#douyinStatus'),
+      batchLabel: dyText('#douyinImportSelected')
+    };
+    return { begun, firstPoll, done };
+  },
+
+  async v2_douyin_login_expired_retry() {
+    await v2flush(160);
+    await dyOpenCard();
+    runTimers();
+    await v2flush(240);
+    const expired = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      error: dyText('#douyinLoginError'),
+      errorHidden: dyProp('#douyinLoginError', 'hidden'),
+      retryHidden: dyProp('#douyinLoginRetry', 'hidden'),
+      timers: timerSpecs(),
+      countdown: dyText('#douyinLoginCountdown'),
+      status: dyText('#douyinStatus'),
+      completed: dyCount('/api/douyin/official/login/complete')
+    };
+    await dyClick('#douyinLoginRetry');
+    await v2flush(240);
+    const retried = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      src: dyProp('#douyinQrImage', 'src'),
+      retryHidden: dyProp('#douyinLoginRetry', 'hidden'),
+      errorHidden: dyProp('#douyinLoginError', 'hidden'),
+      begins: dyCount('/api/douyin/official/login/begin'),
+      timers: timerSpecs()
+    };
+    return { expired, retried };
+  },
+
+  async v2_douyin_login_cancel_and_task_switch() {
+    await v2flush(160);
+    await dyOpenCard();
+    const opened = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      timers: timerSpecs(),
+      loginHidden: dyProp('#douyinLogin', 'hidden')
+    };
+    await dyClick('#douyinLoginCancel');
+    await v2flush(120);
+    runTimers();
+    await v2flush(120);
+    const cancelled = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      timers: timerSpecs(),
+      completes: dyCount('/api/douyin/official/login/complete'),
+      status: dyText('#douyinStatus'),
+      loginHidden: dyProp('#douyinLogin', 'hidden')
+    };
+    await dyClick('#douyinLogin');
+    await v2flush(240);
+    const reopened = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      timers: timerSpecs(),
+      begins: dyCount('/api/douyin/official/login/begin')
+    };
+    await select('aaaa11112222');
+    await v2flush(200);
+    runTimers();
+    await v2flush(120);
+    const switched = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      timers: timerSpecs(),
+      completes: dyCount('/api/douyin/official/login/complete')
+    };
+    return { opened, cancelled, reopened, switched };
+  },
+
+  async v2_douyin_works_pagination() {
+    await v2flush(160);
+    await dyOpenCard();
+    const rowsOf = () => [...v2q('#douyinList').querySelectorAll('.douyin-item')];
+    const first = {
+      rows: rowsOf().length,
+      moreHidden: dyProp('#douyinMore', 'hidden'),
+      moreText: dyText('#douyinMore'),
+      endHidden: dyProp('#douyinEnd', 'hidden')
+    };
+    await dyClick('#douyinMore');
+    await v2flush(240);
+    const rows = rowsOf();
+    return {
+      first,
+      rows: rows.length,
+      titles: rows.slice(-2).map(row => row.querySelector('.douyin-item-title').textContent),
+      indexes: rows.slice(-2).map(row => row.dataset.index),
+      moreHidden: dyProp('#douyinMore', 'hidden'),
+      endHidden: dyProp('#douyinEnd', 'hidden'),
+      endText: dyText('#douyinEnd'),
+      selected: rows.slice(-2).map(row => row.querySelector('.douyin-item-select').checked),
+      urls: v2records().filter(url => url.indexOf('/api/douyin/official/works') >= 0)
+    };
+  },
+
+  async v2_douyin_batch_import_selected() {
+    await v2flush(160);
+    await dyOpenCard();
+    const list = v2q('#douyinList');
+    const rowsOf = () => [...list.querySelectorAll('.douyin-item')];
+    const noteOf = row => {
+      const note = row.querySelector('.douyin-item-note');
+      return note ? note.textContent : '';
+    };
+    const pick = index => {
+      const box = rowsOf()[index].querySelector('.douyin-item-select');
+      box.checked = true;
+      v2fire(box, 'change', { target: box });
+    };
+    const label0 = dyText('#douyinImportSelected');
+    pick(0);
+    pick(2);
+    const picked = {
+      label: dyText('#douyinImportSelected'),
+      disabled: dyProp('#douyinImportSelected', 'disabled'),
+      selectedClass: rowsOf()[0].classList.contains('selected'),
+      unselectedClass: rowsOf()[1].classList.contains('selected')
+    };
+    await dyClick('#douyinSelectAll');
+    const all = {
+      label: dyText('#douyinImportSelected'),
+      pressed: v2q('#douyinSelectAll').getAttribute('aria-pressed'),
+      checked: rowsOf().every(row => row.querySelector('.douyin-item-select').checked)
+    };
+    await dyClick('#douyinSelectAll');
+    const cleared = {
+      label: dyText('#douyinImportSelected'),
+      checked: rowsOf().filter(row => row.querySelector('.douyin-item-select').checked).length
+    };
+    pick(0);
+    pick(2);
+    await dyClick('#douyinImportSelected');
+    await v2flush(400);
+    const rows = rowsOf();
+    return {
+      label0,
+      picked,
+      all,
+      cleared,
+      posts: dyPosts().map(row => row.body && row.body.url),
+      progress: dyText('#douyinProgress'),
+      progressHidden: dyProp('#douyinProgress', 'hidden'),
+      states: rows.map(row => ({
+        failed: row.classList.contains('failed'),
+        state: row.dataset.state || '',
+        note: noteOf(row)
+      })),
+      urlErrorHidden: dyProp('#urlError', 'hidden'),
+      urlErrorText: dyText('#urlError'),
+      toast: dyText('#toast'),
+      batchLabel: dyText('#douyinImportSelected'),
+      batchDisabled: dyProp('#douyinImportSelected', 'disabled')
+    };
+  },
+
+  async v2_douyin_batch_progress() {
+    await v2flush(160);
+    await dyOpenCard();
+    await dyClick('#douyinSelectAll');
+    dyClick('#douyinImportSelected');
+    await v2flush(400);
+    const rows = [...v2q('#douyinList').querySelectorAll('.douyin-item')];
+    const noteOf = row => {
+      const note = row.querySelector('.douyin-item-note');
+      return note ? note.textContent : '';
+    };
+    return {
+      progress: dyText('#douyinProgress'),
+      posts: dyPosts().length,
+      notes: rows.map(noteOf),
+      batchDisabled: dyProp('#douyinImportSelected', 'disabled')
+    };
+  },
+
+  async v2_douyin_login_shutdown_cleanup() {
+    await v2flush(160);
+    await dyOpenCard();
+    const before = {
+      open: dyProp('#douyinLoginDialog', 'open'),
+      timers: timerSpecs()
+    };
+    const appSource = openedStreams.find(source =>
+      source.url.indexOf('/api/app/events') === 0);
+    if (appSource) appSource.emit('app_shutdown', { reason: 'test' });
+    await v2flush(160);
+    runTimers();
+    await v2flush(160);
+    return {
+      before,
+      after: timerSpecs(),
+      completes: dyCount('/api/douyin/official/login/complete'),
+      terminal: document.body.textContent.indexOf('已退出') >= 0
+    };
+  }
+});
+"""
+
+V2_SCENARIOS_JS = V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS
+
+
 V2_HARNESS = HARNESS_JS
 # 0) 补充字幕曲线纯函数到 __app.fns 桥接表（harness 共享夹具未列出的新函数）
 V2_HARNESS = V2_HARNESS.replace(
@@ -3828,6 +4089,45 @@ V2_HARNESS = V2_HARNESS.replace(
     "    }));\n"
     "  }\n}")
 assert "emit(type, data)" in V2_HARNESS, "EventSource 具名事件派发补丁失败"
+# 5) 可控 setTimeout：扫码轮询按 retry_after_seconds 延迟触发，场景显式推进，绝不真实等待
+V2_HARNESS = V2_HARNESS.replace(
+    "  setTimeout: () => 0,\n  clearTimeout() {},",
+    "  setTimeout: (fn, ms) => {\n"
+    "    const id = ++timerSeq;\n"
+    "    timeouts.set(id, { fn, ms });\n"
+    "    return id;\n"
+    "  },\n"
+    "  clearTimeout: id => { timeouts.delete(id); },\n"
+    "  timerSpecs: () => [...timeouts.values()].map(item => item.ms),\n"
+    "  runTimers: () => {\n"
+    "    const due = [...timeouts.entries()].sort((a, b) => a[1].ms - b[1].ms);\n"
+    "    let count = 0;\n"
+    "    due.forEach(([id, item]) => {\n"
+    "      if (!timeouts.has(id)) return;\n"
+    "      timeouts.delete(id);\n"
+    "      count += 1;\n"
+    "      item.fn();\n"
+    "    });\n"
+    "    return count;\n"
+    "  },")
+assert "runTimers" in V2_HARNESS, "可控 setTimeout 补丁失败"
+V2_HARNESS = V2_HARNESS.replace(
+    "const sandbox = {\n  document,",
+    "const timeouts = new Map();\nconst sandbox = {\n  document,")
+assert "const timeouts = new Map();" in V2_HARNESS, "可控定时器容器注入失败"
+# 6) 顺序响应支持逐条状态码：批量导入需要「成功 + 409」连续两次 POST 的差异化结果
+V2_HARNESS = V2_HARNESS.replace(
+    "      const response = route.responses[Math.min(index, route.responses.length - 1)] || {};\n"
+    "      return jsonResponse(response);",
+    "      const entry = route.responses[Math.min(index, route.responses.length - 1)] || {};\n"
+    "      const payload = entry.response !== undefined ? entry.response : entry;\n"
+    "      if (entry.pending) return v2PendingResponse(opts);\n"
+    "      if (entry.status && entry.status >= 400) {\n"
+    "        const detail = entry.detail !== undefined ? entry.detail : '';\n"
+    "        return errorResponse(entry.status, detail);\n"
+    "      }\n"
+    "      return jsonResponse(payload);")
+assert "entry.pending" in V2_HARNESS, "顺序响应状态码补丁失败"
 
 FIXTURE_DATA = {
     "video": {"id": "v1", "status": "done", "tags": [], "ocr_status": "ok",
@@ -5835,6 +6135,216 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("请先确认隐私与版权声明", r["errorText"])
         self.assertEqual(r["posts"], 1)
         self.assertFalse(r["goDisabled"], "失败后导入按钮必须恢复可用")
+
+    # ---------------- 抖音扫码登录 / 双 tab 分页 / 多选批量 ----------------
+    def _douyin_items(self, count=10, start=1):
+        rows = []
+        for i in range(count):
+            seq = start + i
+            rows.append({
+                "item_id": str(7300000000000000000 + seq),
+                "title": "作品%d" % seq,
+                "url": "https://www.douyin.com/video/%d" % (7300000000000000000 + seq),
+                "create_time": 1700000000 + seq,
+            })
+        return rows
+
+    def _future_iso(self, seconds=180):
+        moment = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+        return moment.isoformat().replace("+00:00", "Z")
+
+    def _qr(self, tag="AAAA", retry=2, expires=None):
+        return {
+            "state": "pending",
+            "qr_data_url": "data:image/png;base64," + tag,
+            "expires_at": expires or self._future_iso(),
+            "retry_after_seconds": retry,
+        }
+
+    def test_douyin_login_qr_modal_polls_serially_then_loads_works(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status(logged_in=False)},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "response": self._qr("AAAA", retry=2)},
+            {"method": "GET", "url": "/api/douyin/official/login/complete",
+             "responses": [{"state": "pending", "retry_after_seconds": 3},
+                           {"state": "logged_in", "detail": ""}]},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": self._douyin_items(10), "has_more": False,
+                          "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_douyin_login_qr_flow", cfg)
+        begun = r["begun"]
+        self.assertTrue(begun["open"], "未登录展开卡片必须自动弹出扫码模态框")
+        self.assertTrue(str(begun["src"]).startswith("data:image/png;base64,"),
+                        "二维码必须以内联 data URL 呈现")
+        self.assertIn("扫一扫", begun["hint"])
+        self.assertIn("二维码", begun["hint"])
+        self.assertRegex(begun["countdown"], r"剩余\s*\d+\s*秒", "二维码必须显示有效期倒计时")
+        self.assertEqual(begun["begins"], 1, "首次展开只自动请求一次二维码")
+        self.assertIn(2000, begun["timers"], "轮询延迟必须使用 retry_after_seconds")
+        self.assertIn("扫码", begun["status"])
+        self.assertTrue(begun["tabsHidden"], "登录完成前不得展示作品/收藏 tab")
+        self.assertTrue(begun["bodyHidden"])
+        self.assertEqual(r["firstPoll"]["completes"], 1, "串行轮询一次只查一次登录状态")
+        self.assertIn(3000, r["firstPoll"]["timers"],
+                      "pending 时应按透传的 retry_after_seconds 继续轮询")
+        self.assertTrue(r["firstPoll"]["open"], "等待期间模态框保持打开")
+        done = r["done"]
+        self.assertEqual(done["completes"], 2)
+        self.assertFalse(done["open"], "登录成功后必须关闭扫码模态框")
+        self.assertNotIn(3000, done["timers"], "登录成功后不得继续轮询")
+        self.assertFalse(done["tabsHidden"], "登录成功后直接展示双 tab")
+        self.assertFalse(done["bodyHidden"])
+        self.assertEqual(done["rows"], 10, "登录成功应自动加载我的作品")
+        self.assertEqual(done["titles"], ["作品1", "作品2"])
+        self.assertIn("source=own", done["works"][-1])
+        self.assertIn("count=10", done["works"][-1])
+        self.assertEqual(done["selectedTab"], "true", "默认选中“我的作品”")
+        self.assertIn("已就绪", done["status"])
+        self.assertEqual(done["batchLabel"], "导入所选 (0)")
+
+    def test_douyin_login_expired_shows_retry_and_reuses_begin(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status(logged_in=False)},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "responses": [self._qr("AAAA", retry=2), self._qr("BBBB", retry=2)]},
+            {"method": "GET", "url": "/api/douyin/official/login/complete",
+             "responses": [{"state": "expired", "detail": "二维码已过期，请重新获取。"}]},
+        ])
+        r = self.run_scenario("v2_douyin_login_expired_retry", cfg)
+        expired = r["expired"]
+        self.assertTrue(expired["open"])
+        self.assertFalse(expired["errorHidden"])
+        self.assertIn("过期", expired["error"])
+        self.assertFalse(expired["retryHidden"], "过期后必须给出“重新获取二维码”")
+        self.assertNotIn(2000, expired["timers"], "过期后停止轮询")
+        self.assertIn("过期", expired["countdown"])
+        self.assertIn("过期", expired["status"])
+        self.assertEqual(expired["completed"], 1)
+        retried = r["retried"]
+        self.assertTrue(retried["open"])
+        self.assertTrue(retried["src"].endswith("BBBB"), "重试必须换成新的二维码")
+        self.assertTrue(retried["retryHidden"])
+        self.assertTrue(retried["errorHidden"])
+        self.assertEqual(retried["begins"], 2)
+        self.assertIn(2000, retried["timers"], "重试后重新开始串行轮询")
+
+    def test_douyin_login_cancel_and_task_switch_stop_polling(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status(logged_in=False)},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "response": self._qr("AAAA", retry=7)},
+            {"method": "GET", "url": "/api/douyin/official/login/complete",
+             "response": {"state": "pending", "retry_after_seconds": 7}},
+        ])
+        r = self.run_scenario("v2_douyin_login_cancel_and_task_switch", cfg)
+        self.assertTrue(r["opened"]["open"])
+        self.assertIn(7000, r["opened"]["timers"])
+        self.assertTrue(r["opened"]["loginHidden"], "等待扫码时不再重复显示登录按钮")
+        cancelled = r["cancelled"]
+        self.assertFalse(cancelled["open"], "取消必须关闭模态框")
+        self.assertNotIn(7000, cancelled["timers"], "取消必须清除轮询定时器")
+        self.assertEqual(cancelled["completes"], 0, "取消后不得再查询登录状态")
+        self.assertIn("取消", cancelled["status"])
+        self.assertFalse(cancelled["loginHidden"], "取消后仍可手动扫码登录")
+        reopened = r["reopened"]
+        self.assertTrue(reopened["open"])
+        self.assertIn(7000, reopened["timers"])
+        self.assertEqual(reopened["begins"], 2)
+        switched = r["switched"]
+        self.assertFalse(switched["open"], "切换任务必须清理扫码模态框")
+        self.assertNotIn(7000, switched["timers"], "切换任务必须停掉登录轮询")
+        self.assertEqual(switched["completes"], 0)
+
+    def test_douyin_works_paginate_with_next_max_time(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "responses": [
+                 {"items": self._douyin_items(10), "has_more": True,
+                  "next_max_time": 1666000000000},
+                 {"items": self._douyin_items(2, start=11), "has_more": False,
+                  "next_max_time": None},
+             ]},
+        ])
+        r = self.run_scenario("v2_douyin_works_pagination", cfg)
+        first = r["first"]
+        self.assertEqual(first["rows"], 10, "每页固定 10 条")
+        self.assertFalse(first["moreHidden"], "还有更多时必须显示“加载更多”")
+        self.assertEqual(first["moreText"], "加载更多")
+        self.assertTrue(first["endHidden"], "还有更多时不得显示“已全部加载”")
+        self.assertEqual(r["rows"], 12, "加载更多必须追加而不是替换")
+        self.assertEqual(r["titles"], ["作品11", "作品12"])
+        self.assertEqual(r["indexes"], ["10", "11"], "追加条目索引必须连续")
+        self.assertTrue(r["moreHidden"], "没有更多时隐藏“加载更多”")
+        self.assertFalse(r["endHidden"])
+        self.assertEqual(r["endText"], "已全部加载")
+        self.assertEqual(r["selected"], [False, False], "新追加条目默认不选中")
+        self.assertIn("source=own", r["urls"][-1])
+        self.assertIn("count=10", r["urls"][-1])
+        self.assertIn("max_time=1666000000000", r["urls"][-1],
+                      "加载更多必须带上一页的 next_max_time 游标")
+
+    def test_douyin_multi_select_import_marks_failures_and_continues(self):
+        items = self._douyin_items(3)
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": items, "has_more": False, "next_max_time": None}},
+            {"method": "POST", "url": "/api/videos",
+             "responses": [{"status": 409, "detail": "请先确认隐私与版权声明"},
+                           {"id": "n3", "reused": False}]},
+        ])
+        r = self.run_scenario("v2_douyin_batch_import_selected", cfg)
+        self.assertEqual(r["label0"], "导入所选 (0)")
+        self.assertEqual(r["picked"]["label"], "导入所选 (2)", "勾选后按钮必须显示数量")
+        self.assertFalse(r["picked"]["disabled"])
+        self.assertTrue(r["picked"]["selectedClass"], "选中条目必须有高亮状态")
+        self.assertFalse(r["picked"]["unselectedClass"])
+        self.assertEqual(r["all"]["label"], "导入所选 (3)")
+        self.assertEqual(r["all"]["pressed"], "true")
+        self.assertTrue(r["all"]["checked"], "全选必须勾选当前页全部条目")
+        self.assertEqual(r["cleared"]["label"], "导入所选 (0)")
+        self.assertEqual(r["cleared"]["checked"], 0, "再次点击全选必须取消选择")
+        self.assertEqual(r["posts"], [
+            "https://www.douyin.com/video/7300000000000000001",
+            "https://www.douyin.com/video/7300000000000000003",
+        ], "批量导入必须逐条走现有单条添加流程")
+        self.assertIn("导入完成", r["progress"])
+        self.assertIn("成功 1", r["progress"])
+        self.assertIn("失败 1", r["progress"])
+        self.assertFalse(r["progressHidden"])
+        self.assertTrue(r["states"][0]["failed"], "失败条目必须标红")
+        self.assertEqual(r["states"][0]["note"], "导入失败")
+        self.assertEqual(r["states"][1], {"failed": False, "state": "", "note": ""},
+                         "未选中的条目不得被标记")
+        self.assertEqual(r["states"][2], {"failed": False, "state": "ok", "note": "已导入"},
+                         "一条失败不得中断后续条目")
+        self.assertEqual(r["batchLabel"], "导入所选 (1)", "失败条目保留选中便于重试")
+        self.assertFalse(r["batchDisabled"])
+
+    def test_douyin_batch_import_reports_progress_while_running(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": self._douyin_items(3), "has_more": False,
+                          "next_max_time": None}},
+            {"method": "POST", "url": "/api/videos",
+             "responses": [{"id": "n1", "reused": False}, {"pending": True}]},
+        ])
+        r = self.run_scenario("v2_douyin_batch_progress", cfg)
+        self.assertIn("正在导入 2/3", r["progress"], "批量导入必须显示逐条进度")
+        self.assertEqual(r["posts"], 2)
+        self.assertEqual(r["notes"][0], "已导入")
+        self.assertEqual(r["notes"][1], "", "在途条目尚未有结论")
+        self.assertTrue(r["batchDisabled"], "批量导入期间按钮必须禁用")
 
     # ---------------- CSP：无内联事件 ----------------
     def test_frontend_has_no_inline_event_handlers(self):

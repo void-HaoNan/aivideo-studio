@@ -5,11 +5,14 @@
 调用，不启动服务、不联网、不读写生产数据。
 """
 import asyncio
+import base64
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -119,6 +122,29 @@ def _proc(payload, returncode=0):
         "stdout": json.dumps(payload, ensure_ascii=False),
         "stderr": "",
     }
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\nscan-me"
+PNG_DATA_URL = "data:image/png;base64," + base64.b64encode(
+    PNG_BYTES).decode("ascii")
+
+
+def _login_proc(status, **extra):
+    data = {"status": status}
+    data.update(extra)
+    return _proc(_envelope(data))
+
+
+def _login_runner(proc=None, error=None):
+    calls = []
+
+    def runner(argv, timeout=30):
+        calls.append({"argv": list(argv), "timeout": timeout})
+        if error is not None:
+            raise error
+        return proc
+
+    return runner, calls
 
 
 class FakeRunner:
@@ -340,6 +366,7 @@ class ListWorksTests(unittest.TestCase):
         result, runner = self._works(VIDEO_LIST_PAYLOAD)
         items = result["items"]
         self.assertTrue(result["has_more"])
+        self.assertEqual(result["next_max_time"], 1700000000000)
         self.assertEqual(len(items), 3)
         self.assertEqual(items[0], {
             "item_id": "7300000000000000001",
@@ -362,10 +389,33 @@ class ListWorksTests(unittest.TestCase):
         result, runner = self._works(FAVORITES_PAYLOAD, source="favorites",
                                      count=1)
         self.assertFalse(result["has_more"])
+        self.assertIsNone(result["next_max_time"])
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual(runner.calls[0]["argv"],
                          ["cli", "user", "favorites", "--count", "1",
                           "--max-time", "1700000000000000"])
+
+    def test_explicit_max_time_is_passed_through_in_native_unit(self):
+        runner = FakeRunner(business=_proc(_envelope(VIDEO_LIST_PAYLOAD)))
+        douyin_official.list_works("own", 5, runner=runner, path="cli",
+                                   max_time=1700000000123)
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["cli", "video", "list", "--count", "5",
+                          "--max-time", "1700000000123"])
+
+        runner = FakeRunner(business=_proc(_envelope(FAVORITES_PAYLOAD)))
+        douyin_official.list_works("favorites", 5, runner=runner, path="cli",
+                                   max_time=1700000000123456)
+        self.assertEqual(runner.calls[0]["argv"],
+                         ["cli", "user", "favorites", "--count", "5",
+                          "--max-time", "1700000000123456"])
+
+    def test_next_max_time_is_null_without_cursor(self):
+        result, _ = self._works({
+            "err_no": 0, "err_msg": "",
+            "data": {"HasMore": True, "AwemeList": []}})
+        self.assertTrue(result["has_more"])
+        self.assertIsNone(result["next_max_time"])
 
     def test_ok_false_maps_to_cli_error(self):
         with self.assertRaises(douyin_official.CliCallError):
@@ -385,7 +435,8 @@ class ListWorksTests(unittest.TestCase):
 
     def test_missing_inner_data_is_empty_result(self):
         result, _ = self._works({"err_no": 0, "err_msg": ""})
-        self.assertEqual(result, {"items": [], "has_more": False})
+        self.assertEqual(result, {"items": [], "has_more": False,
+                                  "next_max_time": None})
 
     def test_invalid_arguments(self):
         with self.assertRaises(ValueError):
@@ -394,10 +445,127 @@ class ListWorksTests(unittest.TestCase):
             douyin_official.list_works("own", 0, path="cli")
         with self.assertRaises(ValueError):
             douyin_official.list_works("own", 31, path="cli")
+        for value in ("abc", -1, 1.5):
+            with self.subTest(max_time=value):
+                with self.assertRaises(ValueError):
+                    douyin_official.list_works("own", 5, path="cli",
+                                               max_time=value)
 
     def test_not_installed_before_running(self):
         with self.assertRaises(douyin_official.NotInstalledError):
             douyin_official.list_works("own", 5, path="")
+
+
+class LoginBeginTests(unittest.TestCase):
+    def test_reuses_existing_login(self):
+        runner, calls = _login_runner(_login_proc("success", logged_in=True))
+        result = douyin_official.login_begin(runner=runner, path="cli")
+        self.assertEqual(result, {"state": "logged_in"})
+        self.assertEqual(calls[0]["argv"],
+                         ["cli", "auth", "login", "--begin"])
+
+    def test_pending_returns_data_url_and_metadata(self):
+        with tempfile.TemporaryDirectory(prefix="douyin-qr-") as temp:
+            qr_path = os.path.join(temp, "qr.png")
+            with open(qr_path, "wb") as file:
+                file.write(PNG_BYTES)
+            runner, calls = _login_runner(_login_proc(
+                "pending", qr_image_path=qr_path,
+                expires_at="2026-12-05T12:00:00Z",
+                retry_after_seconds=3))
+            result = douyin_official.login_begin(runner=runner, path="cli")
+        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["qr_data_url"], PNG_DATA_URL)
+        self.assertEqual(result["qr_image_path"], qr_path)
+        self.assertEqual(result["expires_at"], "2026-12-05T12:00:00Z")
+        self.assertEqual(result["retry_after_seconds"], 3)
+        self.assertNotIn("base64", json.dumps(calls, ensure_ascii=False))
+        self.assertEqual(calls[0]["argv"],
+                         ["cli", "auth", "login", "--begin"])
+
+    def test_retry_after_seconds_has_safe_default_and_floor(self):
+        with tempfile.TemporaryDirectory(prefix="douyin-qr-") as temp:
+            qr_path = os.path.join(temp, "qr.png")
+            with open(qr_path, "wb") as file:
+                file.write(PNG_BYTES)
+            runner, _ = _login_runner(_login_proc(
+                "pending", qr_image_path=qr_path))
+            result = douyin_official.login_begin(runner=runner, path="cli")
+            self.assertEqual(result["retry_after_seconds"], 2)
+            runner, _ = _login_runner(_login_proc(
+                "pending", qr_image_path=qr_path, retry_after_seconds=1))
+            result = douyin_official.login_begin(runner=runner, path="cli")
+            self.assertEqual(result["retry_after_seconds"], 2)
+
+    def test_missing_qr_file_is_cli_error(self):
+        runner, _ = _login_runner(_login_proc(
+            "pending", qr_image_path=os.path.join("missing", "qr.png")))
+        with self.assertRaises(douyin_official.CliCallError) as caught:
+            douyin_official.login_begin(runner=runner, path="cli")
+        self.assertIn("二维码", str(caught.exception))
+
+    def test_missing_qr_path_is_cli_error(self):
+        runner, _ = _login_runner(_login_proc("pending"))
+        with self.assertRaises(douyin_official.CliCallError):
+            douyin_official.login_begin(runner=runner, path="cli")
+
+    def test_cli_failure_is_cli_error(self):
+        runner, _ = _login_runner(_proc(_envelope(
+            {"err_no": 500, "err_msg": "server error"}, ok=False,
+            error={"code": "SERVER_ERROR", "message": "server error"})))
+        with self.assertRaises(douyin_official.CliCallError):
+            douyin_official.login_begin(runner=runner, path="cli")
+
+    def test_unexpected_status_is_cli_error(self):
+        runner, _ = _login_runner(_login_proc("expired"))
+        with self.assertRaises(douyin_official.CliCallError) as caught:
+            douyin_official.login_begin(runner=runner, path="cli")
+        self.assertIn("expired", str(caught.exception))
+
+    def test_not_installed(self):
+        with self.assertRaises(douyin_official.NotInstalledError):
+            douyin_official.login_begin(path="")
+
+
+class LoginCompleteTests(unittest.TestCase):
+    def _complete(self, status, **extra):
+        runner, calls = _login_runner(_login_proc(status, **extra))
+        result = douyin_official.login_complete(runner=runner, path="cli")
+        return result, calls
+
+    def test_logged_in(self):
+        result, calls = self._complete("success", logged_in=True)
+        self.assertEqual(result["state"], "logged_in")
+        self.assertEqual(calls[0]["argv"],
+                         ["cli", "auth", "login", "--complete"])
+
+    def test_pending_passes_retry_after_seconds(self):
+        result, _ = self._complete("pending", retry_after_seconds=4)
+        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["retry_after_seconds"], 4)
+        self.assertIn("扫码", result["detail"])
+
+    def test_expired(self):
+        result, _ = self._complete("expired")
+        self.assertEqual(result["state"], "expired")
+        self.assertIn("过期", result["detail"])
+
+    def test_error_state_carries_detail(self):
+        result, _ = self._complete("error", message="device code revoked")
+        self.assertEqual(result["state"], "error")
+        self.assertIn("device code revoked", result["detail"])
+
+    def test_business_failure_is_raised_for_endpoint_mapping(self):
+        runner, _ = _login_runner(_proc(_envelope(
+            {"err_no": 500, "err_msg": "server error"}, ok=False,
+            error={"code": "SERVER_ERROR", "message": "server error"})))
+        with self.assertRaises(douyin_official.CliCallError) as caught:
+            douyin_official.login_complete(runner=runner, path="cli")
+        self.assertIn("server error", str(caught.exception))
+
+    def test_not_installed_is_raised(self):
+        with self.assertRaises(douyin_official.NotInstalledError):
+            douyin_official.login_complete(path="")
 
 
 # ------------------------------------------------------------------ HTTP 端点
@@ -460,16 +628,25 @@ class _ApiBase(unittest.TestCase):
         db.DB_PATH = self.old_db_path
         main.BASE = self.old_base
 
-    def _get(self, path, query_string=b"", authorized=True):
+    def _request(self, method, path, query_string=b"", authorized=True):
         headers = list(self.token_headers) if authorized else [
             (b"host", b"127.0.0.1:8000")]
         status, body = asyncio.run(_asgi_call(
-            path=path, headers=headers, query_string=query_string))
+            method=method, path=path, headers=headers,
+            query_string=query_string))
         try:
             payload = json.loads(body.decode("utf-8"))
         except ValueError:
             payload = body.decode("utf-8", "replace")
         return status, payload
+
+    def _get(self, path, query_string=b"", authorized=True):
+        return self._request("GET", path, query_string=query_string,
+                             authorized=authorized)
+
+    def _post(self, path, query_string=b"", authorized=True):
+        return self._request("POST", path, query_string=query_string,
+                             authorized=authorized)
 
 
 class OfficialStatusEndpointTests(_ApiBase):
@@ -505,7 +682,7 @@ class OfficialWorksEndpointTests(_ApiBase):
                                         b"source=favorites&count=5")
         self.assertEqual(status, 200)
         self.assertEqual(payload, expected)
-        called.assert_called_once_with("favorites", 5)
+        called.assert_called_once_with("favorites", 5, max_time=None)
 
     def test_defaults_to_own_and_ten(self):
         with mock.patch.object(douyin_official, "list_works",
@@ -513,7 +690,31 @@ class OfficialWorksEndpointTests(_ApiBase):
                                              "has_more": False}) as called:
             status, _ = self._get("/api/douyin/official/works")
         self.assertEqual(status, 200)
-        called.assert_called_once_with("own", 10)
+        called.assert_called_once_with("own", 10, max_time=None)
+
+    def test_passes_max_time_and_returns_next_cursor(self):
+        expected = {"items": [], "has_more": True,
+                    "next_max_time": 1700000000123}
+        with mock.patch.object(douyin_official, "list_works",
+                               return_value=expected) as called:
+            status, payload = self._get(
+                "/api/douyin/official/works",
+                b"source=own&count=10&max_time=1700000000123")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, expected)
+        called.assert_called_once_with("own", 10,
+                                       max_time=1700000000123)
+
+    def test_invalid_max_time_is_400_without_cli_call(self):
+        for value in (b"abc", b"-1", b"1.5", b""):
+            with self.subTest(max_time=value):
+                with mock.patch.object(douyin_official, "list_works") as called:
+                    status, payload = self._get(
+                        "/api/douyin/official/works",
+                        b"max_time=" + value)
+                self.assertEqual(status, 400)
+                self.assertIn("max_time", payload["detail"])
+                called.assert_not_called()
 
     def test_invalid_source_is_400_without_cli_call(self):
         with mock.patch.object(douyin_official, "list_works") as called:
@@ -558,6 +759,122 @@ class OfficialWorksEndpointTests(_ApiBase):
             status, payload = self._get("/api/douyin/official/works")
         self.assertEqual(status, 502)
         self.assertIn("官方 CLI", payload["detail"])
+
+
+class OfficialLoginEndpointTests(_ApiBase):
+    def test_begin_requires_app_token(self):
+        status, _ = self._post("/api/douyin/official/login/begin",
+                               authorized=False)
+        self.assertEqual(status, 403)
+
+    def test_complete_requires_app_token(self):
+        status, _ = self._get("/api/douyin/official/login/complete",
+                              authorized=False)
+        self.assertEqual(status, 403)
+
+    def test_begin_returns_pending_payload(self):
+        expected = {"state": "pending",
+                    "qr_data_url": PNG_DATA_URL,
+                    "qr_image_path": "C:\\qr\\code.png",
+                    "expires_at": "2026-12-05T12:00:00Z",
+                    "retry_after_seconds": 3}
+        with mock.patch.object(douyin_official, "login_begin",
+                               return_value=expected) as called:
+            status, payload = self._post(
+                "/api/douyin/official/login/begin")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, expected)
+        called.assert_called_once_with()
+
+    def test_begin_returns_logged_in(self):
+        with mock.patch.object(douyin_official, "login_begin",
+                               return_value={"state": "logged_in"}):
+            status, payload = self._post(
+                "/api/douyin/official/login/begin")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"state": "logged_in"})
+
+    def test_begin_not_installed_is_503(self):
+        with mock.patch.object(
+                douyin_official, "login_begin",
+                side_effect=douyin_official.NotInstalledError("请先安装")):
+            status, payload = self._post(
+                "/api/douyin/official/login/begin")
+        self.assertEqual(status, 503)
+        self.assertIn("安装", payload["detail"])
+
+    def test_begin_cli_failure_is_502(self):
+        with mock.patch.object(
+                douyin_official, "login_begin",
+                side_effect=douyin_official.CliCallError("二维码文件读取失败")):
+            status, payload = self._post(
+                "/api/douyin/official/login/begin")
+        self.assertEqual(status, 502)
+        self.assertIn("二维码", payload["detail"])
+
+    def test_complete_passthrough_all_states(self):
+        cases = (
+            ({"state": "logged_in", "detail": "登录成功"}, 200),
+            ({"state": "pending", "detail": "等待扫码",
+              "retry_after_seconds": 3}, 200),
+            ({"state": "expired", "detail": "二维码已过期"}, 200),
+            ({"state": "error", "detail": "CLI 返回异常"}, 200),
+        )
+        for expected, code in cases:
+            with self.subTest(state=expected["state"]):
+                with mock.patch.object(douyin_official, "login_complete",
+                                       return_value=expected):
+                    status, payload = self._get(
+                        "/api/douyin/official/login/complete")
+                self.assertEqual(status, code)
+                self.assertEqual(payload, expected)
+
+    def test_complete_not_installed_is_503(self):
+        with mock.patch.object(
+                douyin_official, "login_complete",
+                side_effect=douyin_official.NotInstalledError("请先安装")):
+            status, _ = self._get("/api/douyin/official/login/complete")
+        self.assertEqual(status, 503)
+
+    def test_complete_cli_failure_is_502(self):
+        with mock.patch.object(
+                douyin_official, "login_complete",
+                side_effect=douyin_official.CliCallError("执行失败")):
+            status, payload = self._get("/api/douyin/official/login/complete")
+        self.assertEqual(status, 502)
+        self.assertIn("执行失败", payload["detail"])
+
+    def test_complete_calls_are_serialized(self):
+        state = {"active": 0, "max_active": 0, "calls": 0}
+        guard = threading.Lock()
+
+        def slow_complete():
+            with guard:
+                state["active"] += 1
+                state["calls"] += 1
+                state["max_active"] = max(state["max_active"],
+                                          state["active"])
+            time.sleep(0.08)
+            with guard:
+                state["active"] -= 1
+            return {"state": "pending", "detail": "等待扫码",
+                    "retry_after_seconds": 2}
+
+        async def scenario():
+            return await asyncio.gather(
+                _asgi_call(method="GET",
+                           path="/api/douyin/official/login/complete",
+                           headers=self.token_headers),
+                _asgi_call(method="GET",
+                           path="/api/douyin/official/login/complete",
+                           headers=self.token_headers))
+
+        with mock.patch.object(douyin_official, "login_complete",
+                               side_effect=slow_complete):
+            results = asyncio.run(scenario())
+        self.assertEqual([status for status, _ in results], [200, 200])
+        self.assertEqual(state["calls"], 2)
+        self.assertEqual(state["max_active"], 1)
 
 
 if __name__ == "__main__":

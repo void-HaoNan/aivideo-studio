@@ -131,10 +131,17 @@ aivideo-cli api GET /api/videos/0123456789ab/cover -o D:\out\cover.jpg
 | POST | `/api/settings/extension-token` | `settings extension-token` | 一次性插件配对码；返回值敏感 |
 | POST | `/api/extension/pair` | —（浏览器插件） | 体 `{token, upgrade}`，一次性配对；免应用令牌 |
 | GET | `/api/douyin/official/status` | `douyin status` | 官方 CLI 安装/登录状态；只读，未安装/未登录也返回 200 与中文 `hint` |
-| GET | `/api/douyin/official/works` | `douyin works` | 参数 `source=own|favorites`、`count=1..30`；只读发现作品，未安装/未登录 503，CLI 失败 502，参数非法 400 |
+| POST | `/api/douyin/official/login/begin` | `douyin login-begin` | 无请求体；已登录 `{"state":"logged_in"}`，待扫码 `{"state":"pending","qr_data_url","qr_image_path","expires_at","retry_after_seconds"}`；未安装 503，二维码读取/CLI 失败 502 |
+| GET | `/api/douyin/official/login/complete` | `douyin login-complete` | 串行查询一次；`state` 为 `logged_in`/`pending`/`expired`/`error`，`pending` 透传 `retry_after_seconds`；未安装 503，CLI 失败 502 |
+| GET | `/api/douyin/official/works` | `douyin works` | 参数 `source=own|favorites`、`count=1..30`、可选 `max_time`（上一页 `next_max_time`，单位随来源）；返回 `items`、`has_more`、`next_max_time`；未安装/未登录 503，CLI 失败 502，参数非法 400 |
 
 抖音官方通道（`/api/douyin/official/*`）只读发现，不创建任务、不需要合规门禁：
 官方 CLI 没有媒体直链或下载能力，取到作品 ID 与分享 URL 后媒体仍走本机 Edge 管线。
+
+扫码登录按 `login/begin` → 展示二维码 → 串行轮询 `login/complete` 的顺序执行；
+`qr_image_path` 是官方 CLI 返回的本地文件原样路径，供 Agent 转告用户扫码，
+不要把它当媒体地址或写入日志。`login/complete` 由后端加锁，保证同一时刻只查一次
+pending，避免并发轮询同一授权。
 
 ### 字幕翻译作业快照
 

@@ -457,6 +457,67 @@ class CliTests(ServerCase):
         self.assertEqual(payload["status"], 503)
         self.assertIn("安装", payload["error"])
 
+    def test_douyin_works_passes_max_time_cursor(self):
+        self.route({("GET", "/api/douyin/official/works"): self.json_response(
+            {"items": [], "has_more": True,
+             "next_max_time": 1700000000123})})
+        payload, _, _ = self.run_json(
+            ["douyin", "works", "--source", "own", "--count", "10",
+             "--max-time", "1700000000123"])
+        self.assertEqual(payload["data"]["next_max_time"], 1700000000123)
+        self.assertEqual(self.last_request()["query"], {
+            "source": ["own"], "count": ["10"],
+            "max_time": ["1700000000123"]})
+
+    def test_douyin_login_begin_posts_and_returns_qr(self):
+        self.route({
+            ("POST", "/api/douyin/official/login/begin"): self.json_response(
+                {"state": "pending",
+                 "qr_data_url": "data:image/png;base64,AAAA",
+                 "qr_image_path": "C:\\qr\\code.png",
+                 "expires_at": "2026-12-05T12:00:00Z",
+                 "retry_after_seconds": 3}),
+        })
+        payload, _, _ = self.run_json(["douyin", "login-begin"])
+        self.assertEqual(payload["data"]["state"], "pending")
+        self.assertEqual(payload["data"]["qr_image_path"],
+                         "C:\\qr\\code.png")
+        request = self.last_request()
+        self.assertEqual(request["method"], "POST")
+        self.assertEqual(request["path"],
+                         "/api/douyin/official/login/begin")
+        self.assertEqual(request["query"], {})
+
+    def test_douyin_login_begin_logged_in(self):
+        self.route({
+            ("POST", "/api/douyin/official/login/begin"): self.json_response(
+                {"state": "logged_in"}),
+        })
+        payload, _, _ = self.run_json(["douyin", "login-begin"])
+        self.assertEqual(payload["data"], {"state": "logged_in"})
+
+    def test_douyin_login_complete_reports_state(self):
+        self.route({
+            ("GET", "/api/douyin/official/login/complete"): self.json_response(
+                {"state": "pending", "detail": "等待扫码",
+                 "retry_after_seconds": 3}),
+        })
+        payload, _, _ = self.run_json(["douyin", "login-complete"])
+        self.assertEqual(payload["data"]["state"], "pending")
+        self.assertEqual(payload["data"]["retry_after_seconds"], 3)
+        self.assertEqual(self.last_request()["path"],
+                         "/api/douyin/official/login/complete")
+
+    def test_douyin_login_begin_reports_503_hint(self):
+        self.route({
+            ("POST", "/api/douyin/official/login/begin"): self.json_response(
+                {"detail": "未检测到 douyin-open-cli，请先安装"}, status=503),
+        })
+        code, out, err = self.run_cli(["douyin", "login-begin"])
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(json.loads(err)["status"], 503)
+
     def test_videos_list(self):
         self.route({("GET", "/api/videos"): self.json_response(
             {"items": [{"id": "abcdef123456"}], "queue": 0})})
@@ -1799,6 +1860,24 @@ class HelpTextTests(ServerCase):
         works, _ = _resolve_parser(parser, ("douyin", "works"))
         self.assertIn("只读", works.format_help())
         self.assertIn("不创建任务", works.format_help())
+
+    def test_douyin_login_help_documents_qr_and_polling(self):
+        parser = cli.build_parser()
+        begin, _ = _resolve_parser(parser, ("douyin", "login-begin"))
+        begin_help = begin.format_help()
+        self.assertIn("qr_image_path", begin_help)
+        self.assertIn("扫码", begin_help)
+        complete, _ = _resolve_parser(parser, ("douyin", "login-complete"))
+        complete_help = complete.format_help()
+        self.assertIn("retry_after_seconds", complete_help)
+        self.assertIn("pending", complete_help)
+
+    def test_douyin_works_help_documents_max_time_units(self):
+        works, _ = _resolve_parser(cli.build_parser(), ("douyin", "works"))
+        help_text = _action(works, "--max-time").help
+        self.assertIn("next_max_time", help_text)
+        self.assertIn("毫秒", help_text)
+        self.assertIn("微秒", help_text)
 
     def test_root_help_describes_remote_base_url_without_token(self):
         help_text = cli.build_parser().format_help()

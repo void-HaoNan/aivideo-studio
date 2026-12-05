@@ -228,22 +228,59 @@ header h1 .brand-text{min-width:0;overflow-wrap:anywhere}
   display:flex;flex-direction:column;gap:var(--s2);
   background:var(--glass-pop);box-shadow:var(--glass-shadow-lg)}
 .douyin-status{margin:0;font-size:var(--fs-small);line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
-.douyin-actions{display:flex;flex-wrap:wrap;gap:var(--s2)}
-.douyin-actions .btn{flex:1 1 120px}
+.douyin-tabs{display:flex;gap:var(--s1);padding:2px;border:1px solid var(--glass-line-2);
+  border-radius:12px;background:var(--glass-card-2)}
+.douyin-panel .douyin-tabs .douyin-tab{flex:1 1 0;display:inline-flex;align-items:center;
+  justify-content:center;gap:6px;background:transparent;border-color:transparent;
+  color:var(--text-2);box-shadow:none}
+.douyin-panel .douyin-tabs .douyin-tab:hover{background:var(--accent-weak);
+  border-color:var(--accent);color:var(--accent-ink);box-shadow:none}
+.douyin-panel .douyin-tabs .douyin-tab[aria-selected="true"]{background:var(--accent-weak);
+  border-color:var(--accent);color:var(--accent-ink);font-weight:600;box-shadow:none}
+.douyin-login-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.douyin-body{display:flex;flex-direction:column;gap:var(--s2);min-height:0}
 .douyin-list{display:flex;flex-direction:column;gap:var(--s1);max-height:min(46dvh,360px);
   overflow-y:auto;scrollbar-gutter:stable}
 .douyin-list:empty{display:none}
 .douyin-item{display:flex;align-items:center;gap:var(--s2);padding:var(--s2);
   border:1px solid var(--glass-line-2);border-radius:var(--ctrl-r);background:var(--glass-card-2)}
 .douyin-item:hover{border-color:var(--accent);background:var(--accent-weak)}
+.douyin-item.selected{border-color:var(--accent);background:var(--accent-weak)}
+.douyin-item.failed{border-color:var(--err);background:var(--err-bg)}
+.douyin-item.failed .douyin-item-title{color:var(--err)}
+.douyin-item-check{display:inline-flex;align-items:center;flex:none}
+.douyin-item-select{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
 .douyin-item-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .douyin-item-title{font-size:var(--fs-small);color:var(--text);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .douyin-item-time{font-size:var(--fs-aux);color:var(--text-3)}
+.douyin-item-note{flex:none;font-size:var(--fs-aux);color:var(--accent-ink)}
+.douyin-item.failed .douyin-item-note{color:var(--err)}
 .douyin-item-import{flex:none}
+.douyin-more-row{display:flex;justify-content:center}
+.douyin-more{width:100%}
+.douyin-end{margin:0;padding:2px 0;font-size:var(--fs-aux);color:var(--text-3);text-align:center}
+.douyin-batch{display:flex;gap:var(--s2)}
+.douyin-batch .btn{flex:1 1 auto}
+.douyin-progress{margin:0;font-size:var(--fs-aux);color:var(--text-2);line-height:1.5;overflow-wrap:anywhere}
+.douyin-progress.error{color:var(--err)}
 .douyin-empty{margin:0;padding:var(--s2);font-size:var(--fs-small);color:var(--text-3);
   text-align:center;line-height:1.5;overflow-wrap:anywhere}
 .douyin-empty.error{color:var(--err)}
+/* 扫码登录模态框：沿用 .app-dialog 外壳，二维码用白底卡片保证可扫 */
+.douyin-login-dialog{width:min(360px,calc(100vw - 32px));text-align:center}
+.douyin-login-dialog h2{text-align:center}
+.douyin-qr{display:flex;justify-content:center;padding:var(--s3);margin-bottom:var(--s3);
+  border:1px solid var(--glass-line-2);border-radius:var(--radius-lg);background:var(--glass-card-2)}
+.douyin-qr-img{width:min(220px,60vw);height:auto;aspect-ratio:1/1;border-radius:12px;
+  background:#fff;object-fit:contain}
+.douyin-qr.expired .douyin-qr-img{opacity:.35;filter:grayscale(1)}
+.douyin-login-hint{margin-bottom:var(--s2)}
+.douyin-login-countdown{margin:0 0 var(--s2);font-size:var(--fs-aux);color:var(--text-3)}
+.douyin-login-countdown.expired{color:var(--err)}
+.douyin-login-error{margin:0 0 var(--s2);font-size:var(--fs-small);color:var(--err);line-height:1.5;
+  overflow-wrap:anywhere}
+.douyin-login-dialog .dialog-actions{justify-content:center}
 /* 按钮：主按钮为实色强调色 + 顶部内高光；ghost 为玻璃叠层；统一 150ms 过渡与 1px 按压反馈 */
 .btn{padding:7px var(--s4);border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);
      border-radius:10px;font-size:var(--fs-small);font-weight:500;white-space:nowrap;

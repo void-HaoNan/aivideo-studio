@@ -548,8 +548,9 @@ class TaskSettingsContractTest(unittest.TestCase):
         self.assertIn("function syncTaskOptionInputs(", self.src)
 
     def test_import_uses_saved_globals_without_inline_options(self):
-        block = _arrow_block(self.src, '$("#go").onclick=async()=>{')
+        block = _function_block(self.src, "async function submitVideoUrl(raw){")
         self.assertIn("JSON.stringify({url})", block)
+        self.assertIn('$("#go").onclick=()=>submitVideoUrl()', self.src)
         self.assertNotIn("selectedTaskOptions", block)
         self.assertNotIn("asr_enabled", block)
         self.assertNotIn("ocr_enabled", block)
@@ -751,8 +752,9 @@ class NativeDialogContractTest(unittest.TestCase):
     def test_failure_alerts_are_replaced_by_warn_toasts(self):
         job = _function_block(self.src, "async function jobAction(act,id){")
         self.assertIn("toast('操作失败：'+e.message,'warn')", job)
-        go = _arrow_block(self.src, '$("#go").onclick=async()=>{')
+        go = _function_block(self.src, "async function submitVideoUrl(raw){")
         self.assertIn('toast("创建失败："+e.message,\'warn\')', go)
+        self.assertIn('$("#go").onclick=()=>submitVideoUrl()', self.src)
 
 
 class EntityLinkContractTest(unittest.TestCase):
@@ -2240,9 +2242,10 @@ class DouyinOfficialImportContractTest(unittest.TestCase):
         self.assertIn("/api/douyin/official/status", block)
         self.assertIn("installed", block)
         self.assertIn("logged_in", block)
-        self.assertIn("cli_version", block)
         self.assertIn("auth login", block)
         self.assertIn("douyin-open-cli", block)
+        ready = _function_block(self.src, "function douyinReadyText(){")
+        self.assertIn("cli_version", ready)
 
     def test_works_endpoint_passes_source_and_count(self):
         block = _function_block(self.src, "async function loadDouyinWorks(source){")
@@ -2267,6 +2270,66 @@ class DouyinOfficialImportContractTest(unittest.TestCase):
         self.assertIn('$("#go").click()', block)
         self.assertNotIn("fetch(", block, "导入不得绕过现有单条添加流程")
         self.assertNotIn("/api/videos", block, "创建请求只能由现有 #go 流程发出")
+
+    def test_login_begin_posts_and_maps_the_qr_payload(self):
+        block = _function_block(self.src, "async function douyinLoginBegin(){")
+        self.assertIn('api("/api/douyin/official/login/begin",{method:"POST"}', block)
+        self.assertIn("qr_data_url", block, "必须消费后端 data URL 二维码")
+        self.assertIn("data:image/", block, "只接受 data URL 图片")
+        self.assertIn("expires_at", block)
+        self.assertIn("retry_after_seconds", block)
+        self.assertIn("douyinLoginOpen()", block)
+        self.assertIn("logged_in", block, "已登录时必须直接进入作品列表")
+
+    def test_login_complete_polls_serially_with_retry_floor(self):
+        poll = _function_block(self.src, "async function douyinLoginPoll(seq){")
+        self.assertIn("/api/douyin/official/login/complete", poll)
+        self.assertIn("seq!==st.seq", poll, "迟到的登录查询不得覆盖新会话")
+        self.assertIn("retry_after_seconds", poll, "pending 必须透传重试间隔")
+        self.assertIn("douyinLoginSchedule", poll)
+        schedule = _function_block(
+            self.src, "function douyinLoginSchedule(seq,ms){")
+        self.assertIn("setTimeout", schedule, "轮询必须串行：上一次结束后再排下一次")
+        self.assertIn("Math.max(2000", schedule, "轮询间隔下限 2 秒")
+        self.assertIn("clearTimeout", schedule)
+        self.assertNotIn("setInterval", poll, "登录查询不得并发轮询")
+
+    def test_works_consumes_next_max_time_and_appends_pages(self):
+        block = _function_block(self.src, "async function loadDouyinWorks(source){")
+        self.assertIn("douyinCursor", block, "分页游标必须取自响应 next_max_time")
+        self.assertIn("has_more", block)
+        more = _function_block(self.src, "async function douyinLoadMore(){")
+        self.assertIn("max_time=", more, "加载更多必须带上 next_max_time 游标")
+        self.assertIn("count=10", more)
+        self.assertIn("douyinCursor", more)
+        self.assertIn("douyinWorksSeq", more, "加载更多不得覆盖新一次列表加载")
+
+    def test_batch_import_reuses_single_add_flow_and_reports_progress(self):
+        block = _function_block(self.src, "async function douyinImportSelected(){")
+        self.assertIn("submitVideoUrl", block, "批量导入必须复用单条添加流程")
+        self.assertIn("正在导入", block)
+        self.assertIn("douyinImportSeq", block)
+        self.assertNotIn("/api/videos", block, "创建请求只能由单条添加流程发出")
+        add = _function_block(self.src, "async function submitVideoUrl(raw){")
+        self.assertIn('api("/api/videos"', add)
+        self.assertIn("goSubmitting", add, "单条提交的在途去重必须保留")
+        self.assertIn("e.status===409", add, "409 门禁必须沿用现有处理")
+        self.assertIn('$("#go").onclick=()=>submitVideoUrl()', self.src)
+
+    def test_login_polling_is_cleared_on_cancel_task_switch_and_shutdown(self):
+        clear = _function_block(self.src, "function douyinLoginClearTimers(){")
+        self.assertIn("clearTimeout", clear)
+        self.assertIn("clearInterval", clear)
+        cancel = _function_block(self.src, "function douyinLoginStop(){")
+        self.assertIn("douyinLoginClearTimers()", cancel)
+        self.assertIn("dialog.close()", cancel)
+        select = _function_block(self.src, "async function select(id, opts={}){")
+        self.assertIn("douyinLoginCancel()", select, "切换任务必须清理扫码轮询")
+        stop = _function_block(self.src, "function stopAllAppActivity(){")
+        self.assertIn("douyinLoginStop()", stop, "终态页必须清理扫码轮询")
+        self.assertIn("douyinImportSeq", stop, "终态页必须中断批量导入")
+        self.assertIn('$("#douyinLoginCancel").onclick', self.src)
+        self.assertIn('addEventListener("close"', self.src)
 
 
 class AppTokenContractTest(unittest.TestCase):

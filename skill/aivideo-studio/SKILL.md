@@ -142,15 +142,20 @@ aivideo-cli stop --yes            # 停止整个服务；已开页面收到 app_
 
 ```powershell
 aivideo-cli douyin status
+aivideo-cli douyin login-begin       # 已登录直接返回；待扫码输出 qr_image_path
+aivideo-cli douyin login-complete    # 串行查询，pending 时按 retry_after_seconds 重试
 aivideo-cli douyin works
 aivideo-cli douyin works --source favorites --count 5
+aivideo-cli douyin works --max-time 1700000000123
 ```
 
 - `douyin status` 调 `GET /api/douyin/official/status`，返回 `installed`、`logged_in`、`cli_version` 与中文 `hint`；未安装/未登录也返回 200，按 `hint` 转告用户。
-- `douyin works` 调 `GET /api/douyin/official/works`，`--source` 默认 `own`（自己的作品），可选 `favorites`（收藏）；`--count` 默认 10、范围 1-30。返回 `items[]`（`item_id`、`title`、`url`、`create_time`）与 `has_more`。
-- 两者都是只读发现，不创建任务、不需要 `--yes`，也不会下载媒体。拿到 `url` 后仍按规则 3 用 `videos add` 导入，由 Edge 管线获取媒体。
+- `douyin login-begin` 调 `POST /api/douyin/official/login/begin`：已登录返回 `{"state":"logged_in"}`；待扫码返回 `qr_data_url`、`qr_image_path`、`expires_at` 与 `retry_after_seconds`。必须把 `qr_image_path` 原样路径展示给用户，让用户自行扫码；不要并发调用。
+- `douyin login-complete` 调 `GET /api/douyin/official/login/complete`，返回 `state` 四态（`logged_in`/`pending`/`expired`/`error`）与 `detail`；`pending` 按 `retry_after_seconds`（≥2 秒）串行重试，`expired` 重新 `login-begin`。
+- `douyin works` 调 `GET /api/douyin/official/works`，`--source` 默认 `own`（自己的作品），可选 `favorites`（收藏）；`--count` 默认 10、范围 1-30。返回 `items[]`（`item_id`、`title`、`url`、`create_time`）、`has_more` 与 `next_max_time`；分页时把 `next_max_time` 原样传给 `--max-time`（`own` 毫秒、`favorites` 微秒，不要换算），为 `null` 表示没有更多。
+- 都是只读发现/授权，不创建任务、不需要 `--yes`，也不会下载媒体。拿到 `url` 后仍按规则 3 用 `videos add` 导入，由 Edge 管线获取媒体。
 - **能力边界**：官方 CLI 只有 `auth login/status/logout`、`video list`、`video text/parse`、`user favorites`、`self update`、`help`，**没有媒体直链或下载能力**。不要向用户承诺官方通道能下载视频。
-- **降级**：未安装或未登录返回 503，CLI 调用失败返回 502，`source`/`count` 非法返回 400。此时提示用户可继续手动粘贴作品链接导入；不要尝试替用户安装、升级或执行 `auth login`，安装与扫码授权由用户自行完成。
+- **降级**：未安装或未登录返回 503，CLI 调用失败返回 502，`source`/`count`/`max_time` 非法返回 400。此时提示用户可继续手动粘贴作品链接导入；安装与扫码始终由用户完成。不要替用户安装或升级 CLI；需要登录时只用 `login-begin`/`login-complete` 走扫码流程，并把 `qr_image_path` 展示给用户，不要自行直接运行 `douyin-open-cli auth login` 或代替用户扫码。
 - 官方接口可能调整或下线；异常时按 `hint` 说明并回退手动粘贴链接，不阻塞正常导入。
 
 ## 参考

@@ -197,6 +197,36 @@ pyinstaller --noconfirm --clean packaging\ai_video_studio.spec
 
 > **构建事实边界**：v2.0.0 发布构建已按上述流程执行（PyInstaller 三入口 + `collect_notices --dist --strict` + Inno Setup），产物在 `dist/`（不入库），冻结版 `--self-check` 通过。安装、启动、停止、升级、卸载验收需要在干净 Windows 环境由使用者完成后才算发布验收通过；构建产物的大小/哈希等事实记录在被忽略的本地交接文件中，不写入本文以免漂移。
 
+### 3.2.1 打包完整性审核
+
+构建完成后、启动服务前，用清单驱动的审核确认发布物没有静默缺件：
+
+```bat
+.venv\Scripts\python.exe packaging\audit_dist.py --dist dist\AIVideoStudio
+.venv\Scripts\python.exe packaging\audit_dist.py --dist dist\AIVideoStudio --json dist\audit.json
+```
+
+退出码 `0` 表示清单全部通过，`2` 表示存在任一阻断级缺失。`--json` 后不加路径（或传 `-`）时把完整报告写到 stdout；报告含逐项 `id/category/path/status/detail` 与 `summary`（total/passed/failed/skipped）。`packaging/release_gate.py` 在随包 skill 检查之后自动调用同一审核，失败时不启动服务。
+
+清单逐项检查（每项缺失都阻断）：
+
+- dist 根三个可执行入口：`AIVideoStudio.exe`、`yt-dlp.exe`、`aivideo-cli.exe`。
+- `_internal/web/`：`index.html`、`app.js`、`app.css`、`brand.svg`、`pay-alipay.png`、`pay-wechat.png`。
+- `_internal/extension/`：`manifest.json`、`popup.html/css/js`、`service-worker.js`、`content.js`、`sites.js`、`presets.js`，以及 `icons/` 下 4 个 PNG。
+- `_internal/skill/aivideo-studio/`：`SKILL.md` 与非空的 `references/` 目录（至少一份参考文档）。
+- `_internal/faster_whisper/assets/silero_vad_v6.onnx`：本地转写 VAD 模型，缺它时冻结版会报 ONNX 文件不存在。
+- RapidOCR：`_internal/rapidocr_onnxruntime/config.yaml` 与 `models/*.onnx`；目标路径与 spec 的 `vendor_tools.rapidocr_asset_entries()` 一致，模型名取包内 `vendor_binaries.json`（清单缺失时按三个标准模型核对）。
+- ffmpeg/ffprobe：按包内 `_internal/vendor_binaries.json` 的 `tools[].bundled_path` 在 `_internal/` 下核对文件；包内清单缺失时回退仓库 `packaging/vendor_binaries.json`，两者都没有则按 `ffmpeg.exe`/`ffprobe.exe` 默认名核对。
+- Qt：随包存在 PySide6 时要求 `PySide6/**/platforms/qwindows.dll`；未带 PySide6 的构建记 `SKIP`。
+- `_internal/icons/start.ico`。
+- `_internal/` 根文档：`LICENSE`、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md`、`SOURCE_OFFER.md`；`THIRD_PARTY_BUNDLE/MANIFEST.json` 与 `licenses/` 下 GPL-3.0-or-later、GPL-2.0、LGPL-2.1、LGPL-3.0 四份许可全文（空文件视为不完整）。
+
+输出逐项 `PASS` / `FAIL` / `SKIP` 并给出汇总。分发边界如下：
+
+- 随包分发：`aivideo-cli.exe`（命令行客户端）与 `yt-dlp.exe`（B站/YouTube 下载引擎）。
+- `douyin-open-cli` 是抖音官方外部工具，按官方条款仅从官方渠道安装；本软件检测并调用用户已安装的版本，不随包再分发。
+- 项目没有独立的“B站 CLI”；B站能力由 `yt-dlp` 与项目内解析管线提供。
+
 ### 3.3 自检
 
 ```bat
@@ -213,7 +243,7 @@ dist\AIVideoStudio\AIVideoStudio.exe --self-check --self-check-out dist\selfchec
 
 当前结果以运行输出为准（`Ran ... tests` 与最终 `OK`；环境相关项可能跳过），本文不写死数量。测试全部为 `unittest`，使用临时 SQLite/临时目录，`tests/__init__.py` 有进程级离线守卫，非回环网络直接拒绝。
 
-测试的真实性边界：API/流水线/前端行为测试是真实执行；打包测试是**源码字符串与纯函数断言**，UI 布局测试是 **CSS 正则**；自动化套件不包含构建产物运行、安装/升级/卸载、干净机器依赖、真实两进程锁竞争或真实商店审核。因此“测试全绿”不能单独证明发布形态可用。
+测试的真实性边界：API/流水线/前端行为测试是真实执行；打包测试是**源码字符串与纯函数断言**，dist 审核测试使用**临时假 dist 夹具**（不运行真实构建），UI 布局测试是 **CSS 正则**；自动化套件不包含构建产物运行、安装/升级/卸载、干净机器依赖、真实两进程锁竞争或真实商店审核。因此“测试全绿”不能单独证明发布形态可用。
 
 ### 3.5 Skill 注册（给 Agent 用户）
 

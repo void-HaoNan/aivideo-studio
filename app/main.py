@@ -777,7 +777,8 @@ def douyin_official_status():
 
 
 @app.get("/api/douyin/official/works")
-def douyin_official_works(source: str = "own", count: str = "10"):
+def douyin_official_works(source: str = "own", count: str = "10",
+                          max_time: str | None = None):
     """列出官方通道可见的自有作品或收藏；只读发现，不创建任务。"""
     if source not in douyin_official.SOURCES:
         raise HTTPException(400, "source 只支持 own 或 favorites")
@@ -787,11 +788,49 @@ def douyin_official_works(source: str = "own", count: str = "10"):
         raise HTTPException(400, "count 必须是 1-30 的整数")
     if not 1 <= count_value <= 30:
         raise HTTPException(400, "count 取值范围是 1-30")
+    max_time_value = None
+    if max_time is not None:
+        try:
+            max_time_value = int(max_time.strip())
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(
+                400, "max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
+        if max_time_value < 0:
+            raise HTTPException(
+                400, "max_time 必须是非负整数（own 毫秒 / favorites 微秒）")
     try:
-        return douyin_official.list_works(source, count_value)
+        return douyin_official.list_works(source, count_value,
+                                          max_time=max_time_value)
     except douyin_official.NotInstalledError as exc:
         raise HTTPException(503, str(exc))
     except douyin_official.AuthRequiredError as exc:
+        raise HTTPException(503, str(exc))
+    except douyin_official.OfficialCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.post("/api/douyin/official/login/begin")
+def douyin_official_login_begin():
+    """扫码登录第一步：已登录返回 logged_in，待扫码返回二维码 data URL。"""
+    try:
+        return douyin_official.login_begin()
+    except douyin_official.NotInstalledError as exc:
+        raise HTTPException(503, str(exc))
+    except douyin_official.OfficialCliError as exc:
+        raise HTTPException(502, str(exc))
+
+
+# 官方 CLI 的 login --complete 只查一次 pending，串行调用避免并发轮询同一授权。
+_douyin_login_lock = threading.Lock()
+
+
+@app.get("/api/douyin/official/login/complete")
+def douyin_official_login_complete():
+    """扫码登录状态查询；加锁保证同一时刻只查一次。"""
+    try:
+        with _douyin_login_lock:
+            return douyin_official.login_complete()
+    except douyin_official.NotInstalledError as exc:
         raise HTTPException(503, str(exc))
     except douyin_official.OfficialCliError as exc:
         raise HTTPException(502, str(exc))

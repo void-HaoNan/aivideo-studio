@@ -1054,6 +1054,24 @@ class RemainingFrontendBehaviorTest(unittest.TestCase):
         self.assertFalse(r["translating"])
         self.assertIn("已退出", r["title"])
 
+    def test_douyin_login_poll_stops_on_app_shutdown(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": False,
+                          "cli_version": "1.0.12", "hint": ""}},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "response": {"state": "pending",
+                          "qr_data_url": "data:image/png;base64,AAAA",
+                          "expires_at": 4102444800,
+                          "retry_after_seconds": 7}},
+        ])
+        r = self.run_scenario("v2_douyin_login_shutdown_cleanup", cfg)
+        self.assertTrue(r["before"]["open"], "未登录展开卡片应弹出扫码模态框")
+        self.assertIn(7000, r["before"]["timers"])
+        self.assertNotIn(7000, r["after"], "退出终态必须停掉扫码登录轮询")
+        self.assertEqual(r["completes"], 0, "终态页之后不得再查询登录状态")
+        self.assertTrue(r["terminal"])
+
 
 if __name__ == "__main__":
     unittest.main()

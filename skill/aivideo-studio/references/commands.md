@@ -48,6 +48,7 @@ aivideo-cli --version
 - `videos translate run` 提交的是异步作业：CLI 每 2 秒轮询 `videos translate get` 直到终态，进度写 stderr；总等待上限由 `--timeout` 控制（未显式设置时 300 秒）。超时退出码 1，但作业可能仍在后台运行，可稍后用 `videos translate get` 复查。
 - 退出码 4 的复查：`videos add` / `videos continue` 在响应状态不明确时会再查 timeline；`videos batch` 同步模式会再查任务列表。长视频也可能在异步下载后才进入 `awaiting_confirm`，需 `watch` / `get` 观察。
 - `settings models`、`videos ocr`、`setup-wizard accept` 不在门禁内：`settings models` 只列上游模型，`videos ocr` 改全局 OCR 开关，`setup-wizard accept` 是用户声明动作。
+- `douyin login-begin`、`douyin login-complete`、`douyin status`、`douyin works` 不在门禁内：都是只读授权/发现调用，不创建任务、不下载媒体。
 - `videos add` / `videos batch` 提交后，处理完成会自动触发摘要（全局 `auto_summarize_enabled` 默认开启）；
   摘要调用付费模型，提交前必须告知用户。
 
@@ -58,7 +59,8 @@ aivideo-cli
 ├── status | health | info | environment
 ├── stop [--reason REASON] --yes
 ├── storage show | cleanup
-├── douyin status | works [--source own|favorites] [--count N]
+├── douyin status | login-begin | login-complete |
+│          works [--source own|favorites] [--count N] [--max-time CURSOR]
 ├── skill-install [--dest DIR] [--yes]
 ├── search <query> [--vid V] [--src asr|ocr|visual|ent|all]
 ├── parse <source>
@@ -231,23 +233,54 @@ aivideo-cli stop --yes --reason maintenance
 {"installed": true, "logged_in": true, "cli_version": "1.0.12", "hint": "官方通道已就绪：仅用于发现自有作品与收藏；媒体获取仍走本机 Edge 抓取管线。"}
 ```
 
-### `douyin works [--source own|favorites] [--count N]`
+### `douyin login-begin`
+
+`POST /api/douyin/official/login/begin`。只读授权类操作，**不需要 `--yes`**，也不下载媒体。
+已登录直接返回 `{"state": "logged_in"}`；待扫码时后端读取官方 CLI 返回的二维码文件并转成
+data URL，同时保留原始路径 `qr_image_path`：
+
+```json
+{"state": "pending", "qr_data_url": "data:image/png;base64,...", "qr_image_path": "C:\\Users\\me\\AppData\\Local\\Temp\\douyin-qr.png", "expires_at": "2026-12-05T12:00:00Z", "retry_after_seconds": 3}
+```
+
+`login-begin` 输出里的 `qr_image_path` 是**原样本地路径**，Agent 必须把它完整展示给用户，
+让用户自行用抖音扫一扫扫码；不要把 base64 当作图片描述或写入日志。二维码文件缺失时
+返回 502，CLI 未安装返回 503。
+
+### `douyin login-complete`
+
+`GET /api/douyin/official/login/complete`。后端加锁串行查询一次授权结果，返回四态之一：
+
+```json
+{"state": "pending", "detail": "等待扫码确认", "retry_after_seconds": 3}
+```
+
+- `logged_in`：扫码完成，可继续 `douyin works`。
+- `pending`：尚未确认，按 `retry_after_seconds`（≥2 秒）**串行**重试，禁止并发轮询。
+- `expired`：二维码过期，可重新执行 `douyin login-begin`。
+- `error`：CLI 明确返回错误状态或无法识别的状态，按 `detail` 提示；调用失败/二维码异常返回 502，未安装返回 503。
+
+### `douyin works [--source own|favorites] [--count N] [--max-time CURSOR]`
 
 `GET /api/douyin/official/works`。`--source` 默认 `own`（自己的作品），`favorites` 为收藏；
 `--count` 默认 10，范围 1-30。只返回作品发现所需字段，`url` 优先官方分享链接，
 缺失时回退 `https://www.douyin.com/video/<item_id>`。
 
+分页使用响应里的 `next_max_time` 作为下一页 `--max-time` 游标（原样传回，不要换算单位：
+`own` 是毫秒，`favorites` 是微秒）；`next_max_time` 为 `null` 表示没有更多。
+
 ```powershell
 aivideo-cli douyin works
 aivideo-cli douyin works --source favorites --count 5
+aivideo-cli douyin works --source own --count 10 --max-time 1700000000123
 ```
 
 ```json
-{"items": [{"item_id": "7300000000000000001", "title": "作品标题", "url": "https://www.iesdouyin.com/share/video/7300000000000000001/", "create_time": 1690000000}], "has_more": true}
+{"items": [{"item_id": "7300000000000000001", "title": "作品标题", "url": "https://www.iesdouyin.com/share/video/7300000000000000001/", "create_time": 1690000000}], "has_more": true, "next_max_time": 1700000000000}
 ```
 
 错误与降级：`douyin works` 未安装或未登录返回 503（中文 `hint` 提示安装/重新 `auth login`），
-官方 CLI 调用失败返回 502，`source`/`count` 非法返回 400；`douyin status` 始终返回 200，
+官方 CLI 调用失败返回 502，`source`/`count`/`max_time` 非法返回 400；`douyin status` 始终返回 200，
 用 `hint` 说明状态。安装、升级与扫码授权由用户
 自行完成；失败时提示用户继续手动粘贴作品链接导入，不影响原有 Edge 路径。
 官方接口可能调整或下线，本组命令只做只读调用。

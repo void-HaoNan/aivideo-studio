@@ -1095,6 +1095,94 @@ class DouyinOfficialImportCardLayoutTest(unittest.TestCase):
         self.assertNotRegex(HTML, r'id="douyinCard"[^>]*\sstyle=')
 
 
+class DouyinScanLoginAndBatchLayoutTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.card = _by_id(DOCUMENT, "douyinCard")
+        cls.dialog = _by_id(DOCUMENT, "douyinLoginDialog")
+
+    def test_qr_modal_reuses_the_existing_dialog_shell(self):
+        self.assertIsNotNone(self.dialog, "缺少扫码登录模态框")
+        self.assertEqual(self.dialog.tag, "dialog")
+        self.assertIn("app-dialog", self.dialog.attrs.get("class", ""),
+                      "扫码模态框必须沿用现有 dialog 外观")
+        self.assertIn("aria-labelledby", self.dialog.attrs)
+        self.assertIn("aria-describedby", self.dialog.attrs)
+        qr = _by_id(DOCUMENT, "douyinQrImage")
+        self.assertIsNotNone(qr)
+        self.assertEqual(qr.tag, "img")
+        self.assertIn("二维码", qr.attrs.get("alt", ""))
+        hint = _by_id(DOCUMENT, "douyinLoginHint")
+        text = _normalized_text(hint)
+        self.assertIn("扫一扫", text)
+        self.assertIn("二维码", text)
+        self.assertIn("登录", text)
+        countdown = _by_id(DOCUMENT, "douyinLoginCountdown")
+        self.assertEqual(countdown.attrs.get("role"), "status")
+        self.assertIn("aria-live", countdown.attrs)
+        retry = _by_id(DOCUMENT, "douyinLoginRetry")
+        self.assertIn("重新获取二维码", _normalized_text(retry))
+        self.assertIn("hidden", retry.attrs, "重试按钮只在过期/失败后出现")
+        cancel = _by_id(DOCUMENT, "douyinLoginCancel")
+        self.assertIn("取消", _normalized_text(cancel))
+        self.assertIn("autofocus", cancel.attrs, "打开模态框后焦点应落在可操作按钮上")
+
+    def test_tabs_load_more_and_batch_controls_exist(self):
+        tabs = _by_id(DOCUMENT, "douyinActions")
+        self.assertEqual(tabs.attrs.get("role"), "tablist")
+        own = _by_id(DOCUMENT, "douyinOwn")
+        favorites = _by_id(DOCUMENT, "douyinFav")
+        self.assertEqual(own.attrs.get("role"), "tab")
+        self.assertEqual(favorites.attrs.get("role"), "tab")
+        self.assertEqual(own.attrs.get("aria-selected"), "true")
+        self.assertEqual(favorites.attrs.get("aria-selected"), "false")
+        body = _by_id(DOCUMENT, "douyinBody")
+        self.assertEqual(body.attrs.get("role"), "tabpanel")
+        self.assertIn("hidden", body.attrs, "未登录时不得展示作品面板")
+        more = _by_id(DOCUMENT, "douyinMore")
+        self.assertIn("加载更多", _normalized_text(more))
+        self.assertIn("hidden", more.attrs)
+        end = _by_id(DOCUMENT, "douyinEnd")
+        self.assertIn("已全部加载", _normalized_text(end))
+        self.assertIn("hidden", end.attrs)
+        select_all = _by_id(DOCUMENT, "douyinSelectAll")
+        self.assertIn("全选", _normalized_text(select_all))
+        self.assertEqual(select_all.attrs.get("aria-pressed"), "false")
+        batch = _by_id(DOCUMENT, "douyinImportSelected")
+        self.assertIn("导入所选", _normalized_text(batch))
+        self.assertIn("disabled", batch.attrs, "未选中时批量按钮不可点")
+        self.assertIsNotNone(_by_id(DOCUMENT, "douyinProgress"))
+        login = _by_id(DOCUMENT, "douyinLogin")
+        self.assertIn("扫码登录", _normalized_text(login))
+        self.assertIn("hidden", login.attrs)
+
+    def test_panel_and_modal_carry_no_rights_notice_copy(self):
+        for node in (self.card, self.dialog):
+            text = _normalized_text(node)
+            for word in ("版权", "授权", "权利", "合规"):
+                self.assertNotIn(word, text,
+                                 "用户已否决权利提示/声明文案：%s" % word)
+
+    def test_row_template_has_checkbox_and_single_import_button(self):
+        start = JS.index("function douyinItemRow(item,index){")
+        block = JS[start:JS.index("\n}\n", start)]
+        self.assertIn("douyin-item-select", block)
+        self.assertIn('type="checkbox"', block)
+        self.assertIn("douyin-item-import", block)
+
+    def test_blue_theme_styles_for_tabs_selection_and_qr(self):
+        self.assertRegex(CSS, r'\.douyin-tab\[aria-selected="true"\]\{[^}]*var\(--accent')
+        self.assertRegex(CSS, r"\.douyin-item\.failed\{[^}]*var\(--err\)")
+        self.assertRegex(CSS, r"\.douyin-item-select\{[^}]*accent-color:var\(--accent\)")
+        self.assertRegex(CSS, r"\.douyin-qr\{[^}]*display:flex")
+        self.assertRegex(CSS, r"\.douyin-qr-img\{[^}]*width:")
+        self.assertRegex(CSS, r"\.douyin-more\{")
+        self.assertRegex(CSS, r"\.douyin-end\{")
+        self.assertRegex(CSS, r"\.douyin-progress\{")
+        self.assertRegex(CSS, r"\.douyin-login-countdown\{")
+        self.assertNotRegex(HTML, r'id="douyinLoginDialog"[^>]*\sstyle=')
+
+
 class CarouselAndPreviewLayoutTest(unittest.TestCase):
     def test_pending_highlight_is_separate_from_settled_aria_and_counter(self):
         self.assertIn("pendingIndex", JS)

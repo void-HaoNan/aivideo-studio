@@ -2263,6 +2263,7 @@ async function select(id, opts={}){
   const seq=++selectSeq;   // 选择代次：晚到的旧 timeline 不得覆盖当前任务
   pendingSeek=null;        // 手动切换任务时丢弃上一任务未消费的跳转
   closeStream(); streamOn=false;
+  douyinLoginCancel();     // 切换任务即离开导入流程：收起扫码窗口并停掉轮询
   stopSummaryWatch(); abortSummaryStream();
   savePaneScroll();
   resetViewState();                        // 切换任务：三个视图的搜索/滚动全部归零
@@ -4160,36 +4161,60 @@ function clearUrlError(){
   }
 }
 $("#url").addEventListener("input",clearUrlError);
-$("#go").onclick=async()=>{
+/* 单条添加流程：顶栏 #go 与抖音批量导入共用同一入口，409 门禁与在途去重只写一份 */
+async function submitVideoUrl(raw){
   const input=$("#url");
-  const url=input.value.trim();
+  const url=String(raw==null?(input?input.value:""):raw).trim();
   if(!url){
     showImportDialog("请输入本地视频文件路径或网络视频地址。");
-    return;
+    return {ok:false,error:"empty"};
   }
-  if(goSubmitting)return;   // 在途提交：连点不重复创建
+  if(goSubmitting)return {ok:false,error:"busy"};   // 在途提交：连点不重复创建
   goSubmitting=true;
   clearUrlError();
   const btn=$("#go");
-  btn.disabled=true;
-  try{ const r=await api("/api/videos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});
-    input.value=""; clearUrlError(); await loadList(); await select(r.id);
+  if(btn)btn.disabled=true;
+  try{
+    const r=await api("/api/videos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});
+    if(input)input.value="";
+    clearUrlError(); await loadList(); await select(r.id);
     // step34 P5：重复提交时后端返回 message，明确告知用户是复用而非失败
-    if(r.reused && r.message) toast(r.message,'ok'); }
+    if(r.reused && r.message) toast(r.message,'ok');
+    return {ok:true,id:r.id};
+  }
   catch(e){
     if(e.status===409)loadSetupWizardState();
     // 保留已输入内容，错误就地展示，便于用户修正后直接重试
     showUrlError("创建失败："+e.message+"；请检查链接或本地文件路径后重试。");
     toast("创建失败："+e.message,'warn');
+    return {ok:false,error:e.message,status:e.status};
   }
-  finally{ goSubmitting=false; btn.disabled=false; }
-};
+  finally{ goSubmitting=false; if(btn)btn.disabled=false; }
+}
+$("#go").onclick=()=>submitVideoUrl();
 $("#url").addEventListener("keydown",e=>{if(isImeEnter(e))return;if(e.key==="Enter")$("#go").click();});
-/* ---- 抖音官方 CLI：作品发现通道（只读列表，导入仍走上面的单条创建流程） ---- */
+/* ---- 抖音官方 CLI：扫码登录 + 作品/收藏双 tab（只读发现，导入仍走上面的单条创建流程） ---- */
 let douyinItems=[], douyinWorksSeq=0;
+let douyinStatus=null, douyinStatusTask=null;
+let douyinSource="own", douyinNextMaxTime=null, douyinHasMore=false;
+let douyinLoadingMore=false, douyinImporting=false, douyinSelected=new Set();
+let douyinImportSeq=0;
+const douyinLogin={seq:0,timer:null,countdown:null,expiresAt:0,retryAfter:2,state:"idle",autoTried:false};
+
+function douyinItemKey(item){ return String(item&&(item.item_id||item.url)||""); }
+function douyinItemUrl(item){ return String(item&&item.url||"").trim(); }
 function douyinShowActions(show){
-  const actions=$("#douyinActions");
-  if(actions)actions.hidden=!show;
+  const tabs=$("#douyinActions"), body=$("#douyinBody");
+  if(tabs)tabs.hidden=!show;
+  if(body)body.hidden=!show;
+}
+function douyinShowLogin(show){
+  const button=$("#douyinLogin");
+  if(button)button.hidden=!show;
+}
+function douyinReadyText(){
+  const version=douyinStatus&&douyinStatus.cli_version?`（v${douyinStatus.cli_version}）`:"";
+  return `抖音官方 CLI 已就绪${version}。选择“我的作品”或“我的收藏”，勾选后批量导入或点击条目右侧“导入”。`;
 }
 function douyinCreatedAt(value){
   const n=Number(value);
@@ -4203,44 +4228,406 @@ function douyinCreatedAt(value){
 }
 async function loadDouyinStatus(force=false){
   const statusEl=$("#douyinStatus");
-  if(!statusEl)return;
-  statusEl.className="douyin-status";
-  statusEl.textContent="正在检查抖音官方 CLI…";
-  douyinShowActions(false);
-  let r;
-  try{ r=await api("/api/douyin/official/status"); }
-  catch(e){
-    statusEl.className="douyin-status error";
-    statusEl.textContent=`无法读取抖音官方 CLI 状态：${e.message}。仍可直接粘贴作品链接导入。`;
-    return;
-  }
-  const hint=String(r&&r.hint||"").trim();
-  if(!r||!r.installed){
-    statusEl.textContent=hint||
-      "未检测到抖音官方 CLI。请先安装 douyin-open-cli，安装后在终端运行 douyin-open-cli auth login 扫码授权。";
-    return;
-  }
-  if(!r.logged_in){
-    statusEl.textContent=hint||
-      "抖音官方 CLI 尚未登录。请在终端运行 douyin-open-cli auth login 扫码授权。";
-    return;
-  }
-  const version=r.cli_version?`（v${r.cli_version}）`:"";
-  statusEl.className="douyin-status ready";
-  statusEl.textContent=`抖音官方 CLI 已就绪${version}。选择“我的作品”或“我的收藏”，点击条目右侧“导入”即可加入任务。`;
-  douyinShowActions(true);
+  if(!statusEl)return null;
+  if(!force&&douyinStatus)return douyinStatus;
+  if(douyinStatusTask)return douyinStatusTask;
+  douyinStatusTask=(async()=>{
+    statusEl.className="douyin-status";
+    statusEl.textContent="正在检查抖音官方 CLI…";
+    douyinShowActions(false);
+    douyinShowLogin(false);
+    let r;
+    try{ r=await api("/api/douyin/official/status"); }
+    catch(e){
+      douyinStatus=null;
+      statusEl.className="douyin-status error";
+      statusEl.textContent=`无法读取抖音官方 CLI 状态：${e.message}。仍可直接粘贴作品链接导入。`;
+      return null;
+    }
+    douyinStatus=r||null;
+    const hint=String(r&&r.hint||"").trim();
+    if(!r||!r.installed){
+      statusEl.textContent=hint||
+        "未检测到抖音官方 CLI。请先安装 douyin-open-cli，安装后在终端运行 douyin-open-cli auth login 扫码授权。";
+      return douyinStatus;
+    }
+    if(!r.logged_in){
+      statusEl.textContent=hint||"抖音官方 CLI 尚未登录。展开本卡片即可扫码登录。";
+      douyinShowLogin(true);
+      return douyinStatus;
+    }
+    statusEl.className="douyin-status ready";
+    statusEl.textContent=douyinReadyText();
+    douyinShowActions(true);
+    return douyinStatus;
+  })();
+  try{ return await douyinStatusTask; }
+  finally{ douyinStatusTask=null; }
 }
+/* 扫码登录：begin 取二维码，complete 串行轮询（绝不并发），expired 交给用户重新取码 */
+function douyinRetrySeconds(value){
+  const n=Number(value);
+  if(!Number.isFinite(n)||n<2)return 2;
+  return Math.min(Math.round(n),600);
+}
+function douyinExpiresAt(value){
+  if(value===null||value===undefined||value==="")return 0;
+  const text=String(value).trim();
+  if(/^\d+(\.\d+)?$/.test(text)){
+    const n=Number(text);
+    if(!Number.isFinite(n)||n<=0)return 0;
+    return n>1e11?Math.round(n):Math.round(n*1000);
+  }
+  const ms=Date.parse(text);
+  return Number.isFinite(ms)?ms:0;
+}
+function douyinLoginClearTimers(){
+  const st=douyinLogin;
+  if(st.timer){clearTimeout(st.timer);st.timer=null;}
+  if(st.countdown){clearInterval(st.countdown);st.countdown=null;}
+}
+function douyinLoginSetError(text){
+  const box=$("#douyinLoginError");
+  if(!box)return;
+  box.textContent=text||"";
+  box.hidden=!text;
+}
+function douyinLoginShowRetry(show){
+  const button=$("#douyinLoginRetry");
+  if(button)button.hidden=!show;
+}
+function douyinLoginOpen(){
+  const dialog=$("#douyinLoginDialog");
+  if(dialog&&!dialog.open)dialog.showModal();
+}
+function douyinLoginUpdateCountdown(){
+  const box=$("#douyinLoginCountdown");
+  if(!box)return;
+  const st=douyinLogin;
+  if(st.state==="expired"){
+    box.className="douyin-login-countdown expired";
+    box.textContent="二维码已过期，请重新获取。";
+    return;
+  }
+  if(!st.expiresAt){
+    box.className="douyin-login-countdown";
+    box.textContent="请尽快扫码，二维码有时效限制。";
+    return;
+  }
+  const remain=Math.max(0,Math.ceil((st.expiresAt-Date.now())/1000));
+  box.className=`douyin-login-countdown${remain>0?"":" expired"}`;
+  box.textContent=remain>0?`二维码有效期剩余 ${remain} 秒`:"二维码已过期，正在确认登录状态…";
+  if(remain<=0&&st.countdown){clearInterval(st.countdown);st.countdown=null;}
+}
+function douyinLoginStartCountdown(){
+  const st=douyinLogin;
+  if(st.countdown){clearInterval(st.countdown);st.countdown=null;}
+  douyinLoginUpdateCountdown();
+  if(st.expiresAt)st.countdown=setInterval(douyinLoginUpdateCountdown,1000);
+}
+function douyinLoginSchedule(seq,ms){
+  const st=douyinLogin;
+  if(seq!==st.seq)return;
+  if(st.timer){clearTimeout(st.timer);st.timer=null;}
+  const delay=Math.max(2000,Math.round(Number(ms)||0));
+  st.timer=setTimeout(()=>{ st.timer=null; douyinLoginPoll(seq); },delay);
+}
+function douyinLoginStop(){
+  const st=douyinLogin;
+  const wasPending=st.state==="pending";
+  st.seq++;
+  st.state="idle";
+  douyinLoginClearTimers();
+  const dialog=$("#douyinLoginDialog");
+  if(dialog&&dialog.open)dialog.close();
+  return wasPending;
+}
+function douyinLoginCancel(){
+  const wasPending=douyinLoginStop();
+  const statusEl=$("#douyinStatus");
+  if(wasPending&&statusEl){
+    statusEl.className="douyin-status";
+    statusEl.textContent="已取消扫码登录。再次打开卡片或点击“扫码登录”即可重新获取二维码。";
+  }
+  douyinShowLogin(!!(douyinStatus&&douyinStatus.installed&&!douyinStatus.logged_in));
+}
+function douyinLoginHandleDialogClose(){
+  if(douyinLogin.state==="pending")douyinLoginCancel();
+}
+async function douyinLoginSuccess(seq){
+  const st=douyinLogin;
+  if(seq!==undefined&&seq!==null&&seq!==st.seq)return;
+  st.seq++;
+  st.state="logged_in";
+  douyinLoginClearTimers();
+  douyinLoginSetError("");
+  douyinLoginShowRetry(false);
+  const dialog=$("#douyinLoginDialog");
+  if(dialog&&dialog.open)dialog.close();
+  douyinStatus=Object.assign({},douyinStatus||{},{installed:true,logged_in:true});
+  const statusEl=$("#douyinStatus");
+  if(statusEl){ statusEl.className="douyin-status ready"; statusEl.textContent=douyinReadyText(); }
+  douyinShowLogin(false);
+  douyinShowActions(true);
+  douyinSetTab(douyinSource);
+  await loadDouyinWorks(douyinSource);
+}
+function douyinLoginExpired(detail){
+  const st=douyinLogin;
+  st.seq++;
+  st.state="expired";
+  douyinLoginClearTimers();
+  const qr=$("#douyinQrBox");
+  if(qr)qr.classList.add("expired");
+  douyinLoginSetError(String(detail||"").trim()||"二维码已过期，请点击“重新获取二维码”。");
+  douyinLoginShowRetry(true);
+  douyinLoginUpdateCountdown();
+  const statusEl=$("#douyinStatus");
+  if(statusEl){ statusEl.className="douyin-status error"; statusEl.textContent="抖音扫码登录已过期，请重新获取二维码。"; }
+  douyinShowLogin(true);
+  douyinLoginOpen();
+}
+function douyinLoginFail(message){
+  const st=douyinLogin;
+  st.seq++;
+  st.state="error";
+  douyinLoginClearTimers();
+  const text=String(message||"").trim()||"扫码登录失败，请重试。";
+  douyinLoginSetError(text);
+  douyinLoginShowRetry(true);
+  const statusEl=$("#douyinStatus");
+  if(statusEl){ statusEl.className="douyin-status error"; statusEl.textContent=`抖音扫码登录失败：${text}`; }
+  douyinShowLogin(true);
+  douyinLoginOpen();
+}
+async function douyinLoginBegin(){
+  const st=douyinLogin;
+  const seq=++st.seq;
+  st.state="pending";
+  st.expiresAt=0;
+  st.retryAfter=2;
+  douyinLoginClearTimers();
+  douyinLoginSetError("");
+  douyinLoginShowRetry(false);
+  const qr=$("#douyinQrBox");
+  if(qr)qr.classList.remove("expired");
+  const statusEl=$("#douyinStatus");
+  if(statusEl){ statusEl.className="douyin-status"; statusEl.textContent="正在获取扫码登录二维码…"; }
+  douyinShowActions(false);
+  douyinShowLogin(false);
+  let r=null, failure="";
+  try{ r=await api("/api/douyin/official/login/begin",{method:"POST"}); }
+  catch(e){ failure=String(e&&e.message||"未知错误"); }
+  if(seq!==st.seq)return;
+  if(failure){
+    douyinLoginFail(`获取登录二维码失败：${failure}`);
+    return;
+  }
+  const state=String(r&&r.state||"");
+  if(state==="logged_in"){
+    await douyinLoginSuccess(seq);
+    return;
+  }
+  const dataUrl=String(r&&r.qr_data_url||"").replace(/\s+/g,"");
+  if(state!=="pending"||!dataUrl.startsWith("data:image/")){
+    douyinLoginFail("登录接口未返回可用的二维码，请重试。");
+    return;
+  }
+  st.retryAfter=douyinRetrySeconds(r&&r.retry_after_seconds);
+  st.expiresAt=douyinExpiresAt(r&&r.expires_at);
+  const img=$("#douyinQrImage");
+  if(img)img.src=dataUrl;
+  douyinLoginStartCountdown();
+  douyinLoginOpen();
+  if(statusEl){ statusEl.textContent="等待扫码登录…请用抖音扫一扫扫描弹出的二维码。"; }
+  douyinLoginSchedule(seq,st.retryAfter*1000);
+}
+async function douyinLoginPoll(seq){
+  const st=douyinLogin;
+  if(seq!==st.seq)return;
+  let r=null, failure="";
+  try{ r=await api("/api/douyin/official/login/complete"); }
+  catch(e){ failure=String(e&&e.message||"未知错误"); }
+  if(seq!==st.seq)return;
+  if(failure){ douyinLoginFail(`登录状态检查失败：${failure}`); return; }
+  const state=String(r&&r.state||"pending");
+  const detail=String(r&&r.detail||"").trim();
+  if(state==="logged_in"){ await douyinLoginSuccess(seq); return; }
+  if(state==="pending"){
+    st.retryAfter=douyinRetrySeconds(r&&r.retry_after_seconds);
+    douyinLoginSchedule(seq,st.retryAfter*1000);
+    return;
+  }
+  if(state==="expired"){ douyinLoginExpired(detail); return; }
+  douyinLoginFail(detail||"扫码登录失败，请重新获取二维码。");
+}
+/* 作品/收藏双 tab：每页 10 条，按 next_max_time 游标追加 */
 function douyinEmptyRow(text,isError){
   return `<div class="douyin-empty${isError?" error":""}" role="status">${esc(text)}</div>`;
 }
 function douyinItemRow(item,index){
   const title=String(item&&item.title||"").trim()||"未命名作品";
   const time=douyinCreatedAt(item&&item.create_time);
-  return `<div class="douyin-item" data-index="${index}" role="listitem">`+
+  const key=douyinItemKey(item);
+  const picked=douyinSelected.has(key);
+  return `<div class="douyin-item${picked?" selected":""}" data-index="${index}" data-key="${esc(key)}" role="listitem">`+
+    `<label class="douyin-item-check"><input class="douyin-item-select" type="checkbox" data-index="${index}"${picked?" checked":""} aria-label="${esc("选择作品："+title)}" /></label>`+
     `<span class="douyin-item-main"><span class="douyin-item-title" title="${esc(title)}">${esc(title)}</span>`+
     `<span class="douyin-item-time">${esc(time||"发布时间未知")}</span></span>`+
     `<button class="btn ghost douyin-item-import" type="button" data-index="${index}" aria-label="${esc("导入作品："+title)}">导入</button>`+
     `</div>`;
+}
+function douyinCursor(payload){
+  if(!payload)return null;
+  const raw=payload.next_max_time;
+  if(raw===null||raw===undefined||raw==="")return null;
+  const n=Number(raw);
+  return Number.isFinite(n)&&n>0?Math.trunc(n):null;
+}
+function douyinSetTab(source){
+  douyinSource=source==="favorites"?"favorites":"own";
+  const own=$("#douyinOwn"), fav=$("#douyinFav"), body=$("#douyinBody");
+  if(own)own.setAttribute("aria-selected",String(douyinSource==="own"));
+  if(fav)fav.setAttribute("aria-selected",String(douyinSource==="favorites"));
+  if(body)body.setAttribute("aria-labelledby",douyinSource==="favorites"?"douyinFav":"douyinOwn");
+}
+function douyinSyncMore(){
+  const more=$("#douyinMore"), end=$("#douyinEnd");
+  const showMore=!!douyinHasMore&&douyinItems.length>0;
+  if(more){
+    more.hidden=!showMore;
+    more.disabled=douyinLoadingMore;
+    more.textContent=douyinLoadingMore?"正在加载…":"加载更多";
+  }
+  if(end)end.hidden=!(douyinItems.length>0&&!douyinHasMore);
+  const batch=$("#douyinBatch");
+  if(batch)batch.hidden=!douyinItems.length;
+}
+function douyinUpdateSelectionUi(){
+  const total=douyinItems.length;
+  const count=douyinItems.filter(item=>douyinSelected.has(douyinItemKey(item))).length;
+  const importBtn=$("#douyinImportSelected"), all=$("#douyinSelectAll");
+  if(importBtn){
+    importBtn.textContent=`导入所选 (${count})`;
+    importBtn.disabled=count===0||douyinImporting;
+  }
+  if(all){
+    all.disabled=total===0||douyinImporting;
+    all.setAttribute("aria-pressed",String(total>0&&count===total));
+    all.textContent=total>0&&count===total?"取消全选":"全选";
+  }
+}
+function douyinSetProgress(text,isError){
+  const box=$("#douyinProgress");
+  if(!box)return;
+  box.textContent=text||"";
+  box.className=`douyin-progress${isError?" error":""}`;
+  box.hidden=!text;
+}
+function douyinBindRows(nodes){
+  nodes.forEach(node=>{
+    const button=node.querySelector(".douyin-item-import");
+    if(button)button.onclick=()=>importDouyinItem(douyinItems[Number(button.dataset.index)]);
+    const box=node.querySelector(".douyin-item-select");
+    if(box)box.addEventListener("change",()=>douyinToggleItem(Number(box.dataset.index),!!box.checked));
+  });
+}
+function douyinAppendRows(items){
+  const list=$("#douyinList");
+  if(!list)return;
+  const start=douyinItems.length;
+  douyinItems=douyinItems.concat(items);
+  const holder=document.createElement("div");
+  holder.innerHTML=items.map((item,index)=>douyinItemRow(item,start+index)).join("");
+  const nodes=[...holder.children];
+  nodes.forEach(node=>list.appendChild(node));
+  douyinBindRows(nodes);
+}
+function douyinToggleItem(index,checked){
+  const item=douyinItems[index];
+  if(!item)return;
+  const key=douyinItemKey(item);
+  if(!key)return;
+  if(checked)douyinSelected.add(key); else douyinSelected.delete(key);
+  const list=$("#douyinList");
+  const row=list?[...list.querySelectorAll(".douyin-item")].find(el=>el.dataset.index===String(index)):null;
+  if(row)row.classList.toggle("selected",checked);
+  douyinUpdateSelectionUi();
+}
+function douyinSelectAll(){
+  const total=douyinItems.length;
+  const count=douyinItems.filter(item=>douyinSelected.has(douyinItemKey(item))).length;
+  const want=count!==total;
+  douyinItems.forEach(item=>{
+    const key=douyinItemKey(item);
+    if(!key)return;
+    if(want)douyinSelected.add(key); else douyinSelected.delete(key);
+  });
+  const list=$("#douyinList");
+  if(list)[...list.querySelectorAll(".douyin-item")].forEach(row=>{
+    const box=row.querySelector(".douyin-item-select");
+    if(box)box.checked=want;
+    row.classList.toggle("selected",want);
+  });
+  douyinUpdateSelectionUi();
+}
+function douyinMarkItem(item,state){
+  const key=douyinItemKey(item);
+  const list=$("#douyinList");
+  if(!key||!list)return;
+  const row=[...list.querySelectorAll(".douyin-item")].find(el=>el.dataset.key===key);
+  if(!row)return;
+  row.classList.toggle("failed",state==="failed");
+  row.dataset.state=state;
+  let note=row.querySelector(".douyin-item-note");
+  if(!note){
+    note=document.createElement("span");
+    note.className="douyin-item-note";
+    row.appendChild(note);
+  }
+  note.textContent=state==="failed"?"导入失败":"已导入";
+}
+async function douyinImportSelected(){
+  if(douyinImporting)return;
+  const targets=douyinItems.filter(item=>douyinSelected.has(douyinItemKey(item)));
+  if(!targets.length)return;
+  const seq=++douyinImportSeq;
+  const total=targets.length;
+  let okCount=0, failCount=0;
+  douyinImporting=true;
+  douyinUpdateSelectionUi();
+  douyinSetProgress(`正在导入 0/${total}…`);
+  try{
+    for(let i=0;i<total;i++){
+      if(seq!==douyinImportSeq)return;
+      const item=targets[i];
+      douyinSetProgress(`正在导入 ${i+1}/${total}…`);
+      const url=douyinItemUrl(item);
+      let result={ok:false,error:"缺少链接"};
+      if(url){
+        if($("#url"))$("#url").value=url;
+        if(typeof clearUrlError==="function")clearUrlError();
+        result=await submitVideoUrl(url);
+      }
+      if(seq!==douyinImportSeq)return;
+      if(result&&result.ok){
+        okCount++;
+        douyinSelected.delete(douyinItemKey(item));
+        douyinMarkItem(item,"ok");
+      }else{
+        failCount++;
+        douyinMarkItem(item,"failed");
+      }
+    }
+    douyinSetProgress(failCount
+      ?`导入完成：成功 ${okCount} 条，失败 ${failCount} 条`
+      :`导入完成：共 ${okCount} 条`,failCount>0);
+  }
+  finally{
+    douyinImporting=false;
+    douyinUpdateSelectionUi();
+  }
+  if(failCount)toast(`有 ${failCount} 条导入失败，可在列表中重试`,'warn');
 }
 async function loadDouyinWorks(source){
   const list=$("#douyinList");
@@ -4248,36 +4635,91 @@ async function loadDouyinWorks(source){
   const wanted=source==="favorites"?"favorites":"own";
   const kind=wanted==="favorites"?"收藏":"作品";
   const seq=++douyinWorksSeq;
+  douyinSetTab(wanted);
   douyinItems=[];
+  douyinSelected=new Set();
+  douyinNextMaxTime=null;
+  douyinHasMore=false;
+  douyinLoadingMore=false;
+  douyinUpdateSelectionUi();
+  douyinSyncMore();
+  douyinSetProgress("");
   list.innerHTML=douyinEmptyRow(`正在读取${kind}…`);
   try{
     const r=await api(`/api/douyin/official/works?source=${wanted}&count=10`);
     if(seq!==douyinWorksSeq)return;
     const items=Array.isArray(r&&r.items)?r.items:[];
-    douyinItems=items;
+    douyinNextMaxTime=douyinCursor(r);
+    douyinHasMore=!!(r&&r.has_more)&&douyinNextMaxTime!==null;
     if(!items.length){
       list.innerHTML=douyinEmptyRow(wanted==="favorites"
         ?"收藏列表为空，暂无可导入的作品。"
         :"暂无作品，暂无可导入的内容。");
+      douyinSyncMore();
+      douyinUpdateSelectionUi();
       return;
     }
-    list.innerHTML=items.map((item,index)=>douyinItemRow(item,index)).join("");
-    [...list.querySelectorAll(".douyin-item-import")].forEach(button=>{
-      button.onclick=()=>importDouyinItem(douyinItems[Number(button.dataset.index)]);
-    });
+    list.innerHTML="";
+    douyinAppendRows(items);
+    douyinSyncMore();
+    douyinUpdateSelectionUi();
   }catch(e){
     if(seq!==douyinWorksSeq)return;
     const message=String(e&&e.message||"未知错误");
     if(e&&e.status===503){
-      const guide=/auth login|安装/i.test(message)?"":"请在终端运行 douyin-open-cli auth login 扫码授权后重试。";
+      const guide=/auth login|安装|扫码/i.test(message)?"":"请重新展开本卡片扫码登录，或在终端运行 douyin-open-cli auth login。";
       list.innerHTML=douyinEmptyRow(`暂时无法读取${kind}：${message}${guide?`。${guide}`:""}`,true);
     }else{
       list.innerHTML=douyinEmptyRow(`${kind}读取失败：${message}`,true);
     }
   }
 }
+async function douyinLoadMore(){
+  if(douyinLoadingMore||!douyinHasMore||douyinNextMaxTime===null)return;
+  const list=$("#douyinList");
+  if(!list)return;
+  const seq=douyinWorksSeq;
+  const wanted=douyinSource;
+  const cursor=douyinNextMaxTime;
+  const kind=wanted==="favorites"?"收藏":"作品";
+  douyinLoadingMore=true;
+  douyinSyncMore();
+  douyinUpdateSelectionUi();
+  try{
+    const r=await api(`/api/douyin/official/works?source=${wanted}&count=10&max_time=${cursor}`);
+    if(seq!==douyinWorksSeq)return;
+    const items=Array.isArray(r&&r.items)?r.items:[];
+    douyinNextMaxTime=douyinCursor(r);
+    douyinHasMore=!!(r&&r.has_more)&&douyinNextMaxTime!==null;
+    if(items.length)douyinAppendRows(items);
+  }catch(e){
+    if(seq!==douyinWorksSeq)return;
+    douyinSetProgress(`加载更多${kind}失败：${String(e&&e.message||"未知错误")}`,true);
+  }
+  finally{
+    if(seq===douyinWorksSeq){
+      douyinLoadingMore=false;
+      douyinSyncMore();
+      douyinUpdateSelectionUi();
+    }
+  }
+}
+async function douyinOpenCard(){
+  if(!douyinStatus||!douyinStatus.installed)await loadDouyinStatus(true);
+  const st=douyinStatus;
+  if(!st||!st.installed)return;
+  if(st.logged_in){
+    douyinShowActions(true);
+    douyinSetTab(douyinSource);
+    await loadDouyinWorks(douyinSource);
+    return;
+  }
+  if(douyinLogin.autoTried)return;   // 首次展开才自动取码，之后由“扫码登录”/“重新获取二维码”触发
+  douyinLogin.autoTried=true;
+  await douyinLoginBegin();
+}
 function importDouyinItem(item){
-  const url=String(item&&item.url||"").trim();
+  const url=douyinItemUrl(item);
   if(!url){ toast("该作品缺少可导入的分享链接","warn"); return; }
   if(!$("#url")||!$("#go")){ toast("导入入口不可用，请刷新页面后重试","warn"); return; }
   $("#url").value=url;
@@ -4286,8 +4728,15 @@ function importDouyinItem(item){
 }
 if($("#douyinOwn"))$("#douyinOwn").onclick=()=>loadDouyinWorks("own");
 if($("#douyinFav"))$("#douyinFav").onclick=()=>loadDouyinWorks("favorites");
+if($("#douyinMore"))$("#douyinMore").onclick=douyinLoadMore;
+if($("#douyinSelectAll"))$("#douyinSelectAll").onclick=douyinSelectAll;
+if($("#douyinImportSelected"))$("#douyinImportSelected").onclick=douyinImportSelected;
+if($("#douyinLogin"))$("#douyinLogin").onclick=()=>douyinLoginBegin();
+if($("#douyinLoginCancel"))$("#douyinLoginCancel").onclick=douyinLoginCancel;
+if($("#douyinLoginRetry"))$("#douyinLoginRetry").onclick=()=>douyinLoginBegin();
+if($("#douyinLoginDialog"))$("#douyinLoginDialog").addEventListener("close",douyinLoginHandleDialogClose);
 if($("#douyinCard"))$("#douyinCard").addEventListener("toggle",()=>{
-  if($("#douyinCard").open)loadDouyinStatus(true);
+  if($("#douyinCard").open)douyinOpenCard();
 });
 /* 分享文案粘贴即解析：自动改成规范链接，标题/标签写入输入框提示，导入无需二次编辑 */
 let previewSeq=0;
@@ -6827,6 +7276,8 @@ function stopAllAppActivity(){
   stopTranslationPoll();
   translateState.translating=false; translateState.progress=null; translateState.pendingPoll=false;
   if(entityLinkState.timer){clearInterval(entityLinkState.timer);entityLinkState.timer=null;}
+  douyinLoginStop();
+  douyinImportSeq++; douyinImporting=false;
   if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}
   if(toastTimer){clearTimeout(toastTimer);toastTimer=null;}
   if(searchTimer){clearTimeout(searchTimer);searchTimer=null;}
