@@ -1,3 +1,13 @@
-# Windows 批处理必须 CRLF，否则 cmd 解析括号块会错位吞行
+# 默认自动识别文本并统一 LF 入库；Windows 批处理必须 CRLF，否则 cmd 解析括号块会错位吞行
+* text=auto
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.onnx binary
+*.exe binary
+*.dll binary
+*.pyd binary
