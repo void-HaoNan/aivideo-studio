@@ -33,6 +33,8 @@
   --badge-blue:#2563eb; --badge-blue-bg:#eff6ff;  /* 图文徽标：固定蓝色，不随强调色变化 */
   --ring:var(--accent-weak);
 }
+/* 浅色主题显式声明 color-scheme：系统深色模式下原生滚动条/下拉也不会变黑 */
+[data-theme="light"]{color-scheme:light}
 /* 强调色：浅色模式。accent 为按钮底色，accent-ink 为可读的文字/图标色 */
 [data-accent="mint"]    {--accent:#2563eb;--accent-weak:#eff6ff;--accent-deep:#1d4ed8;--accent-fg:#ffffff;--accent-ink:#1e40af;--glow:rgba(37,99,235,.20);--ring:rgba(37,99,235,.35)}
 [data-accent="orange"]  {--accent:#ff9f43;--accent-weak:#fff2e3;--accent-deep:#f08a1d;--accent-fg:#2b1400;--accent-ink:#8a4a00;--glow:rgba(255,159,67,.22)}
@@ -72,7 +74,7 @@
 /* ============ 2. 基础 + 真毛玻璃背景 ============ */
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{height:100%}
+html,body{height:100%;background:var(--bg)}
 body{margin:0;font:var(--fs-body)/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
      color:var(--text);overflow:hidden;display:flex;flex-direction:column}
 /* 流动光色：--flow-a/b/c 的回退值定义在 :root；支持 color-mix 时以强调色为基色派生邻近色相（冷 / 暖） */

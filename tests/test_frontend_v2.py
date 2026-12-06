@@ -37,6 +37,72 @@ const v2params = prefix => {
 
 
 globalThis.__v2scenarios = {
+  async v2_video_error_status_copy() {
+    await v2flush(40);
+    const fire = data => {
+      globalThis.__app.set({current: 'v1', data, tab: 'asr', searchActive: false});
+      render();
+      const player = v2q('#player');
+      player.src = '/api/videos/v1/stream';
+      showPlayerPh(null);
+      v2fire(player, 'error', {target: player});
+      return {
+        text: v2q('#playerPhText').textContent,
+        hidden: v2q('#playerPh').hidden,
+        retryHidden: v2q('#playerRetry').hidden
+      };
+    };
+    const base = {
+      video: {id: 'v1', tags: [], ocr_status: 'skipped', vision_status: 'skipped'},
+      segments: [], speakers: [], ocr: [], visual: [], llm_entities: []
+    };
+    const withStatus = (status) => {
+      const data = JSON.parse(JSON.stringify(base));
+      data.video.status = status;
+      data.video.video_path = 'v1.mp4';
+      return data;
+    };
+    const ready = fire(withStatus('done'));
+    const pending = fire(withStatus('downloading'));
+    return {ready, pending};
+  },
+
+  async v2_video_not_ready_copy() {
+    await v2flush(40);
+    await select('v1');
+    await v2flush(80);
+    const before = {
+      text: v2q('#playerPhText').textContent,
+      hidden: v2q('#playerPh').hidden,
+      retryHidden: v2q('#playerRetry').hidden,
+      retryText: v2q('#playerRetry').textContent,
+      pane: v2q('#pane').textContent
+    };
+    const callsBefore = v2records().filter(url => url.indexOf('/api/videos/v1/timeline') >= 0).length;
+    if (v2q('#playerRetry')) v2q('#playerRetry').onclick();
+    await v2flush(120);
+    const callsAfter = v2records().filter(url => url.indexOf('/api/videos/v1/timeline') >= 0).length;
+    return {
+      before, callsBefore, callsAfter,
+      after: {
+        text: v2q('#playerPhText').textContent,
+        hidden: v2q('#playerPh').hidden,
+        retryHidden: v2q('#playerRetry').hidden
+      }
+    };
+  },
+
+  async v2_video_pending_copy() {
+    await v2flush(40);
+    await select('v1');
+    await v2flush(100);
+    return {
+      text: v2q('#playerPhText').textContent,
+      hidden: v2q('#playerPh').hidden,
+      retryHidden: v2q('#playerRetry').hidden
+    };
+  },
+
   async v2_theme_migration() {
     const root = document.documentElement;
     return {
@@ -9021,6 +9087,48 @@ class FrontendV2Test(unittest.TestCase):
         self.assertNotRegex(html, r'\sstyle="')
         self.assertIn("img.addEventListener(\"error\"", js)
         self.assertIn('class="btn ghost sum-refresh"', html)
+
+    # ---------------- 视频尚未就绪提示 ----------------
+    def test_timeline_failure_uses_not_ready_copy_and_keeps_retry(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/videos/v1/timeline",
+             "status": 503, "detail": "服务启动中"},
+        ])
+        r = self.run_scenario("v2_video_not_ready_copy", cfg)
+        before = r["before"]
+        self.assertFalse(before["hidden"], "加载失败时必须显示占位层")
+        self.assertEqual(
+            before["text"],
+            "视频尚未就绪，可稍后重试或先查看素材预览/其他内容")
+        self.assertNotIn("失败", before["text"],
+                         "首次启动未就绪不应使用误导性的“失败”")
+        self.assertFalse(before["retryHidden"], "必须保留重试按钮")
+        self.assertIn("重新加载", before["retryText"])
+        self.assertGreater(r["callsAfter"], r["callsBefore"],
+                           "点重试必须重新请求 timeline")
+        self.assertFalse(r["after"]["hidden"])
+        self.assertEqual(r["after"]["text"], before["text"])
+
+    def test_pending_task_uses_not_ready_copy_without_retry_noise(self):
+        data = json.loads(json.dumps(FIXTURE_DATA))
+        data["video"]["status"] = "queued"
+        r = self.run_scenario("v2_video_pending_copy", self.config(data=data))
+        self.assertEqual(
+            r["text"], "视频尚未就绪，可稍后重试或先查看素材预览/其他内容")
+        self.assertNotIn("失败", r["text"])
+        self.assertTrue(r["retryHidden"], "仅真正失败时才显示重试按钮")
+
+    def test_player_error_wording_depends_on_task_readiness(self):
+        r = self.run_scenario("v2_video_error_status_copy", self.config())
+        self.assertIn("加载失败", r["ready"]["text"],
+                      "任务已结束仍播放失败属于真正失败")
+        self.assertFalse(r["ready"]["retryHidden"])
+        self.assertEqual(
+            r["pending"]["text"],
+            "视频尚未就绪，可稍后重试或先查看素材预览/其他内容")
+        self.assertNotIn("失败", r["pending"]["text"])
+        self.assertFalse(r["pending"]["retryHidden"],
+                         "下载中失败也要保留重试按钮")
 
 
 class AccountPlatformFrontendTest(FrontendV2Test):

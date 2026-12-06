@@ -1706,3 +1706,13 @@ class CenterColumnDockingAndDescriptionLayoutTest(unittest.TestCase):
         self.assertLess(box.children.index(text), box.children.index(toggle))
         self.assertFalse(any(node is toggle for node in text.walk()),
                          "按钮不能放在会滚动的文本节点里")
+
+
+class RootBackgroundContractTest(unittest.TestCase):
+    def test_root_background_uses_theme_token(self):
+        self.assertRegex(CSS, r"html,body\{[^}]*background:var\(--bg\)")
+        self.assertNotRegex(CSS, r"html,body\{[^}]*background:#000")
+
+    def test_light_theme_declares_light_color_scheme(self):
+        self.assertRegex(CSS, r'\[data-theme="light"\]\{[^}]*color-scheme:light')
+        self.assertRegex(CSS, r'\[data-theme="dark"\]\{[^}]*color-scheme:dark')

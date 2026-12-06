@@ -2244,6 +2244,8 @@ async function loadList(){
 }
 
 // step34 P3：视频/封面未就绪时的占位控制
+// 首次启动/服务预热时视频流常尚未就绪，不能把“还没准备好”说成“加载失败”。
+const VIDEO_NOT_READY_TEXT="视频尚未就绪，可稍后重试或先查看素材预览/其他内容";
 function showPlayerPh(text,opts={}){
   const ph=$("#playerPh");
   if(!ph)return;
@@ -2261,6 +2263,8 @@ function showPlayerPh(text,opts={}){
 function retryMainVideo(){
   const id=current, p=$("#player");
   if(!id||!p||taskContentKind()==="image")return;
+  // timeline 都还没拿到（首次启动/服务预热）时，重试的是整个任务加载。
+  if(!(data&&data.video&&mainVideoPath())){ select(id); return; }
   const wrap=p.closest(".player-wrap");
   if(wrap)wrap.classList.remove("has-media");
   p.src=`/api/videos/${id}/stream?retry=${Date.now()}`;
@@ -2339,14 +2343,14 @@ async function select(id, opts={}){
       $("#pane").innerHTML='<div class="empty">未找到链接中的任务，可能已删除</div>';
       $("#sumBody").innerHTML='<div class="empty">未找到链接中的任务，可能已删除</div>';
       $("#sumModel").textContent="未生成";
-      showPlayerPh("视频加载失败");
+      showPlayerPh("未找到链接中的任务，可能已删除",{spinning:false});
       toast("未找到链接中的任务，可能已删除","warn");
       return;
     }
     setJobRowStatusText(id,"加载任务失败",true);
     $("#pane").innerHTML=`<div class="empty">加载任务失败：${esc(e.message)}</div>`;
     $("#sumBody").innerHTML='<div class="empty">无法加载任务，请刷新后重试</div>';
-    showPlayerPh("视频加载失败");
+    showPlayerPh(VIDEO_NOT_READY_TEXT,{spinning:false,retry:true});
     toast("加载任务失败："+e.message,"warn");
     return;
   }
@@ -2374,7 +2378,7 @@ async function select(id, opts={}){
   }else if(mainVideoPath()){
     $("#player").src=`/api/videos/${id}/stream`; $("#player").load(); showPlayerPh(null);
   }else{
-    showPlayerPh(ACTIVE.includes(st)?'视频下载中，完成后自动播放':'视频尚未就绪');
+    showPlayerPh(ACTIVE.includes(st)?'视频下载中，完成后自动播放':VIDEO_NOT_READY_TEXT);
     if(carouselActive())showPlayerPh(null);
   }
   if(playerControlsSync)playerControlsSync();
@@ -7928,14 +7932,19 @@ let playerControlsSync=null;
     render(); renderVolume(); renderRate();
   };
   bind(player);
-  // 主视频流加载失败：给出可见、可重试的状态，而不是一直停在“准备中”。
+  // 主视频流加载失败：任务仍在下载/处理（或 timeline 尚未就绪）时只是“还没准备好”，
+  // 只有任务已结束、本应可播放仍失败才使用“加载失败”，避免首次启动误报。
   player.addEventListener("error",()=>{
     if(media!==player)return;
     const src=String(player.getAttribute("src")||player.src||"").trim();
     if(!src)return;
     wrap.classList.remove("has-media");
     setPlayingLabel(true);
-    showPlayerPh("主视频加载失败：文件可能已被移动、删除，或服务暂不可用",{spinning:false,retry:true});
+    const status=data&&data.video?String(data.video.status||""):"";
+    const notReady=!status||ACTIVE.includes(status);
+    showPlayerPh(notReady?VIDEO_NOT_READY_TEXT:
+      "主视频加载失败：文件可能已被移动、删除，或服务暂不可用",
+      {spinning:false,retry:true});
   });
   player.addEventListener("loadeddata",()=>{ if(media===player)showPlayerPh(null); });
   playerControlsSync=syncTarget;

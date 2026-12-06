@@ -12,16 +12,22 @@
 本模块不做任何隐式联网：只有显式调用 ``download_diarization_models`` 或
 ``download_local_transcription_model`` 才会发起下载。``WhisperDownloadTracker``
 与 ``local_transcription_model_status`` 只读取本地缓存目录。
+
+国内网络默认走 ``https://hf-mirror.com``（可用环境变量 ``HF_ENDPOINT`` 覆盖）；
+镜像只改变下载路由，SHA-256 校验仍强制。
 """
 import hashlib
 import os
 import re
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 CHUNK_SIZE = 1024 * 1024
 DOWNLOAD_USER_AGENT = "VideoInfoExtractor/2.0 (local model downloader)"
+HF_ENDPOINT_DEFAULT = "https://hf-mirror.com"
+HF_ENDPOINT_ENV = "HF_ENDPOINT"
 LICENSE_NOTICE_NAME = "LICENSE_NOTICE.txt"
 DIARIZATION_SUBDIR = "diarization"
 
@@ -246,6 +252,26 @@ def _write_license_notice(target_dir, catalog):
     return path
 
 
+def hf_endpoint(env=None):
+    """HF 下载端点：环境变量 ``HF_ENDPOINT`` 优先，否则默认国内镜像。"""
+    env = os.environ if env is None else env
+    value = str(env.get(HF_ENDPOINT_ENV) or "").strip().rstrip("/")
+    return value or HF_ENDPOINT_DEFAULT
+
+
+def mirror_hf_url(url, endpoint=None):
+    """把 huggingface.co 文件地址改写到镜像端点；其他域名原样返回。"""
+    endpoint = (endpoint or hf_endpoint()).rstrip("/")
+    parsed = urllib.parse.urlsplit(str(url or ""))
+    if parsed.netloc.lower() not in ("huggingface.co", "www.huggingface.co"):
+        return str(url or "")
+    target = urllib.parse.urlsplit(endpoint)
+    if not target.netloc:
+        return str(url or "")
+    return urllib.parse.urlunsplit((target.scheme or "https", target.netloc,
+                                    parsed.path, parsed.query, parsed.fragment))
+
+
 def _download_one(spec, target_dir, on_progress, should_stop, timeout):
     filename = _safe_filename("model", spec)
     final_path = os.path.join(target_dir, filename)
@@ -272,7 +298,7 @@ def _download_one(spec, target_dir, on_progress, should_stop, timeout):
     if callable(should_stop) and should_stop():
         raise DownloadCancelled(f"已取消下载 {filename}")
 
-    req = urllib.request.Request(spec["url"], headers={
+    req = urllib.request.Request(mirror_hf_url(spec["url"]), headers={
         "User-Agent": DOWNLOAD_USER_AGENT,
         "Accept": "application/octet-stream",
     })
@@ -481,6 +507,7 @@ def download_local_transcription_model(models_dir, on_progress=None,
                 name, lambda value, name=name: _report(name, value), should_stop)
             kwargs = {"repo_id": repo_id, "filename": name,
                       "revision": revision, "cache_dir": os.fspath(models_dir),
+                      "endpoint": hf_endpoint(),
                       "etag_timeout": max(1.0, float(timeout or 60))}
             if tqdm_class is not None:
                 kwargs["tqdm_class"] = tqdm_class

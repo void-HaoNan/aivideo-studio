@@ -81,6 +81,7 @@ DATA_SPECS = [
     ("TRADEMARK.md", "."),
     ("CONTRIBUTING.md", "."),
     ("skill", "skill"),
+    ("docs", "docs"),
     (os.path.join("packaging", "icons", "start.ico"), "icons"),
 ]
 

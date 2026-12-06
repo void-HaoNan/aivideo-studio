@@ -4,6 +4,7 @@ import difflib
 import io
 import json
 import os
+import re
 import tempfile
 import urllib.error
 import urllib.request
@@ -20,6 +21,8 @@ PROMPT = """你是视频画面证据提取器。输入图片按给定帧名排�
 没有可靠信息时返回空数组。frame 必须原样使用输入帧名。"""
 
 DEFAULT_MODEL = "qwen3.8-omni-flash"
+VISION_MODEL_WARNING = "该模型可能不支持视觉理解"
+VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
 DEFAULT_MAX_TOKENS = 1200
 DEFAULT_MAX_FRAMES = 24
 DEFAULT_MAX_BATCHES = 4
@@ -203,6 +206,51 @@ def _budget_frames(frames, limit, ocr_blocks=None):
     except TypeError:
         pass
     return _weighted_budget_frames(frames, limit, ocr_blocks)
+
+
+def is_vision_model(model_id):
+    """按模型 id 启发式判断是否可能支持视觉输入。
+
+    只做保守的命名匹配：``vl`` / ``vision`` / ``omni`` / ``gpt-4o`` /
+    ``gemini`` / ``claude`` 等常见视觉模型标记。未匹配不代表一定不支持，
+    因此调用方只给出警告，不阻止保存或手动输入。
+    """
+    text = str(model_id or "").strip().lower()
+    if not text:
+        return False
+    if "gpt-4o" in text or "internvl" in text:
+        return True
+    tokens = {token for token in re.split(r"[^a-z0-9]+", text) if token}
+    if tokens & {"vl", "vision", "omni", "gemini", "claude"}:
+        return True
+    return bool(re.search(r"(?:^|[^a-z0-9])\d+v(?:[^a-z0-9]|$)", text))
+
+
+def vision_model_warning(model_id):
+    """不支持视觉启发式时返回中文提醒；空字符串表示未发现问题。"""
+    if is_vision_model(model_id):
+        return ""
+    return ("%s，请确认该模型支持图片输入；仍可保存并在设置页手动更换"
+            % VISION_MODEL_WARNING)
+
+
+def pick_vision_model(models):
+    """从模型列表自动选择视觉模型：优先 qwen-vl-plus/max/omni，再首个视觉模型。"""
+    ordered = []
+    for value in models or []:
+        model = str(value or "").strip()
+        if model and model not in ordered:
+            ordered.append(model)
+    if not ordered:
+        return ""
+    by_lower = {model.lower(): model for model in ordered}
+    for preferred in VISION_MODEL_PRIORITY:
+        if preferred in by_lower:
+            return by_lower[preferred]
+    for model in ordered:
+        if is_vision_model(model):
+            return model
+    return ordered[0]
 
 
 def test_connection(conf):

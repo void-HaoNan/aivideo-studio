@@ -714,3 +714,129 @@ class LifespanEnsureSupportedTests(_ApiBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DownloadMirrorFallbackTests(unittest.TestCase):
+    """国内镜像：bit 包 direct→ghproxy，HF 模型走 hf-mirror（env 可覆盖）。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="cli-mirror-")
+        self.addCleanup(self.temp.cleanup)
+
+    def test_bili_direct_failure_falls_back_to_ghproxy(self):
+        archive = _bili_archive()
+        proxied = cli_install.GH_PROXY_PREFIX + BILI_ZIP
+        fetcher = _StaticFetcher({
+            BILI_ZIP: OSError("connection reset"),
+            proxied: archive,
+            BILI_SIDECAR: "%s  bit-v1.0.4-windows-amd64.zip\n" % _sha(archive),
+        })
+        result = cli_install.install("bili", fetcher=fetcher,
+                                     base=self.temp.name)
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(fetcher.calls[:2], [BILI_ZIP, proxied])
+        self.assertTrue(os.path.isfile(
+            cli_install.managed_exe("bili", base=self.temp.name)))
+
+    def test_bili_checksum_lookup_also_falls_back_to_ghproxy(self):
+        archive = _bili_archive()
+        proxied_sum = cli_install.GH_PROXY_PREFIX + BILI_SIDECAR
+        fetcher = _StaticFetcher({
+            BILI_ZIP: archive,
+            BILI_SIDECAR: OSError("dns blocked"),
+            proxied_sum: "%s  bit-v1.0.4-windows-amd64.zip\n" % _sha(archive),
+        })
+        result = cli_install.install("bili", fetcher=fetcher,
+                                     base=self.temp.name)
+        self.assertEqual(result["state"], "installed")
+        self.assertIn(proxied_sum, fetcher.calls)
+
+    def test_ghproxy_checksum_still_fails_closed_on_mismatch(self):
+        archive = _bili_archive()
+        proxied = cli_install.GH_PROXY_PREFIX + BILI_ZIP
+        fetcher = _StaticFetcher({
+            BILI_ZIP: OSError("connection reset"),
+            proxied: archive,
+            BILI_SIDECAR: "%s  bit-v1.0.4-windows-amd64.zip\n" % ("0" * 64),
+        })
+        with self.assertRaises(cli_install.ChecksumError):
+            cli_install.install("bili", fetcher=fetcher, base=self.temp.name)
+        self.assertFalse(os.path.isfile(
+            cli_install.managed_exe("bili", base=self.temp.name)))
+
+    def test_douyin_has_no_ghproxy_fallback(self):
+        self.assertEqual(cli_install.download_urls("douyin"), (DOUYIN_ZIP,))
+        self.assertEqual(cli_install.download_urls("bili"),
+                         (BILI_ZIP, cli_install.GH_PROXY_PREFIX + BILI_ZIP))
+
+
+class _FakeModelResponse:
+    def __init__(self, data):
+        self.data = data
+        self.headers = {"Content-Length": str(len(data))}
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk, self.data = self.data, b""
+            return chunk
+        chunk, self.data = self.data[:size], self.data[size:]
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class HfMirrorTests(unittest.TestCase):
+    def setUp(self):
+        import model_manager
+        self.model_manager = model_manager
+        self.temp = tempfile.TemporaryDirectory(prefix="hf-mirror-")
+        self.addCleanup(self.temp.cleanup)
+
+    def _catalog(self, data):
+        return {"segmentation": {
+            "filename": "segmentation.onnx",
+            "url": ("https://huggingface.co/example/repo/resolve/rev/"
+                    "segmentation.onnx"),
+            "sha256": _sha(data),
+            "size_bytes": len(data),
+        }}
+
+    def _run(self, env):
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(request.full_url)
+            return _FakeModelResponse(self.payload)
+
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = self.model_manager.download_diarization_models(
+                self.temp.name, consent_accepted=True,
+                catalog=self._catalog(self.payload))
+        return calls, result
+
+    def test_diarization_download_defaults_to_hf_mirror(self):
+        self.payload = b"mirror-model"
+        calls, result = self._run({})
+        self.assertTrue(calls[0].startswith(
+            "https://hf-mirror.com/example/repo/resolve/"))
+        self.assertEqual(result[0]["sha256"], _sha(self.payload))
+
+    def test_hf_endpoint_environment_overrides_default_mirror(self):
+        self.payload = b"custom-model"
+        calls, _result = self._run({"HF_ENDPOINT": "https://mirror.example.com/"})
+        self.assertTrue(calls[0].startswith(
+            "https://mirror.example.com/example/repo/resolve/"))
+
+    def test_local_transcription_passes_endpoint_to_hf_hub(self):
+        with mock.patch.dict(os.environ, {"HF_ENDPOINT": ""}, clear=True), \
+                mock.patch("huggingface_hub.hf_hub_download",
+                           return_value=os.path.join(self.temp.name,
+                                                     "missing.bin")) as hf:
+            self.model_manager.download_local_transcription_model(self.temp.name)
+        self.assertEqual(hf.call_args.kwargs["endpoint"],
+                         "https://hf-mirror.com")

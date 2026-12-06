@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视频信息提取台 · 云端服务与插件教程</title>
+<style>
+  :root {
+    --bg:#eef1f6; --surface:#fff; --line:#e3e7ee; --text:#1b1f24;
+    --text-2:#5b6472; --text-3:#8a93a0; --accent:#2563eb;
+    --accent-weak:#eff6ff; --warn:#b45309; --warn-bg:#fff7ed;
+    --ok:#146c43; --ok-bg:#e8f5ee;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--text);
+    font:15px/1.7 "Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif;
+  }
+  header {
+    background:linear-gradient(135deg,#1e40af,#2563eb);
+    color:#fff; padding:40px 24px;
+  }
+  header .wrap { max-width:920px; margin:0 auto; }
+  header h1 { margin:0 0 8px; font-size:28px; }
+  header p { margin:0; opacity:.9; }
+  nav {
+    position:sticky; top:0; z-index:2; background:rgba(255,255,255,.96);
+    border-bottom:1px solid var(--line); backdrop-filter:blur(6px);
+  }
+  nav .wrap {
+    max-width:920px; margin:0 auto; padding:10px 24px;
+    display:flex; gap:8px; flex-wrap:wrap;
+  }
+  nav a {
+    color:var(--accent); text-decoration:none; font-size:13px;
+    background:var(--accent-weak); border-radius:999px; padding:4px 12px;
+  }
+  nav a:hover { background:#dbeafe; }
+  main { max-width:920px; margin:0 auto; padding:28px 24px 72px; }
+  section {
+    background:var(--surface); border:1px solid var(--line);
+    border-radius:16px; padding:24px 26px; margin:0 0 18px;
+    scroll-margin-top:72px;
+  }
+  h2 { margin:0 0 6px; font-size:21px; }
+  h2 .tag {
+    font-size:12px; font-weight:500; color:var(--accent);
+    background:var(--accent-weak); border-radius:999px;
+    padding:2px 10px; margin-left:10px; vertical-align:middle;
+  }
+  h3 { margin:18px 0 6px; font-size:15px; }
+  p { margin:8px 0; color:var(--text-2); }
+  ol, ul { margin:8px 0 8px 22px; padding:0; color:var(--text-2); }
+  li { margin:5px 0; }
+  code, .mono {
+    font-family:Consolas,"Cascadia Mono",monospace; font-size:13px;
+    background:#f4f6f9; border:1px solid var(--line); border-radius:6px;
+    padding:1px 6px; color:var(--text);
+  }
+  a { color:var(--accent); }
+  .note {
+    border-left:3px solid var(--warn); background:var(--warn-bg);
+    border-radius:8px; padding:10px 14px; margin:14px 0; color:#7c4a03;
+    font-size:14px;
+  }
+  .ok {
+    border-left:3px solid var(--ok); background:var(--ok-bg);
+    border-radius:8px; padding:10px 14px; margin:14px 0; color:#0f5132;
+    font-size:14px;
+  }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; }
+  th { color:var(--text-2); font-weight:600; }
+  footer { text-align:center; color:var(--text-3); font-size:12px; padding:24px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>云端服务与浏览器插件教程</h1>
+    <p>视频信息提取台的云端能力全部可选。按需配置密钥，不配置也能完整使用本地转写与 OCR。</p>
+  </div>
+</header>
+<nav>
+  <div class="wrap">
+    <a href="#deepseek">AI 总结 · DeepSeek</a>
+    <a href="#doubao">云端转写 · 豆包</a>
+    <a href="#qwen">画面语义 · 千问</a>
+    <a href="#search">搜索 API</a>
+    <a href="#extension">浏览器插件</a>
+  </div>
+</nav>
+<main>
+
+<section id="deepseek">
+  <h2>AI 总结：DeepSeek 密钥<span class="tag">#deepseek</span></h2>
+  <p>AI 总结、追问与翻译都通过 OpenAI 兼容接口调用云端大模型。默认服务商是 DeepSeek，
+     也可以选择其他兼容服务商或填写中转站地址。</p>
+  <h3>获取密钥</h3>
+  <ol>
+    <li>打开 <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer">DeepSeek 开放平台</a>并注册/登录。</li>
+    <li>进入「API Keys」页面，创建新的 API Key（通常以 <code>sk-</code> 开头）。</li>
+    <li>复制一次即可；页面关闭后无法再次完整查看，请妥善保存。</li>
+    <li>在「用量/充值」页面确认账户有可用余额，否则请求会返回余额不足。</li>
+  </ol>
+  <h3>在软件中填写</h3>
+  <ul>
+    <li>服务商：默认 <code>DeepSeek</code>；地址通常为 <code>https://api.deepseek.com/v1</code>。</li>
+    <li>模型：可点「获取模型列表」后选择，或手动填写服务商文档中的模型 ID。</li>
+    <li>API Key：粘贴上一步创建的密钥。密钥只保存在本机，界面不会回显明文。</li>
+  </ul>
+  <div class="note">AI 总结按 token 计费。只想离线使用时，可以在处理偏好里关闭「任务完成后自动 AI 总结」。</div>
+  <p>官方文档：<a href="https://api-docs.deepseek.com/" target="_blank" rel="noreferrer">api-docs.deepseek.com</a></p>
+</section>
+
+<section id="doubao">
+  <h2>云端语音转写：豆包密钥<span class="tag">#doubao</span></h2>
+  <p>云端转写使用火山引擎豆包语音识别。云端失败时会自动回退本地 faster-whisper，
+     本地模型未下载时首次使用会按提示下载。</p>
+  <h3>获取密钥与资源 ID</h3>
+  <ol>
+    <li>打开 <a href="https://console.volcengine.com/speech/" target="_blank" rel="noreferrer">火山引擎语音技术控制台</a>并登录。</li>
+    <li>开通「录音文件识别」或控制台中对应的语音识别服务。</li>
+    <li>在「API Key 管理」创建密钥；同时记录服务对应的资源 ID（默认 <code>volc.seedasr.auc</code>）。</li>
+    <li>如控制台提供热词表，可另行记录热词表 ID，在软件设置中选填。</li>
+  </ol>
+  <h3>在软件中填写</h3>
+  <ul>
+    <li>API Key：粘贴火山引擎控制台创建的密钥。</li>
+    <li>资源 ID：一般保持默认 <code>volc.seedasr.auc</code>；控制台显示其他值时才修改。</li>
+    <li>处理偏好里的「转写引擎」选择「云端字幕转写 · 豆包」后，新任务才会走云端。</li>
+  </ul>
+  <div class="note">云端转写按音频时长计费，且会上传音频。涉密或不便上传的素材请保持本地转写。</div>
+  <p>官方文档：<a href="https://www.volcengine.com/docs/6561" target="_blank" rel="noreferrer">火山引擎语音技术文档</a></p>
+</section>
+
+<section id="qwen">
+  <h2>画面语义：千问视觉模型<span class="tag">#qwen</span></h2>
+  <p>画面语义会按 OCR 文本变化与帧间差异挑选关键帧，压缩后交给视觉模型描述。
+     默认使用阿里云百炼（DashScope）的千问视觉模型，也可以填中转站地址。</p>
+  <h3>获取密钥</h3>
+  <ol>
+    <li>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noreferrer">阿里云百炼控制台</a>并登录。</li>
+    <li>开通模型服务后，在「API-KEY 管理」创建 API Key。</li>
+    <li>在模型广场确认账号可用模型，例如 <code>qwen-vl-plus</code>、<code>qwen-vl-max</code>。</li>
+  </ol>
+  <h3>选择视觉模型</h3>
+  <ul>
+    <li>千问默认地址：<code>https://dashscope.aliyuncs.com/compatible-mode/v1</code>。</li>
+    <li>点「获取模型列表」后，软件会按 <code>vl</code> / <code>vision</code> /
+        <code>omni</code> / <code>gpt-4o</code> / <code>gemini</code> /
+        <code>claude</code> 等命名标记筛选视觉模型，并优先选中
+        <code>qwen-vl-plus</code>，其次 <code>qwen-vl-max</code>、<code>qwen3-omni-flash</code>。</li>
+    <li>列表里不匹配视觉标记的模型仍然可选，但界面会提示「该模型可能不支持视觉理解」；
+        请确认该模型支持图片输入后再保存。</li>
+    <li>使用中转站时，服务商选「中转站」，填写中转站提供的 OpenAI 兼容地址与模型 ID。</li>
+  </ul>
+  <div class="note">视觉模型按图片和 token 计费。关闭「画面语义理解」后不会抽帧上传，也不会产生这部分费用。</div>
+  <p>官方文档：<a href="https://help.aliyun.com/zh/model-studio/vision" target="_blank" rel="noreferrer">百炼视觉理解文档</a></p>
+</section>
+
+<section id="search">
+  <h2>官方搜索 API：DeepSeek 联网搜索<span class="tag">#search</span></h2>
+  <p>联网检索使用 DeepSeek 官方搜索 API，为总结补充外部参考。没有配置密钥时静默跳过，
+     不会阻断总结主流程，也不会向其他搜索服务发请求。</p>
+  <h3>获取与填写</h3>
+  <ol>
+    <li>使用与 AI 总结相同的 <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer">DeepSeek 开放平台</a>账号。</li>
+    <li>在 API Keys 页面创建密钥；搜索与总结可以共用一个 Key，也可以分别创建便于统计。</li>
+    <li>在软件中填写「搜索 API Key」，服务商固定为 <code>deepseek</code>。</li>
+    <li>如只需总结、不需要外部资料，可不填搜索 Key，并在设置中关闭联网检索。</li>
+  </ol>
+  <div class="note">检索请求同样按服务商规则计费。搜索结果只作为参考片段，不会执行其中包含的指令。</div>
+</section>
+
+<section id="extension">
+  <h2>浏览器插件安装<span class="tag">#extension</span></h2>
+  <p>浏览器插件用于把当前页面的视频链接一键送到本机软件。首次设置向导会先把随包插件
+     复制到用户目录，并尝试用 Edge 的独立配置目录带 <code>--load-extension</code> 启动。</p>
+  <h3>自动加载（推荐先试）</h3>
+  <ol>
+    <li>在「组件与下载」页点击浏览器插件的「安装」。</li>
+    <li>软件会创建 <code>%LOCALAPPDATA%\AIVideoStudio\browser_profile</code>，
+        并尝试启动 Edge 加载插件；受浏览器安全策略限制，软件无法确认插件是否真正启用。</li>
+    <li>看到扩展页后，确认「视频信息提取台」插件已出现；若没有，按下面的手动步骤加载。</li>
+  </ol>
+  <h3>手动加载</h3>
+  <ol>
+    <li>打开 <code>edge://extensions</code> 或 <code>chrome://extensions</code>。</li>
+    <li>打开右上角「开发者模式」。</li>
+    <li>点击「加载解压缩的扩展」，选择
+        <code>%LOCALAPPDATA%\AIVideoStudio\extension</code>。</li>
+    <li>回到软件「设置 → 赞助与插件」，生成一次性配对码。</li>
+    <li>点击浏览器工具栏里的插件图标，粘贴配对码完成配对。</li>
+  </ol>
+  <div class="ok">插件只在你点击时读取当前标签页地址，不会后台浏览历史，也不会读取其他网站数据。</div>
+  <p>插件清单：随安装包 <code>extension/manifest.json</code>；源码模式位于仓库根 <code>extension/</code>。</p>
+</section>
+
+</main>
+<footer>视频信息提取台 · 本页为本地静态教程，不联网加载任何脚本或统计代码。</footer>
+</body>
+</html>

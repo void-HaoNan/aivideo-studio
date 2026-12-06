@@ -30,6 +30,12 @@
   切换到支持版本。
 - **SHA256 失败关闭**：下载必须带校验和并逐字节校验；缺少校验和、校验和不匹配、下载
   中断或解压失败都视为安装失败，保留旧版本，不替换可执行文件。
+- **国内镜像回退**：B站 `bit` 的 GitHub Release 资产先直连，失败后回退
+  `https://mirror.ghproxy.com/https://github.com/...`；校验和文件也按同一顺序回退，
+  但最终仍强制 SHA256。抖音 `douyin-open-cli` 走官方 CDN（`lf-aihub.douyinpic.com`）
+  直连，不经过 ghproxy。镜像只改变下载路由，不会放宽校验。Hugging Face 模型与
+  faster-whisper 快照默认使用 `https://hf-mirror.com`，可用环境变量 `HF_ENDPOINT`
+  覆盖（见 README「国内网络镜像与回退顺序」）。
 - **调用优先级**：`AIVIDEO_DOUYIN_CLI` / `AIVIDEO_BIT_CLI` 环境变量 > 受控副本 > 用户自装
   （PATH / 官方默认目录）。设置 `*_CLI` 环境变量可强制指定任意副本。
 - **进行中互斥**：安装进行中再次 POST 返回 409；前端转为轮询进度，不重复启动下载。

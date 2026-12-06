@@ -157,8 +157,8 @@ py -3.12 -m venv .venv
 |---|---|---|
 | 欢迎与合规 | 隐私说明与版权声明的两项勾选；两项都勾选后才能继续 | 否 |
 | 组件与下载 | 说话人分离模型、本地转写模型、浏览器插件安装、外部 CLI 行；显示下载/安装进度，可取消与重试 | 可跳过，使用默认状态 |
-| 处理偏好 | 本地/云端转写引擎、自动总结、说话人分离、画面文字识别 | 可跳过，写入默认值 |
-| 云服务（可选） | AI 总结、云端转写、画面语义、联网检索四类云端能力的状态 | 可跳过 |
+| 处理偏好 | 本地/云端转写引擎、自动总结、说话人分离、画面文字识别、画面语义 | 可跳过，写入默认值 |
+| 云服务（可选） | 四组可写配置：AI 总结（DeepSeek，默认 provider=deepseek）、豆包云端转写、千问画面语义（含中转站 base_url、模型下拉与获取模型列表）、DeepSeek 搜索 API；每组带教程按钮 | 可跳过 |
 | 完成 | 本次选择的摘要；完成后进入主界面 | — |
 
 除合规页外，各页都可以跳过并使用默认值。向导完成状态写入本机设置 `setup_completed`；未完成时不会自动进入主界面。之后可从系统托盘「设置向导」重新打开，或在「设置 → 本机环境 → 设置向导」中重开。合规确认状态只保存在本机，不联网校验；确认前创建任务会被拒绝。
@@ -169,6 +169,21 @@ py -3.12 -m venv .venv
 2. 选择本次处理项（字幕转写、画面文字、画面语义、说话人分离）。默认处理项来自设置；新任务完成后默认自动生成总结。
 3. 在任务列表查看下载、转写、抽帧与总结进度；任务行会实时显示当前阶段，详情栏可查看字幕、画面文字、画面语义、实体与总结。
 4. 对完成的任务生成总结、追问、翻译或导出；未选任务时导出按钮禁用。
+
+### 云端服务与教程
+
+云端能力全部可选，未配置密钥时不发起对应请求。首次设置向导的「云服务」页可以直接填写四组配置，也可以随时在「设置 → 模型与 API」修改：
+
+| 能力 | 默认服务商 / 地址 | 保存的设置键 |
+|---|---|---|
+| AI 总结、追问与翻译 | DeepSeek，`https://api.deepseek.com/v1`；也可选其他 OpenAI 兼容服务商或中转站 | `provider`、`api_base`、`model`、`api_key` |
+| 云端字幕转写 | 火山引擎豆包，资源 ID 默认 `volc.seedasr.auc` | `asr_doubao_key`、`asr_doubao_resource_id` |
+| 画面语义 | 千问 DashScope，`https://dashscope.aliyuncs.com/compatible-mode/v1`；可切换中转站 | `vision_api_base`、`vision_model`、`vision_api_key` |
+| 联网检索 | DeepSeek 官方搜索 API | `search_provider`、`search_api_key` |
+
+画面语义的模型下拉支持「获取模型列表」。软件按模型 ID 中的 `vl` / `vision` / `omni` / `gpt-4o` / `gemini` / `claude` 等标记筛选视觉模型；千问或中转站下优先自动选中 `qwen-vl-plus`，其次 `qwen-vl-max`、`qwen3-omni-flash`。不匹配这些标记的模型仍可选择，但会明确提示「该模型可能不支持视觉理解」，保存或测试连接时同样会给出提醒。
+
+每组配置右侧的「教程」按钮用系统默认浏览器打开本地教程页 [docs/tutorials/cloud.html](docs/tutorials/cloud.html) 的对应章节（`#deepseek`、`#doubao`、`#qwen`、`#search`、`#extension`）。教程页是纯静态 HTML，不加载脚本或统计代码。密钥只保存在本机，界面与日志不会回显明文。
 
 ### 停止服务
 
@@ -197,6 +212,15 @@ py -3.12 -m venv .venv
 - **YouTube**：使用 yt-dlp。
 
 未安装、未登录、版本不兼容或调用失败时，都可以继续手动粘贴视频链接导入，转写与总结管线不受影响。
+
+### 国内网络镜像与回退顺序
+
+模型与 GitHub 资产下载默认走国内可访问的镜像；所有镜像只改变下载路由，不改变完整性校验：
+
+- **Hugging Face 模型 / 快照**：说话人分离 ONNX 模型与 faster-whisper 本地转写快照默认使用 `https://hf-mirror.com`。设置环境变量 `HF_ENDPOINT` 可覆盖，例如企业内网镜像；空值或未设置时回到默认镜像。文件地址按 `huggingface.co` → `HF_ENDPOINT` 重写，SHA256 校验仍然强制。
+- **B站 bit 包**：GitHub Release 直连失败后回退到 `https://mirror.ghproxy.com/https://github.com/...`。下载顺序固定为 direct → ghproxy；校验和来源也按同样顺序回退，最终仍必须通过 SHA256 校验，校验和缺失或不匹配一律失败关闭。
+- **抖音官方 CLI**：使用抖音 CDN（`lf-aihub.douyinpic.com`）直连，不经过 ghproxy；校验和规则与 bit 相同。
+- **失败关闭**：镜像返回错误、空文件或错误内容都不会被当作成功；旧受控副本保持可用。
 
 ### 平台账号与外部 CLI 更新
 
@@ -475,6 +499,7 @@ dist\AIVideoStudio\AIVideoStudio.exe --self-check --self-check-out dist\selfchec
 | [skill/aivideo-studio/references/commands.md](skill/aivideo-studio/references/commands.md) | 完整命令树、参数与示例 |
 | [skill/aivideo-studio/references/api.md](skill/aivideo-studio/references/api.md) | 主要 HTTP 路由、SSE 与 NDJSON |
 | [skill/aivideo-studio/references/external-clis.md](skill/aivideo-studio/references/external-clis.md) | 外部 CLI 的安装、登录、切换、更新与边界 |
+| [docs/tutorials/cloud.html](docs/tutorials/cloud.html) | 本机静态教程：DeepSeek / 豆包 / 千问视觉 / 搜索 API / 浏览器插件 |
 | [extension/PRIVACY_POLICY.md](extension/PRIVACY_POLICY.md) | 浏览器插件隐私政策 |
 | [LICENSE](LICENSE) | GNU GPL v3 全文 |
 

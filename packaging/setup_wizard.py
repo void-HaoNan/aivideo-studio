@@ -18,12 +18,16 @@
    POST /api/models/local/download + progress 轮询 + cancel（约 1.6 GB，
    也可跳过、首次转写时自动下载）；说话人模型走
    POST /api/models/diarization/download + progress 轮询 + cancel；
-   浏览器插件把随包 extension/ 复制到 %LOCALAPPDATA%\\AIVideoStudio\\extension
-   并打开 Edge（回退 Chrome）扩展页；另有两行外部 CLI（douyin-open-cli / bit）
-   只读版本检查与官方链接引导，不代装、不代登录；全部可跳过。
-3. 处理偏好：引擎、自动总结、说话人分离、OCR 四项暂存在控制器，完成时统一
-   PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
-4. 云服务：只读四个 *_set 状态，可跳过。
+   浏览器插件把随包 extension/ 复制到 %LOCALAPPDATA%\\AIVideoStudio\\extension，
+   再用独立配置目录尝试 ``msedge --load-extension=...``（回退 Chrome）自动加载，
+   同时打开扩展页与 docs/tutorials/cloud.html#extension 教程兜底；另有两行外部
+   CLI（douyin-open-cli / bit）只读版本检查与官方链接引导，不代装、不代登录；
+   全部可跳过。
+3. 处理偏好：引擎、自动总结、说话人分离、OCR、画面语义五项暂存在控制器，
+   完成时统一 PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
+4. 云服务：四组可写配置（AI 总结 DeepSeek、豆包云端转写、千问画面语义、
+   DeepSeek 官方搜索），密钥只写不读；画面语义支持中转站 base_url、模型下拉、
+   获取模型列表与视觉模型启发式提醒；每组教程按钮打开本地教程对应锚点。
 5. 完成：摘要 + 先 PUT 设置（若有改动）再 POST setup-wizard，两者成功才算完成。
 
 字形：预览阶段发现 U+2713（对勾）在 Microsoft YaHei 中缺字形，会渲染成方框，
@@ -42,6 +46,10 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+import webbrowser
+from pathlib import Path
+import webbrowser
+from pathlib import Path
 
 LOGGER = logging.getLogger("aivideo.setup_wizard")
 
@@ -61,6 +69,7 @@ DIARIZATION_CANCEL_PATH = "/api/models/diarization/cancel"
 LOCAL_MODEL_DOWNLOAD_PATH = "/api/models/local/download"
 LOCAL_MODEL_PROGRESS_PATH = "/api/models/local/progress"
 LOCAL_MODEL_CANCEL_PATH = "/api/models/local/cancel"
+MODELS_PATH = "/api/settings/models"
 CLI_UPDATES_PATH = "/api/system/cli-updates"
 DOUYIN_INSTALL_PATH = "/api/douyin/official/install"
 DOUYIN_INSTALL_PROGRESS_PATH = "/api/douyin/official/install/progress"
@@ -166,14 +175,153 @@ CLOUD_TITLES = {
     "search_api_key_set": "官方搜索 API",
 }
 
+# 云服务页四组可写配置：AI 总结（DeepSeek 等）、豆包云端转写、千问画面语义、
+# DeepSeek 官方搜索。密钥输入框只写不读，保存时不打印任何明文。
+CLOUD_GROUPS = ("summary", "asr", "vision", "search")
+CLOUD_GROUP_TITLES = {
+    "summary": "AI 总结 · DeepSeek（默认）",
+    "asr": "云端转写 · 豆包",
+    "vision": "画面语义 · 千问视觉模型",
+    "search": "搜索 · DeepSeek 官方 API",
+}
+CLOUD_KEY_SETTINGS = {
+    "summary": "api_key",
+    "asr": "asr_doubao_key",
+    "vision": "vision_api_key",
+    "search": "search_api_key",
+}
+CLOUD_TUTORIAL_ANCHORS = {
+    "summary": "deepseek",
+    "asr": "doubao",
+    "vision": "qwen",
+    "search": "search",
+    "extension": "extension",
+}
+CLOUD_DEFAULT_SUMMARY_PROVIDER = "deepseek"
+CLOUD_DEFAULT_VISION_BASE = (
+    "https://dashscope.aliyuncs.com/compatible-mode/v1")
+CLOUD_DEFAULT_VISION_MODEL = "qwen-vl-plus"
+VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
+CLOUD_SUMMARY_PROVIDERS = (
+    {"key": "deepseek", "label": "DeepSeek（默认）",
+     "api_base": "https://api.deepseek.com/v1",
+     "model": "deepseek-v4-pro"},
+    {"key": "kimi", "label": "Kimi（Moonshot）",
+     "api_base": "https://api.moonshot.cn/v1",
+     "model": "kimi-k3.1-pro"},
+    {"key": "zhipu", "label": "智谱 GLM",
+     "api_base": "https://open.bigmodel.cn/api/paas/v4",
+     "model": "glm-4.6"},
+    {"key": "bailian", "label": "阿里云百炼（千问）",
+     "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+     "model": "qwen3-max"},
+    {"key": "siliconflow", "label": "硅基流动",
+     "api_base": "https://api.siliconflow.cn/v1",
+     "model": "deepseek-ai/DeepSeek-V3"},
+    {"key": "minimax", "label": "MiniMax",
+     "api_base": "https://api.minimax.chat/v1",
+     "model": "MiniMax-M2"},
+    {"key": "volcengine", "label": "火山方舟",
+     "api_base": "https://ark.cn-beijing.volces.com/api/v3",
+     "model": "doubao-seed-1-6"},
+    {"key": "qianfan", "label": "百度千帆",
+     "api_base": "https://qianfan.baidubce.com/v2",
+     "model": "ernie-4.5-8k-preview"},
+    {"key": "stepfun", "label": "阶跃星辰",
+     "api_base": "https://api.stepfun.com/v1",
+     "model": "step-2-16k"},
+    {"key": "spark", "label": "讯飞星火",
+     "api_base": "https://spark-api-open.xf-yun.com/v1",
+     "model": "generalv3.5"},
+    {"key": "custom", "label": "自定义中转站", "api_base": "", "model": ""},
+)
+CLOUD_VISION_PROVIDERS = (
+    {"key": "qwen", "label": "千问（DashScope 兼容）",
+     "api_base": CLOUD_DEFAULT_VISION_BASE,
+     "model": CLOUD_DEFAULT_VISION_MODEL},
+    {"key": "relay", "label": "中转站（自定义 base_url）",
+     "api_base": "", "model": ""},
+)
+
+
+def vision_model_supported(model_id):
+    """与 app/vision_understanding.py 同口径的视觉模型启发式。"""
+    text = str(model_id or "").strip().lower()
+    if not text:
+        return False
+    if "gpt-4o" in text or "internvl" in text:
+        return True
+    tokens = {token for token in text.replace("_", "-").split("-") if token}
+    if tokens & {"vl", "vision", "omni", "gemini", "claude"}:
+        return True
+    return any(token.endswith("v") and token[:-1].isdigit()
+               for token in tokens)
+
+
+def vision_model_warning(model_id):
+    if vision_model_supported(model_id):
+        return ""
+    return ("该模型可能不支持视觉理解，请确认它支持图片输入；仍可保存并稍后更换")
+
+
+def pick_vision_model(models):
+    """优先 qwen-vl-plus → qwen-vl-max → qwen3-omni-flash，再首个视觉模型。"""
+    ordered = []
+    for value in models or []:
+        model = str(value or "").strip()
+        if model and model not in ordered:
+            ordered.append(model)
+    if not ordered:
+        return ""
+    by_lower = {model.lower(): model for model in ordered}
+    for preferred in VISION_MODEL_PRIORITY:
+        if preferred in by_lower:
+            return by_lower[preferred]
+    for model in ordered:
+        if vision_model_supported(model):
+            return model
+    return ordered[0]
+
+
+def tutorial_path():
+    """教程页路径：冻结态从 ``_MEIPASS/docs`` 读取，源码态从仓库根读取。"""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            return os.path.join(os.path.abspath(meipass), "docs", "tutorials",
+                                "cloud.html")
+    return os.path.join(_REPO_ROOT, "docs", "tutorials", "cloud.html")
+
+
+def tutorial_url(anchor):
+    anchor = CLOUD_TUTORIAL_ANCHORS.get(anchor, str(anchor or "deepseek"))
+    return Path(tutorial_path()).as_uri() + "#" + anchor
+
+
+def open_tutorial(anchor="deepseek"):
+    """用系统浏览器打开本地教程页对应章节；返回 ``(opened, url, error)``。"""
+    path = tutorial_path()
+    if not os.path.isfile(path):
+        return False, "", "未找到教程页：%s" % path
+    url = tutorial_url(anchor)
+    try:
+        opened = webbrowser.open(url)
+    except Exception as exc:
+        return False, url, "打开系统浏览器失败：%s" % exc
+    if not opened:
+        return False, url, "未能打开系统浏览器，请手动打开 %s" % url
+    return True, url, ""
+
+
 # 向导可写的四项偏好；asr_enabled 不在界面暴露，只在组合非法时兜底打开。
 PREFERENCE_KEYS = ("asr_backend", "auto_summarize_enabled",
-                   "diarization_enabled", "ocr_enabled")
+                   "diarization_enabled", "ocr_enabled", "vision_enabled")
 PREFERENCE_DEFAULTS = {
     "asr_backend": "local",
     "auto_summarize_enabled": True,
     "diarization_enabled": False,
     "ocr_enabled": True,
+    "vision_enabled": False,
 }
 ASR_BACKENDS = ("local", "doubao")
 
@@ -189,10 +337,13 @@ IDLE_DOWNLOAD = {
     "total_bytes": 0, "file": "", "error": "",
 }
 
-# 浏览器插件：随包目录 → 稳定用户目录，解压后由用户在浏览器扩展页加载。
+# 浏览器插件：随包目录 → 稳定用户目录，复制后用独立配置目录尝试自动加载。
 EXTENSION_DIRNAME = "extension"
 EXTENSION_MANIFEST = "manifest.json"
 EXTENSION_APP_DIR = "AIVideoStudio"
+EXTENSION_PROFILE_DIRNAME = "browser_profile"
+EXTENSION_TUTORIAL_ANCHOR = "extension"
+DOUYIN_HOME_URL = "https://www.douyin.com/"
 EDGE_EXTENSIONS_URL = "edge://extensions"
 CHROME_EXTENSIONS_URL = "chrome://extensions"
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -247,6 +398,71 @@ def open_extensions_page():
             continue
         return True, browser, ""
     return False, "", errors[-1] if errors else "未找到 Edge 或 Chrome"
+
+
+def _popen_flags():
+    if sys.platform == "win32":
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return 0
+
+
+def launch_browser_with_extension(extension_dir, profile_dir,
+                                  browsers=None, popen=None):
+    """用独立用户目录启动 Edge/Chrome 并带 ``--load-extension`` 尝试自动加载。
+
+    浏览器安全策略不会向调用方回报扩展是否真正启用，因此 ``confirmed`` 恒为
+    False：调用方只能展示“已尝试、无法确认”，不能宣称已开启开发者模式。
+    返回 ``{attempted, browser, command, profile, confirmed, error}``。
+    """
+    extension_dir = os.path.abspath(extension_dir)
+    profile_dir = os.path.abspath(profile_dir)
+    result = {
+        "attempted": False, "browser": "", "command": [], "profile": profile_dir,
+        "confirmed": False, "error": "",
+    }
+    try:
+        os.makedirs(profile_dir, exist_ok=True)
+    except OSError as exc:
+        result["error"] = "创建浏览器配置目录失败：%s" % exc
+        return result
+
+    errors = []
+    for browser, executable, _url in (browsers
+                                      if browsers is not None
+                                      else _browser_candidates()):
+        command = [
+            executable,
+            "--user-data-dir=%s" % profile_dir,
+            "--load-extension=%s" % extension_dir,
+            DOUYIN_HOME_URL,
+        ]
+        try:
+            (popen or subprocess.Popen)(
+                command, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, creationflags=_popen_flags())
+        except OSError as exc:
+            errors.append("%s: %s" % (browser, exc))
+            continue
+        result.update(attempted=True, browser=browser, command=command)
+        return result
+    result["error"] = errors[-1] if errors else "未找到 Edge 或 Chrome"
+    return result
+
+
+def extension_tutorial_path():
+    """教程页路径（与云服务教程共用 docs/tutorials/cloud.html）。"""
+    return tutorial_path()
+
+
+def extension_tutorial_url(anchor=EXTENSION_TUTORIAL_ANCHOR):
+    """教程页的 file:// 地址 + 浏览器插件章节锚点。"""
+    return tutorial_url(anchor)
+
+
+def open_extension_tutorial(url=None):
+    """用系统默认浏览器打开插件教程章节；返回 ``(opened, error)``。"""
+    opened, _url, error = open_tutorial(EXTENSION_TUTORIAL_ANCHOR)
+    return bool(opened), str(error or "")
 
 
 def wizard_available():
@@ -359,12 +575,15 @@ class WizardController:
     """
 
     def __init__(self, base_url, token=None, http=None, timeout=HTTP_TIMEOUT,
-                 opener=None, extension_dir=None):
+                 opener=None, extension_dir=None, launcher=None,
+                 tutorial_opener=None):
         self.base_url = (base_url or "").strip().rstrip("/")
         self.token = (token or "").strip() or None
         self.timeout = float(timeout)
         self._http = http or http_json
         self._opener = opener
+        self._launcher = launcher
+        self._tutorial_opener = tutorial_opener
         self._extension_dir = (os.path.abspath(extension_dir)
                                if extension_dir else None)
         self.extension_install = {}
@@ -395,6 +614,11 @@ class WizardController:
         self.settings_error = ""
         self.theme = "light"
         self.preferences = {}
+        self.cloud_drafts = {}
+        self.cloud_models = {group: [] for group in CLOUD_GROUPS}
+        self.cloud_errors = {group: "" for group in CLOUD_GROUPS}
+        self.cloud_touched = set()
+        self._reset_cloud_drafts()
         self.last_error = ""
 
     # -------------------------------------------------------------- HTTP 底座
@@ -442,6 +666,23 @@ class WizardController:
 
     def skip_cloud(self):
         self.cloud_skipped = True
+        self.cloud_touched.clear()
+
+    def tutorial_url(self, anchor):
+        return tutorial_url(anchor)
+
+    def open_tutorial(self, anchor):
+        """打开云服务教程的对应章节；返回 ``(opened, url, error)``。"""
+        opener = self._tutorial_opener
+        if opener is not None:
+            try:
+                result = opener(anchor)
+                if isinstance(result, tuple) and len(result) == 2:
+                    opened, error = result
+                    return bool(opened), tutorial_url(anchor), str(error or "")
+            except Exception as exc:
+                return False, tutorial_url(anchor), "打开教程页失败：%s" % exc
+        return open_tutorial(anchor)
 
     # -------------------------------------------------------------- 浏览器插件
     def extension_source_dir(self):
@@ -462,6 +703,14 @@ class WizardController:
             base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
         return os.path.abspath(os.path.join(base, EXTENSION_APP_DIR,
                                             EXTENSION_DIRNAME))
+
+    def extension_profile_dir(self):
+        """自动加载插件用的独立浏览器配置目录（不污染日常浏览数据）。"""
+        base = os.environ.get("LOCALAPPDATA", "").strip()
+        if not base:
+            base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.abspath(os.path.join(
+            base, EXTENSION_APP_DIR, EXTENSION_PROFILE_DIRNAME))
 
     def extension_installed(self):
         return os.path.isfile(os.path.join(self.extension_target_dir(),
@@ -485,16 +734,22 @@ class WizardController:
         return self._manifest_version(directory)
 
     def install_extension(self, target_dir=None):
-        """复制随包插件到用户目录并打开扩展页；已存在时覆盖更新。
+        """复制随包插件到用户目录，尝试自动加载并打开扩展页/教程。
 
-        返回 ``{installed, path, error, opened, browser, open_error}``。复制失败
-        不打开浏览器；浏览器打不开不影响复制结果，只把提示降级为手动打开。
+        返回 ``{installed, path, error, opened, browser, open_error, auto,
+        tutorial}``。复制失败不打开浏览器；自动加载只是尽力而为，浏览器不会
+        回报扩展是否真正启用（``auto.confirmed`` 恒为 False），因此同时给出
+        手动步骤与 ``docs/tutorials/cloud.html#extension`` 教程兜底。
         """
         target = os.path.abspath(target_dir or self.extension_target_dir())
         source = self.extension_source_dir()
+        empty_auto = {"attempted": False, "browser": "", "command": [],
+                      "profile": "", "confirmed": False, "error": ""}
         result = {
             "installed": False, "path": target, "error": "",
             "opened": False, "browser": "", "open_error": "",
+            "auto": dict(empty_auto),
+            "tutorial": {"opened": False, "url": "", "error": ""},
         }
         if not os.path.isfile(os.path.join(source, EXTENSION_MANIFEST)):
             result["error"] = "未找到随包浏览器插件：%s" % source
@@ -514,6 +769,19 @@ class WizardController:
         result["installed"] = True
         # 显式目标安装后，后续状态检测/指引都以该目录为准。
         self._extension_dir = target
+
+        try:
+            launcher = self._launcher or launch_browser_with_extension
+            auto = launcher(target, self.extension_profile_dir())
+        except Exception as exc:
+            LOGGER.debug("自动加载浏览器插件失败", exc_info=True)
+            auto = dict(empty_auto, error="自动加载失败：%s" % exc)
+        if not isinstance(auto, dict):
+            auto = dict(empty_auto, error="自动加载返回了未知结果")
+        auto = dict(empty_auto, **auto)
+        auto["confirmed"] = False
+        result["auto"] = dict(auto)
+
         try:
             opener = self._opener or open_extensions_page
             opened, browser, open_error = opener()
@@ -522,6 +790,20 @@ class WizardController:
             opened, browser, open_error = False, "", "打开扩展页失败：%s" % exc
         result.update(opened=bool(opened), browser=str(browser or ""),
                       open_error=str(open_error or ""))
+
+        # 浏览器无法回报扩展是否真正加载：始终打开教程页作为可执行的兜底。
+        url = extension_tutorial_url()
+        tutorial = {"opened": False, "url": url, "error": ""}
+        try:
+            tutorial_opener = self._tutorial_opener or open_extension_tutorial
+            opened_tutorial, tutorial_error = tutorial_opener(url)
+        except Exception as exc:
+            LOGGER.debug("打开插件教程页失败", exc_info=True)
+            opened_tutorial, tutorial_error = False, "打开教程页失败：%s" % exc
+        tutorial.update(opened=bool(opened_tutorial),
+                        error=str(tutorial_error or ""))
+        result["tutorial"] = tutorial
+
         self.extension_install = dict(result)
         return result
 
@@ -529,14 +811,30 @@ class WizardController:
         state = self.extension_install
         opened = bool(state.get("opened"))
         browser = str(state.get("browser") or "")
-        if opened:
+        auto = _row(state.get("auto"))
+        tutorial = _row(state.get("tutorial"))
+        if auto.get("attempted") and auto.get("browser"):
+            name = {"edge": "Edge", "chrome": "Chrome"}.get(
+                str(auto.get("browser")), "浏览器")
+            text = ("已用 %s 的独立配置目录尝试自动加载插件；受浏览器安全策略"
+                    "限制无法确认是否真正启用，请到扩展页核对。" % name)
+        elif opened:
             name = {"edge": "Edge", "chrome": "Chrome"}.get(browser, "浏览器")
-            return ("已在浏览器打开扩展页（%s）：启用开发者模式 → 加载解压缩的"
+            text = ("已在浏览器打开扩展页（%s）：启用开发者模式 → 加载解压缩的"
                     "扩展 → 选择上方「已复制到」的目录；随后在本软件"
                     "「设置 → 赞助与插件」生成配对码完成配对。" % name)
-        return ("未能自动打开扩展页：请手动打开 edge://extensions 或 "
-                "chrome://extensions，再启用开发者模式 → 加载解压缩的扩展 → "
-                "选择上方目录，最后生成配对码。")
+        else:
+            text = ("未能自动打开扩展页：请手动打开 edge://extensions 或 "
+                    "chrome://extensions，再启用开发者模式 → 加载解压缩的扩展 → "
+                    "选择上方目录，最后在「设置 → 赞助与插件」生成配对码。")
+        if auto.get("attempted"):
+            text += (" 手动核对：打开扩展页 → 启用开发者模式 → 加载解压缩的扩展"
+                     " → 选择上方目录 → 生成配对码。")
+        if tutorial.get("opened"):
+            text += " 已打开图文教程的浏览器插件章节。"
+        elif tutorial.get("error"):
+            text += " 教程页未打开，可稍后重新安装再试或按上述手动步骤操作。"
+        return text
 
     def extension_status(self):
         """完成页摘要状态：installed / skipped / missing。"""
@@ -963,7 +1261,8 @@ class WizardController:
             text = "√ GPU" + ((" " + name) if name else "")
             state = "ok"
         else:
-            text = "× GPU 未启用"
+            reason = str(gpu.get("fallback_reason") or "").strip()
+            text = "× GPU 未启用" + (("：" + reason) if reason else "")
             state = "warn"
         parts.append(text)
         detail_rows.append({"label": "GPU", "text": text, "state": state})
@@ -980,10 +1279,10 @@ class WizardController:
         item = {
             "key": "extension", "title": "浏览器插件（Edge/Chrome）",
             "badge": "未安装", "badge_kind": "warn",
-            "detail": "随安装包提供；复制到本机后在 Edge/Chrome 扩展页加载。",
+            "detail": "随安装包提供；复制到本机后会尝试用独立浏览器配置自动加载。",
             "action": "安装", "action_id": "install", "action_kind": "primary",
             "action_enabled": True,
-            "action_tip": "复制扩展并打开 Edge/Chrome 扩展页",
+            "action_tip": "复制扩展，尝试用 Edge/Chrome 自动加载并打开扩展页",
             "progress": None, "progress_detail": "",
         }
         if installed:
@@ -991,12 +1290,16 @@ class WizardController:
             version = self.extension_version()
             if version:
                 detail += " · v%s" % version
+            auto = _row(self.extension_install.get("auto"))
+            if auto.get("attempted"):
+                detail += " · 已尝试自动加载（无法确认）"
             item.update(badge="已安装", badge_kind="ok", detail=detail,
                         action="重新安装", action_kind="ghost",
-                        action_tip="重新复制扩展并打开浏览器扩展页")
+                        action_tip="重新复制扩展，尝试自动加载并打开扩展页")
         elif error:
             item.update(badge="安装失败", badge_kind="err", detail=error,
-                        action="重试", action_tip="重新复制扩展并打开浏览器扩展页")
+                        action="重试",
+                        action_tip="重新复制扩展，尝试自动加载并打开扩展页")
         return item
 
     @staticmethod
@@ -1286,6 +1589,7 @@ class WizardController:
         self.settings_error = ""
         theme = str(self.settings.get("ui_theme") or "").strip().lower()
         self.theme = "dark" if theme == "dark" else "light"
+        self._reset_cloud_drafts()
         return True
 
     # -------------------------------------------------------------- 处理偏好
@@ -1336,7 +1640,8 @@ class WizardController:
                                  self._setting("asr_enabled", True)))
         ocr_on = bool(values.get("ocr_enabled",
                                  self._setting("ocr_enabled", True)))
-        vision_on = bool(self._setting("vision_enabled", False))
+        vision_on = bool(values.get(
+            "vision_enabled", self._setting("vision_enabled", False)))
         diar_on = bool(values.get("diarization_enabled",
                                   self._setting("diarization_enabled", False)))
         if diar_on and not asr_on:
@@ -1358,15 +1663,265 @@ class WizardController:
              "value": "开" if self.preference_value("diarization_enabled") else "关"},
             {"label": "画面文字识别",
              "value": "开" if self.preference_value("ocr_enabled") else "关"},
+            {"label": "画面语义",
+             "value": "开（视觉模型可能计费）"
+                      if self.preference_value("vision_enabled") else "关"},
         ]
+
+    # -------------------------------------------------------------- 云服务配置
+    @staticmethod
+    def _provider_meta(providers, key):
+        for item in providers:
+            if item["key"] == key:
+                return dict(item)
+        return {"key": key, "label": key, "api_base": "", "model": ""}
+
+    def _summary_provider_options(self):
+        options = [dict(item) for item in CLOUD_SUMMARY_PROVIDERS]
+        current = self.cloud_drafts.get("summary", {}).get("provider") or ""
+        if current and current not in {item["key"] for item in options}:
+            options.append({"key": current, "label": "当前：%s" % current,
+                            "api_base": "", "model": ""})
+        return options
+
+    def _vision_provider_options(self):
+        return [dict(item) for item in CLOUD_VISION_PROVIDERS]
+
+    def cloud_provider_options(self, group):
+        if group == "summary":
+            return self._summary_provider_options()
+        if group == "vision":
+            return self._vision_provider_options()
+        return []
+
+    def _reset_cloud_drafts(self):
+        settings = self.settings if isinstance(self.settings, dict) else {}
+        summary_provider = str(settings.get("provider")
+                               or CLOUD_DEFAULT_SUMMARY_PROVIDER).strip().lower()
+        summary_meta = self._provider_meta(CLOUD_SUMMARY_PROVIDERS,
+                                           summary_provider)
+        summary_base = str(settings.get("api_base")
+                           or summary_meta.get("api_base") or "").strip()
+        summary_model = str(settings.get("model")
+                            or summary_meta.get("model") or "").strip()
+
+        vision_base = str(settings.get("vision_api_base")
+                          or CLOUD_DEFAULT_VISION_BASE).strip()
+        vision_provider = ("qwen" if "dashscope.aliyuncs.com" in vision_base
+                           else "relay")
+        vision_model = str(settings.get("vision_model")
+                           or CLOUD_DEFAULT_VISION_MODEL).strip()
+
+        self.cloud_drafts = {
+            "summary": {
+                "provider": summary_provider,
+                "api_base": summary_base,
+                "model": summary_model,
+                "api_key": "",
+            },
+            "asr": {
+                "api_key": "",
+                "resource_id": str(settings.get("asr_doubao_resource_id")
+                                   or "volc.seedasr.auc"),
+            },
+            "vision": {
+                "provider": vision_provider,
+                "api_base": vision_base,
+                "model": vision_model,
+                "api_key": "",
+            },
+            "search": {
+                "provider": "deepseek",
+                "api_key": "",
+            },
+        }
+        self.cloud_models = {group: [] for group in CLOUD_GROUPS}
+        self.cloud_errors = {group: "" for group in CLOUD_GROUPS}
+        self.cloud_touched.clear()
+
+    def cloud_draft(self, group):
+        if group not in CLOUD_GROUPS:
+            raise ValueError("不支持的云服务分组：%s" % group)
+        return dict(self.cloud_drafts.get(group) or {})
+
+    @staticmethod
+    def cloud_model_supports_vision(model):
+        return vision_model_supported(model)
+
+    def cloud_model_options(self, group):
+        return list(self.cloud_models.get(group) or [])
+
+    def cloud_model_error(self, group):
+        return str(self.cloud_errors.get(group) or "")
+
+    def cloud_warning(self, group):
+        if group != "vision":
+            return ""
+        return vision_model_warning(self.cloud_draft("vision").get("model"))
+
+    def _redact_cloud_error(self, text):
+        value = str(text or "")
+        for draft in self.cloud_drafts.values():
+            key = str(draft.get("api_key") or "")
+            if key:
+                value = value.replace(key, "***")
+        return value
+
+    def set_cloud_key(self, group, key):
+        if group not in CLOUD_GROUPS:
+            raise ValueError("不支持的云服务分组：%s" % group)
+        key = str(key or "").strip()
+        if not key or "***" in key:
+            return False
+        self.cloud_drafts[group]["api_key"] = key
+        self.cloud_touched.add(group)
+        return True
+
+    def set_cloud_field(self, group, field, value):
+        if group not in CLOUD_GROUPS:
+            raise ValueError("不支持的云服务分组：%s" % group)
+        if group == "asr" and field == "resource_id":
+            self.cloud_drafts[group]["resource_id"] = str(value or "").strip()
+            self.cloud_touched.add(group)
+            return self.cloud_drafts[group]["resource_id"]
+        if group not in ("summary", "vision") or field not in (
+                "provider", "api_base", "model"):
+            raise ValueError("不支持的云服务字段：%s.%s" % (group, field))
+        text = str(value or "").strip()
+        draft = self.cloud_drafts[group]
+        if field == "provider":
+            options = (CLOUD_SUMMARY_PROVIDERS if group == "summary"
+                       else CLOUD_VISION_PROVIDERS)
+            meta = self._provider_meta(options, text)
+            draft["provider"] = text
+            if meta.get("api_base"):
+                draft["api_base"] = meta["api_base"]
+            elif group == "vision":
+                draft["api_base"] = ""
+            if meta.get("model"):
+                draft["model"] = meta["model"]
+        else:
+            draft[field] = text
+        self.cloud_touched.add(group)
+        if group == "vision":
+            self.cloud_errors[group] = ""
+        return draft.get(field, "")
+
+    def select_cloud_model(self, group, model):
+        if group not in ("summary", "vision"):
+            raise ValueError("该服务不支持模型选择：%s" % group)
+        model = str(model or "").strip()
+        self.cloud_drafts[group]["model"] = model
+        self.cloud_touched.add(group)
+        return model
+
+    def apply_cloud_models(self, group, models):
+        if group not in ("summary", "vision"):
+            return ""
+        cleaned = []
+        for item in models or []:
+            value = item.get("id") if isinstance(item, dict) else item
+            text = str(value or "").strip()
+            if text and text not in cleaned:
+                cleaned.append(text)
+        self.cloud_models[group] = cleaned
+        if not cleaned:
+            return ""
+        if group == "vision":
+            selected = pick_vision_model(cleaned)
+        else:
+            current = self.cloud_drafts[group].get("model")
+            selected = current if current in cleaned else cleaned[0]
+        self.cloud_drafts[group]["model"] = selected
+        self.cloud_touched.add(group)
+        return selected
+
+    def fetch_cloud_models(self, group):
+        """获取模型列表；视觉组提交 vision_* 草稿并自动选中视觉模型。"""
+        if group not in ("summary", "vision"):
+            self.cloud_errors[group] = "该服务不支持获取模型列表"
+            return False
+        draft = self.cloud_drafts[group]
+        if group == "vision":
+            values = {"vision_api_base": draft.get("api_base", "")}
+            key = str(draft.get("api_key") or "")
+            if key:
+                values["vision_api_key"] = key
+        else:
+            values = {"api_base": draft.get("api_base", "")}
+            key = str(draft.get("api_key") or "")
+            if key:
+                values["api_key"] = key
+        result = self._request("POST", MODELS_PATH, {"values": values})
+        self.cloud_errors[group] = ""
+        if not result.ok:
+            self.cloud_errors[group] = self._redact_cloud_error(
+                _status_error(result, "获取模型列表失败"))
+            return False
+        data = result.data if isinstance(result.data, dict) else {}
+        if data.get("ok") is False:
+            self.cloud_errors[group] = self._redact_cloud_error(
+                data.get("error") or "获取模型列表失败")
+            return False
+        models = data.get("models")
+        if not isinstance(models, list):
+            self.cloud_errors[group] = "模型列表返回格式异常"
+            return False
+        if not models:
+            self.cloud_errors[group] = "模型列表为空，请检查 API 地址与密钥"
+            return False
+        self.apply_cloud_models(group, models)
+        return True
+
+    def cloud_payload(self):
+        """只写用户实际改过/填过密钥的分组；密钥为空时不覆盖已保存值。"""
+        values = {}
+        summary = self.cloud_drafts.get("summary") or {}
+        if "summary" in self.cloud_touched:
+            values["provider"] = summary.get("provider") or \
+                CLOUD_DEFAULT_SUMMARY_PROVIDER
+            if summary.get("api_base"):
+                values["api_base"] = summary["api_base"]
+            if summary.get("model"):
+                values["model"] = summary["model"]
+            if summary.get("api_key"):
+                values["api_key"] = summary["api_key"]
+        asr = self.cloud_drafts.get("asr") or {}
+        if "asr" in self.cloud_touched:
+            if asr.get("api_key"):
+                values["asr_doubao_key"] = asr["api_key"]
+            if asr.get("resource_id"):
+                values["asr_doubao_resource_id"] = asr["resource_id"]
+        vision = self.cloud_drafts.get("vision") or {}
+        if "vision" in self.cloud_touched:
+            if vision.get("api_base"):
+                values["vision_api_base"] = vision["api_base"]
+            if vision.get("model"):
+                values["vision_model"] = vision["model"]
+            if vision.get("api_key"):
+                values["vision_api_key"] = vision["api_key"]
+        search = self.cloud_drafts.get("search") or {}
+        if "search" in self.cloud_touched:
+            values["search_provider"] = "deepseek"
+            if search.get("api_key"):
+                values["search_api_key"] = search["api_key"]
+        return values
 
     # -------------------------------------------------------------- 云端状态
     def cloud_items(self):
         items = []
         for key, label in CLOUD_ROWS:
-            configured = (bool(self.settings.get(key))
-                          if self.settings_loaded and not self.settings_error
-                          else None)
+            group = {
+                "api_key_set": "summary",
+                "asr_doubao_key_set": "asr",
+                "vision_api_key_set": "vision",
+                "search_api_key_set": "search",
+            }[key]
+            if self.settings_loaded and not self.settings_error:
+                configured = (bool(self.settings.get(key))
+                              or bool(self.cloud_drafts.get(group, {}).get("api_key")))
+            else:
+                configured = None
             items.append({
                 "key": key, "label": label,
                 "title": CLOUD_TITLES.get(key, label),
@@ -1405,6 +1960,7 @@ class WizardController:
     def complete(self):
         self.last_error = ""
         payload = self.preference_payload()
+        payload.update(self.cloud_payload())
         if payload:
             result = self._request("PUT", SETTINGS_PATH, {"values": payload})
             data = result.data if isinstance(result.data, dict) else {}
@@ -1451,6 +2007,11 @@ def _stylesheet(p):
     """全局样式：设计令牌来自 web/app.css，控件规格与预览稿一致。"""
     return """
 QDialog#setupDialog { background: %(bg)s; }
+QWidget#wizardBody { background: %(bg)s; }
+QWidget#cardBody, QWidget#wizardFooter { background: %(surface)s; }
+QStackedWidget#wizardStack, QWidget#wizardPage { background: transparent; }
+QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget > QWidget {
+    background: transparent; border: 0; }
 QLabel { color: %(text)s; background: transparent; }
 QFrame#card { background: %(surface)s; border: 1px solid %(line)s;
     border-radius: 16px; }
@@ -1480,9 +2041,49 @@ QComboBox QAbstractItemView { background: %(surface)s; color: %(text)s;
     border: 1px solid %(line)s; border-radius: 10px; padding: 4px; outline: 0;
     selection-background-color: %(accent_weak)s;
     selection-color: %(accent_ink)s; }
+QLineEdit { background: %(surface)s; color: %(text)s;
+    border: 1px solid %(line_strong)s; border-radius: 10px;
+    padding: 0 10px; selection-background-color: %(accent_weak)s;
+    selection-color: %(accent_ink)s; }
+QLineEdit:focus { border: 1px solid %(accent)s; }
 QToolTip { background: %(surface)s; color: %(text)s;
     border: 1px solid %(line)s; }
 """ % p
+
+
+def _palette(p):
+    """显式调色板：系统深色模式下也不能把向导拖回黑底。"""
+    from PySide6 import QtGui
+
+    palette = QtGui.QPalette()
+    roles = {
+        QtGui.QPalette.ColorRole.Window: p["bg"],
+        QtGui.QPalette.ColorRole.WindowText: p["text"],
+        QtGui.QPalette.ColorRole.Base: p["surface"],
+        QtGui.QPalette.ColorRole.AlternateBase: p["surface_2"],
+        QtGui.QPalette.ColorRole.Text: p["text"],
+        QtGui.QPalette.ColorRole.Button: p["surface"],
+        QtGui.QPalette.ColorRole.ButtonText: p["text"],
+        QtGui.QPalette.ColorRole.BrightText: p["err"],
+        QtGui.QPalette.ColorRole.Highlight: p["accent"],
+        QtGui.QPalette.ColorRole.HighlightedText: p["accent_fg"],
+        QtGui.QPalette.ColorRole.ToolTipBase: p["surface"],
+        QtGui.QPalette.ColorRole.ToolTipText: p["text"],
+        QtGui.QPalette.ColorRole.PlaceholderText: p["text_3"],
+        QtGui.QPalette.ColorRole.Light: p["surface"],
+        QtGui.QPalette.ColorRole.Midlight: p["line"],
+        QtGui.QPalette.ColorRole.Mid: p["line_strong"],
+        QtGui.QPalette.ColorRole.Dark: p["text_3"],
+        QtGui.QPalette.ColorRole.Shadow: p["line"],
+    }
+    for role, color in roles.items():
+        palette.setColor(role, QtGui.QColor(color))
+    for role in (QtGui.QPalette.ColorRole.WindowText,
+                 QtGui.QPalette.ColorRole.Text,
+                 QtGui.QPalette.ColorRole.ButtonText):
+        palette.setColor(QtGui.QPalette.ColorGroup.Disabled, role,
+                         QtGui.QColor(p["text_3"]))
+    return palette
 
 
 def _icon_path():
@@ -2159,6 +2760,7 @@ def _build_dialog(controller, parent=None):
             self._height_timer.timeout.connect(self._sync_content_height)
 
             self.scroll = QtWidgets.QScrollArea()
+            self.scroll.setObjectName("pageScroll")
             self.scroll.setWidgetResizable(True)
             self.scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
             self.scroll.setHorizontalScrollBarPolicy(
@@ -2259,7 +2861,9 @@ def _build_dialog(controller, parent=None):
                 result = self.dialog.controller.install_extension()
                 self.update_rows()
                 if result.get("installed"):
-                    color = (p["accent_ink"] if result.get("opened")
+                    auto = result.get("auto") or {}
+                    color = (p["accent_ink"]
+                             if result.get("opened") and auto.get("attempted")
                              else p["warn"])
                     self._set_note(
                         self.dialog.controller.extension_hint_text(), color)
@@ -2274,8 +2878,8 @@ def _build_dialog(controller, parent=None):
 
     class PreferencesPage(QtWidgets.QWidget):
         title = "处理偏好"
-        subtitle = "三项默认开关决定新任务做什么，随时可在设置页修改。"
-        hint = "自动总结会调用云端大模型；其余三项都在本机完成。"
+        subtitle = "四项默认开关决定新任务做什么，随时可在设置页修改。"
+        hint = "自动总结与画面语义会调用云端模型；其余开关在本机完成。"
 
         def __init__(self, dialog):
             super().__init__()
@@ -2323,6 +2927,11 @@ def _build_dialog(controller, parent=None):
                 card_layout, "画面文字识别（OCR）",
                 "本地 RapidOCR 模型，无需联网。", p["text_3"],
                 "ocr_enabled")
+            card_layout.addWidget(hline())
+            self.vision_switch = self._add_switch(
+                card_layout, "画面语义理解",
+                "按抽帧调用云端视觉模型，可能产生费用；需在云服务页配置千问密钥。",
+                p["warn"], "vision_enabled")
             card_layout.addWidget(hline())
 
             summary_row = QtWidgets.QWidget()
@@ -2376,6 +2985,8 @@ def _build_dialog(controller, parent=None):
             labels = ["字幕转写"]
             if controller.preference_value("ocr_enabled"):
                 labels.append("画面文字识别")
+            if controller.preference_value("vision_enabled"):
+                labels.append("画面语义")
             if controller.preference_value("diarization_enabled"):
                 labels.append("说话人分离")
             for text in labels:
@@ -2389,71 +3000,277 @@ def _build_dialog(controller, parent=None):
             self.engine_combo.blockSignals(False)
             for switch, key in ((self.summary_switch, "auto_summarize_enabled"),
                                 (self.diarization_switch, "diarization_enabled"),
-                                (self.ocr_switch, "ocr_enabled")):
+                                (self.ocr_switch, "ocr_enabled"),
+                                (self.vision_switch, "vision_enabled")):
                 switch.setOn(bool(controller.preference_value(key)), emit=False)
             self._render_chips()
 
     class CloudPage(QtWidgets.QWidget):
         title = "云服务（可选）"
         subtitle = "四项云端能力都是可选的付费能力，不配置也能完整使用本地功能。"
-        hint = "密钥只保存在本机；这里仅展示状态。"
+        hint = "密钥只保存在本机；填写后点「下一步」即保存，留空表示不修改。"
 
         def __init__(self, dialog):
             super().__init__()
             self.dialog = dialog
             self.cards = []
+            self.group_widgets = {}
             layout = QtWidgets.QVBoxLayout(self)
             layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(12)
-            self.grid = QtWidgets.QGridLayout()
-            self.grid.setHorizontalSpacing(12)
-            self.grid.setVerticalSpacing(12)
-            layout.addLayout(self.grid)
-            strip = make_label(
-                "密钥可在主界面「设置 → 模型与 API」随时配置或更换；"
-                "本向导不写入任何密钥。", 12, p["accent_ink"], wrap=True)
-            strip.setStyleSheet(
-                "color:%s;background:%s;border-radius:10px;padding:10px 12px;"
-                % (p["accent_ink"], p["accent_weak"]))
-            layout.addWidget(strip)
-            layout.addStretch(1)
+            layout.setSpacing(8)
+            self.scroll = QtWidgets.QScrollArea()
+            self.scroll.setObjectName("pageScroll")
+            self.scroll.setWidgetResizable(True)
+            inner = QtWidgets.QWidget()
+            body = QtWidgets.QVBoxLayout(inner)
+            body.setContentsMargins(0, 0, 4, 0)
+            body.setSpacing(10)
+            for group in CLOUD_GROUPS:
+                card = self._build_group(group)
+                self.cards.append(card)
+                body.addWidget(card)
+            body.addStretch(1)
+            self.scroll.setWidget(inner)
+            layout.addWidget(self.scroll, 1)
+
+            self.note_label = spaced_label(
+                "获取模型列表与测试连接都会访问对应服务商，可能产生少量费用。"
+                "教程按钮用系统浏览器打开本地图文步骤。", 11, p["text_3"])
+            layout.addWidget(self.note_label)
+
+        @staticmethod
+        def _input(placeholder, password=False):
+            edit = QtWidgets.QLineEdit()
+            edit.setFont(ui_font(12))
+            edit.setFixedHeight(34)
+            edit.setPlaceholderText(placeholder)
+            if password:
+                edit.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+            return edit
+
+        @staticmethod
+        def _model_combo():
+            combo = QtWidgets.QComboBox()
+            combo.setEditable(True)
+            combo.setFixedHeight(34)
+            combo.setFont(ui_font(12))
+            return combo
+
+        def _card_header(self, group):
+            top = QtWidgets.QHBoxLayout()
+            top.setSpacing(8)
+            top.addWidget(make_label(CLOUD_GROUP_TITLES[group], 13, p["text"],
+                                     QtGui.QFont.Weight.DemiBold), 1)
+            badge = make_badge("未配置", "muted")
+            top.addWidget(badge, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            tutorial = make_button("link", "教程", height=28)
+            top.addWidget(tutorial, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            tutorial.clicked.connect(
+                lambda _checked=False, name=group:
+                self._open_tutorial(name))
+            return top, badge, tutorial
+
+        def _add_field(self, layout, label, widget):
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(8)
+            text = make_label(label, 11, p["text_2"])
+            text.setFixedWidth(76)
+            row.addWidget(text, 0)
+            row.addWidget(widget, 1)
+            layout.addLayout(row)
+
+        def _build_group(self, group):
+            card = soft_card()
+            layout = QtWidgets.QVBoxLayout(card)
+            layout.setContentsMargins(14, 10, 14, 10)
+            layout.setSpacing(6)
+            top, badge, tutorial = self._card_header(group)
+            layout.addLayout(top)
+            widgets = {"badge": badge, "tutorial": tutorial}
+
+            key = self._input("已保存的密钥不会回显；留空表示不修改", password=True)
+            widgets["key"] = key
+            if key.text() == "":
+                key.editingFinished.connect(
+                    lambda name=group, field=key:
+                    self._key_changed(name, field))
+
+            if group == "summary":
+                provider = Select(
+                    [(item["label"], item["key"])
+                     for item in self.dialog.controller.cloud_provider_options(
+                         group)], width=260)
+                provider.currentIndexChanged.connect(
+                    lambda _index, name=group, field=provider:
+                    self._provider_changed(name, field))
+                self._add_field(layout, "服务商", provider)
+                base = self._input("https://api.deepseek.com/v1")
+                base.editingFinished.connect(
+                    lambda name=group, field=base:
+                    self._field_changed(name, "api_base", field))
+                self._add_field(layout, "API 地址", base)
+                model = self._model_combo()
+                model.currentTextChanged.connect(
+                    lambda value, name=group:
+                    self.dialog.controller.select_cloud_model(name, value))
+                self._add_field(layout, "模型", model)
+                fetch = make_button("ghost", "获取模型列表", height=30)
+                fetch.clicked.connect(
+                    lambda _checked=False, name=group:
+                    self._fetch_models(name))
+                layout.addWidget(fetch, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
+                widgets.update(provider=provider, api_base=base, model=model,
+                               fetch=fetch)
+            elif group == "asr":
+                resource = self._input("volc.seedasr.auc")
+                resource.editingFinished.connect(
+                    lambda name=group, field=resource:
+                    self._asr_resource_changed(name, field))
+                self._add_field(layout, "资源 ID", resource)
+                widgets["resource"] = resource
+            elif group == "vision":
+                provider = Select(
+                    [(item["label"], item["key"])
+                     for item in self.dialog.controller.cloud_provider_options(
+                         group)], width=260)
+                provider.currentIndexChanged.connect(
+                    lambda _index, name=group, field=provider:
+                    self._provider_changed(name, field))
+                self._add_field(layout, "服务商", provider)
+                base = self._input("https://dashscope.aliyuncs.com/compatible-mode/v1")
+                base.editingFinished.connect(
+                    lambda name=group, field=base:
+                    self._field_changed(name, "api_base", field))
+                self._add_field(layout, "API 地址", base)
+                model = self._model_combo()
+                model.currentTextChanged.connect(
+                    lambda value, name=group:
+                    self.dialog.controller.select_cloud_model(name, value))
+                self._add_field(layout, "视觉模型", model)
+                fetch = make_button("ghost", "获取模型列表", height=30)
+                fetch.clicked.connect(
+                    lambda _checked=False, name=group:
+                    self._fetch_models(name))
+                layout.addWidget(fetch, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
+                widgets.update(provider=provider, api_base=base, model=model,
+                               fetch=fetch)
+
+            self._add_field(layout, "API Key", key)
+            warning = make_label("", 11, p["warn"], wrap=True)
+            warning.setVisible(False)
+            layout.addWidget(warning)
+            widgets["warning"] = warning
+            self.group_widgets[group] = widgets
+            return card
+
+        def _provider_changed(self, group, combo):
+            controller = self.dialog.controller
+            controller.set_cloud_field(group, "provider", combo.currentData())
+            self._refresh_group(group)
+
+        def _field_changed(self, group, field, edit):
+            self.dialog.controller.set_cloud_field(group, field, edit.text())
+            self._refresh_group(group)
+
+        def _key_changed(self, group, edit):
+            if self.dialog.controller.set_cloud_key(group, edit.text()):
+                edit.clear()
+            self._refresh_group(group)
+
+        def _asr_resource_changed(self, group, edit):
+            self.dialog.controller.set_cloud_field(
+                group, "resource_id", edit.text())
+            self._refresh_group(group)
+
+        def _fetch_models(self, group):
+            controller = self.dialog.controller
+            ok = controller.fetch_cloud_models(group)
+            self._refresh_group(group)
+            if ok:
+                selected = controller.cloud_draft(group).get("model", "")
+                self.note_label.setText(
+                    "已获取模型列表并选中 %s；不匹配视觉标记的模型仍可选，但会提示确认。"
+                    % (selected or "首个模型"))
+            else:
+                self.note_label.setText(
+                    "获取模型列表失败：%s" % controller.cloud_model_error(group))
+
+        def _open_tutorial(self, group):
+            opened, url, error = self.dialog.controller.open_tutorial(group)
+            self.note_label.setText(
+                "已用系统浏览器打开教程 %s" % url if opened
+                else (error or "未能打开教程页"))
 
         def on_enter(self):
             self.render()
 
         def render(self):
-            clear_layout(self.grid)
-            self.cards = []
-            for index, item in enumerate(self.dialog.controller.cloud_items()):
-                card = self._card(item)
-                self.cards.append(card)
-                self.grid.addWidget(card, index // 2, index % 2)
+            for group in CLOUD_GROUPS:
+                self._refresh_group(group)
 
-        def _card(self, item):
-            card = soft_card()
-            card.setMinimumHeight(104)
-            layout = QtWidgets.QVBoxLayout(card)
-            layout.setContentsMargins(14, 12, 14, 12)
-            layout.setSpacing(4)
-            top = QtWidgets.QHBoxLayout()
-            top.setSpacing(8)
-            top.addWidget(make_label(item["title"], 13, p["text"],
-                                     QtGui.QFont.Weight.DemiBold), 1)
-            configured = item.get("configured")
-            kind = "muted" if configured is None else ("ok" if configured else "warn")
-            text = ("未知" if configured is None
-                    else ("已配置" if configured else "未配置"))
-            top.addWidget(make_badge(text, kind), 0,
-                          QtCore.Qt.AlignmentFlag.AlignTop)
-            layout.addLayout(top)
-            layout.addWidget(make_label(item.get("detail", ""), 11,
-                                        p["text_3"], wrap=True))
-            state_color = (p["text_3"] if configured is None
-                           else (p["ok"] if configured else p["warn"]))
-            layout.addWidget(make_label(item.get("state_text", ""), 11,
-                                        state_color, wrap=True))
-            layout.addStretch(1)
-            return card
+        def _refresh_group(self, group):
+            controller = self.dialog.controller
+            widgets = self.group_widgets.get(group) or {}
+            draft = controller.cloud_draft(group)
+
+            provider = widgets.get("provider")
+            if provider is not None:
+                provider.blockSignals(True)
+                current = draft.get("provider")
+                index = provider.findData(current)
+                if index < 0 and current:
+                    provider.addItem("当前：%s" % current, current)
+                    index = provider.findData(current)
+                provider.setCurrentIndex(index if index >= 0 else 0)
+                provider.blockSignals(False)
+
+            base = widgets.get("api_base")
+            if base is not None and not base.hasFocus():
+                base.setText(draft.get("api_base", ""))
+
+            model = widgets.get("model")
+            if model is not None and not model.hasFocus():
+                model.blockSignals(True)
+                model.clear()
+                options = controller.cloud_model_options(group)
+                current_model = draft.get("model", "")
+                if current_model and current_model not in options:
+                    options = [current_model] + options
+                model.addItems(options)
+                if current_model:
+                    model.setCurrentText(current_model)
+                model.blockSignals(False)
+
+            key = widgets.get("key")
+            if key is not None and not key.hasFocus():
+                key.clear()
+
+            resource = widgets.get("resource")
+            if resource is not None and not resource.hasFocus():
+                resource.setText(draft.get("resource_id", ""))
+
+            warning = widgets.get("warning")
+            if warning is not None:
+                text = controller.cloud_warning(group)
+                if group == "vision" and not text:
+                    text = controller.cloud_model_error(group)
+                elif group in ("summary", "vision"):
+                    text = text or controller.cloud_model_error(group)
+                warning.setText(text)
+                warning.setVisible(bool(text))
+
+            badge = widgets.get("badge")
+            if badge is not None:
+                configured = None
+                for item in controller.cloud_items():
+                    if item["key"] == CLOUD_KEY_SETTINGS[group] + "_set":
+                        configured = item["configured"]
+                        break
+                text = ("未知" if configured is None
+                        else ("已配置" if configured else "未配置"))
+                apply_badge(badge, text,
+                            "muted" if configured is None
+                            else ("ok" if configured else "warn"))
 
         def card_count(self):
             return len(self.cards)
@@ -2607,6 +3424,7 @@ def _build_dialog(controller, parent=None):
                 self.setWindowIcon(QtGui.QIcon(icon))
             self.setFixedSize(880, 620)
             self.setStyleSheet(_stylesheet(p))
+            self.setPalette(_palette(p))
             self.setFont(ui_font(12))
 
             root = QtWidgets.QVBoxLayout(self)
@@ -2616,6 +3434,7 @@ def _build_dialog(controller, parent=None):
             root.addWidget(self.top_bar)
 
             body = QtWidgets.QWidget()
+            body.setObjectName("wizardBody")
             body_row = QtWidgets.QHBoxLayout(body)
             body_row.setContentsMargins(16, 16, 16, 16)
             body_row.setSpacing(16)
@@ -2630,9 +3449,31 @@ def _build_dialog(controller, parent=None):
 
             self.pages = [WelcomePage(self), ComponentsPage(self),
                           PreferencesPage(self), CloudPage(self), FinishPage(self)]
+            self.stack.setObjectName("wizardStack")
             for page in self.pages:
+                page.setObjectName("wizardPage")
+                page.setAutoFillBackground(False)
                 self.stack.addWidget(page)
+            self._apply_palette()
             self.go_to(STEP_WELCOME)
+
+        def _apply_palette(self):
+            """把令牌调色板下发到每个子控件。
+
+            QWidget 的调色板从应用默认值解析，不会自动跟随父窗口的 setPalette；
+            系统深色模式下 QScrollArea 视口等控件仍会用黑色 Base，因此显式覆盖。
+            所有颜色仍由样式表按令牌绘制，这里只保证原生/未覆盖部分一致。
+            """
+            palette = _palette(p)
+            self.setPalette(palette)
+            for child in self.findChildren(QtWidgets.QWidget):
+                child.setPalette(palette)
+
+        def showEvent(self, event):
+            # show()/exec() 会按应用调色板重新抛光子控件，把显式调色板冲掉；
+            # 显示后再下发一次，保证系统深色模式下也不会出现黑底。
+            super().showEvent(event)
+            self._apply_palette()
 
         # ---------------------------------------------------------- 卡片骨架
         def _build_card(self):
@@ -2654,6 +3495,7 @@ def _build_dialog(controller, parent=None):
             layout.addWidget(head)
 
             body = QtWidgets.QWidget()
+            body.setObjectName("cardBody")
             body_layout = QtWidgets.QVBoxLayout(body)
             body_layout.setContentsMargins(24, 16, 24, 16)
             self.stack = QtWidgets.QStackedWidget()
@@ -2663,6 +3505,7 @@ def _build_dialog(controller, parent=None):
             layout.addWidget(hline())
 
             foot = QtWidgets.QWidget()
+            foot.setObjectName("wizardFooter")
             foot.setFixedHeight(64)
             foot_layout = QtWidgets.QHBoxLayout(foot)
             foot_layout.setContentsMargins(24, 0, 24, 0)

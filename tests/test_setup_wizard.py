@@ -173,6 +173,11 @@ class LocalAppDataSandboxMixin:
 
 class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
     def make(self, http=None, token=TOKEN, **kwargs):
+        # 默认不启动真实浏览器/教程页：只想验证复制逻辑的用例不需要副作用。
+        kwargs.setdefault("launcher", mock.Mock(return_value={
+            "attempted": False, "browser": "", "command": [], "profile": "",
+            "confirmed": False, "error": "未找到 Edge 或 Chrome"}))
+        kwargs.setdefault("tutorial_opener", mock.Mock(return_value=(False, "")))
         return setup_wizard.WizardController(
             BASE, token, http=http or FakeHttp(), **kwargs)
 
@@ -705,6 +710,149 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         opener.assert_called_once_with()
         self.assertEqual(controller.extension_status(), "installed")
 
+    def test_launch_browser_with_extension_passes_edge_load_flags(self):
+        target = os.path.join(self._env_root, "ext-target")
+        profile = os.path.join(self._env_root, "profile")
+        with mock.patch.object(
+                setup_wizard, "_browser_candidates",
+                return_value=[("edge", "edge.exe", "edge://extensions"),
+                              ("chrome", "chrome.exe", "chrome://extensions")]), \
+                mock.patch.object(setup_wizard.subprocess, "Popen") as popen:
+            result = setup_wizard.launch_browser_with_extension(target, profile)
+        command = popen.call_args[0][0]
+        self.assertEqual(command[0], "edge.exe")
+        self.assertIn("--user-data-dir=%s" % os.path.abspath(profile), command)
+        self.assertIn("--load-extension=%s" % os.path.abspath(target), command)
+        self.assertEqual(command[-1], setup_wizard.DOUYIN_HOME_URL)
+        self.assertTrue(result["attempted"])
+        self.assertEqual(result["browser"], "edge")
+        self.assertFalse(result["confirmed"],
+                         "浏览器启动成功也无法确认插件真的加载，不能谎称已启用")
+        self.assertEqual(result["command"], command)
+
+    def test_launch_browser_with_extension_falls_back_to_chrome(self):
+        calls = []
+
+        def fake_popen(argv, **_kwargs):
+            calls.append(argv[0])
+            if len(calls) == 1:
+                raise OSError("edge blocked")
+            return mock.Mock()
+
+        with mock.patch.object(
+                setup_wizard, "_browser_candidates",
+                return_value=[("edge", "edge.exe", "edge://extensions"),
+                              ("chrome", "chrome.exe", "chrome://extensions")]), \
+                mock.patch.object(setup_wizard.subprocess, "Popen",
+                                  side_effect=fake_popen):
+            result = setup_wizard.launch_browser_with_extension(
+                os.path.join(self._env_root, "ext"),
+                os.path.join(self._env_root, "profile"))
+        self.assertEqual(calls, ["edge.exe", "chrome.exe"])
+        self.assertEqual(result["browser"], "chrome")
+        self.assertTrue(result["attempted"])
+
+    def test_launch_browser_with_extension_reports_missing_browser(self):
+        with mock.patch.object(setup_wizard, "_browser_candidates",
+                               return_value=[]):
+            result = setup_wizard.launch_browser_with_extension(
+                os.path.join(self._env_root, "ext"),
+                os.path.join(self._env_root, "profile"))
+        self.assertFalse(result["attempted"])
+        self.assertEqual(result["browser"], "")
+        self.assertIn("未找到", result["error"])
+
+    def test_extension_profile_dir_is_stable_under_localappdata(self):
+        controller = self.make()
+        self.assertEqual(
+            controller.extension_profile_dir(),
+            os.path.join(self._env_root, "AIVideoStudio", "browser_profile"))
+
+    def test_tutorial_url_points_at_cloud_tutorial_extension_anchor(self):
+        url = setup_wizard.extension_tutorial_url()
+        self.assertTrue(url.startswith("file:///"), url)
+        self.assertIn("docs/tutorials/cloud.html", url)
+        self.assertTrue(url.endswith("#extension"), url)
+
+    def test_install_extension_records_auto_load_attempt(self):
+        target = os.path.join(self._env_root, "install-target")
+        launcher = mock.Mock(return_value={
+            "attempted": True, "browser": "edge",
+            "command": ["edge.exe", "--load-extension=" + target],
+            "profile": os.path.join(self._env_root, "AIVideoStudio",
+                                    "browser_profile"),
+            "confirmed": False, "error": ""})
+        tutorial = mock.Mock(return_value=(True, ""))
+        controller = self.make(launcher=launcher, tutorial_opener=tutorial,
+                               opener=mock.Mock(return_value=(True, "edge", "")))
+        result = controller.install_extension(target)
+        self.assertTrue(result["installed"], result)
+        launcher.assert_called_once()
+        args = launcher.call_args[0]
+        self.assertEqual(os.path.abspath(args[0]), os.path.abspath(target))
+        self.assertEqual(os.path.abspath(args[1]),
+                         os.path.abspath(controller.extension_profile_dir()))
+        auto = result["auto"]
+        self.assertTrue(auto["attempted"])
+        self.assertEqual(auto["browser"], "edge")
+        self.assertFalse(auto["confirmed"])
+        hint = controller.extension_hint_text()
+        self.assertIn("无法确认", hint)
+        self.assertNotIn("已开启开发者模式", hint)
+        self.assertIn("加载解压缩的扩展", hint)
+        self.assertIn("生成配对码", hint)
+        self.assertTrue(result["tutorial"]["opened"])
+
+    def test_install_extension_falls_back_to_tutorial_when_auto_load_fails(self):
+        target = os.path.join(self._env_root, "install-target")
+        launcher = mock.Mock(return_value={
+            "attempted": False, "browser": "", "command": [],
+            "profile": "", "confirmed": False,
+            "error": "未找到 Edge 或 Chrome"})
+        tutorial = mock.Mock(return_value=(True, ""))
+        controller = self.make(launcher=launcher, tutorial_opener=tutorial,
+                               opener=mock.Mock(return_value=(False, "", "no browser")))
+        result = controller.install_extension(target)
+        self.assertTrue(result["installed"], result)
+        tutorial.assert_called_once()
+        args = tutorial.call_args
+        url = args[0][0] if args[0] else args[1].get("url", "")
+        self.assertIn("cloud.html", url)
+        self.assertTrue(url.endswith("#extension"), url)
+        self.assertTrue(result["tutorial"]["opened"])
+        hint = controller.extension_hint_text()
+        self.assertIn("手动打开", hint)
+        self.assertIn("教程", hint)
+        self.assertIn("启用开发者模式", hint)
+        self.assertIn("生成配对码", hint)
+
+    def test_install_extension_never_claims_developer_mode_enabled(self):
+        target = os.path.join(self._env_root, "install-target")
+        launcher = mock.Mock(return_value={
+            "attempted": True, "browser": "edge", "command": ["edge.exe"],
+            "profile": "p", "confirmed": False, "error": ""})
+        controller = self.make(launcher=launcher,
+                               opener=mock.Mock(return_value=(True, "edge", "")))
+        controller.install_extension(target)
+        hint = controller.extension_hint_text()
+        self.assertIn("无法确认", hint)
+        for forbidden in ("已自动开启开发者模式", "已为你开启开发者模式"):
+            self.assertNotIn(forbidden, hint)
+        rows = {row["key"]: row for row in controller.component_items()}
+        self.assertIn("尝试", rows["extension"]["action_tip"])
+
+    def test_install_extension_copy_failure_does_not_launch_browser(self):
+        launcher = mock.Mock()
+        tutorial = mock.Mock(return_value=(True, ""))
+        controller = self.make(launcher=launcher, tutorial_opener=tutorial)
+        blocked = os.path.join(self._env_root, "blocked")
+        with open(blocked, "w", encoding="utf-8") as handle:
+            handle.write("not a directory")
+        result = controller.install_extension(blocked)
+        self.assertFalse(result["installed"])
+        launcher.assert_not_called()
+        tutorial.assert_not_called()
+
     # ---------------------------------------------------------------- 下载状态机
     def test_diarization_download_state_machine(self):
         http = FakeHttp({
@@ -1225,12 +1373,17 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6 import QtCore, QtWidgets
+        from PySide6 import QtCore, QtGui, QtWidgets
         cls.QtWidgets = QtWidgets
         cls.QtCore = QtCore
+        cls.QtGui = QtGui
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make(self, responses=None, load_settings=True, **kwargs):
+        kwargs.setdefault("launcher", mock.Mock(return_value={
+            "attempted": False, "browser": "", "command": [], "profile": "",
+            "confirmed": False, "error": "未找到 Edge 或 Chrome"}))
+        kwargs.setdefault("tutorial_opener", mock.Mock(return_value=(False, "")))
         controller = setup_wizard.WizardController(
             BASE, TOKEN, http=FakeHttp(responses), **kwargs)
         if load_settings:
@@ -1282,6 +1435,85 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertIn("#2563eb", sheet)
         self.assertIn("#1d4ed8", sheet)
         self.assertNotIn("#39c5bb", sheet)
+
+    def _with_system_palette(self, window, base, text):
+        original = self.app.palette()
+        palette = self.QtGui.QPalette(original)
+        for role, value in (
+                (self.QtGui.QPalette.ColorRole.Window, window),
+                (self.QtGui.QPalette.ColorRole.Base, base),
+                (self.QtGui.QPalette.ColorRole.WindowText, text),
+                (self.QtGui.QPalette.ColorRole.Text, text)):
+            palette.setColor(role, self.QtGui.QColor(value))
+        self.app.setPalette(palette)
+        self.addCleanup(self.app.setPalette, original)
+        return palette
+
+    def test_light_dialog_palette_overrides_dark_system_palette(self):
+        # 模拟系统深色调色板：向导必须整页使用 web 令牌浅色底，而不是黑底。
+        self._with_system_palette("#000000", "#101010", "#ffffff")
+        controller, dialog = self.make(self.base_responses(), load_settings=False)
+        palette = dialog.palette()
+        self.assertEqual(
+            palette.color(self.QtGui.QPalette.ColorRole.Window).name(),
+            setup_wizard.LIGHT_THEME["bg"])
+        self.assertEqual(
+            palette.color(self.QtGui.QPalette.ColorRole.Base).name(),
+            setup_wizard.LIGHT_THEME["surface"])
+        self.assertEqual(
+            palette.color(self.QtGui.QPalette.ColorRole.Text).name(),
+            setup_wizard.LIGHT_THEME["text"])
+        for page in dialog.pages:
+            self.assertEqual(
+                page.palette().color(self.QtGui.QPalette.ColorRole.Window).name(),
+                setup_wizard.LIGHT_THEME["bg"], page.title)
+        sheet = dialog.styleSheet()
+        self.assertIn("QStackedWidget#wizardStack", sheet)
+        self.assertIn("QWidget#wizardPage", sheet)
+        self.assertIn("background: transparent", sheet)
+
+    def test_dark_dialog_palette_uses_web_tokens(self):
+        controller, dialog = self.make({
+            ("GET", SETTINGS_PATH): [(200, dict(SETTINGS, ui_theme="dark"))]})
+        palette = dialog.palette()
+        self.assertEqual(
+            palette.color(self.QtGui.QPalette.ColorRole.Window).name(),
+            setup_wizard.DARK_THEME["bg"])
+        self.assertEqual(
+            palette.color(self.QtGui.QPalette.ColorRole.Base).name(),
+            setup_wizard.DARK_THEME["surface"])
+        self.assertEqual(
+            palette.color(self.QtGui.QPalette.ColorRole.Text).name(),
+            setup_wizard.DARK_THEME["text"])
+        for page in dialog.pages:
+            self.assertEqual(
+                page.palette().color(self.QtGui.QPalette.ColorRole.Window).name(),
+                setup_wizard.DARK_THEME["bg"], page.title)
+
+    def test_light_dialog_renders_light_background_with_dark_system_palette(self):
+        self._with_system_palette("#000000", "#101010", "#ffffff")
+        controller, dialog = self.make(self.base_responses(), load_settings=False)
+        for index in range(setup_wizard.STEP_COUNT):
+            dialog.go_to(index)
+            image = dialog.grab().toImage()
+            for x, y in ((3, 300), (870, 300), (440, 5)):
+                color = image.pixelColor(x, y)
+                self.assertGreater(
+                    color.red() + color.green() + color.blue(), 360,
+                    "第 %d 页 (%d,%d) 出现深色底：%s"
+                    % (index + 1, x, y, color.name()))
+
+    def test_component_scroll_viewport_uses_surface_not_system_base(self):
+        self._with_system_palette("#000000", "#101010", "#ffffff")
+        controller, dialog = self.make(self.base_responses())
+        self.accept_first_page(dialog)
+        dialog.next()
+        page = dialog.currentPage()
+        viewport = page.scroll.viewport()
+        self.assertFalse(viewport.autoFillBackground())
+        self.assertEqual(
+            viewport.palette().color(self.QtGui.QPalette.ColorRole.Base).name(),
+            setup_wizard.LIGHT_THEME["surface"])
 
     def test_welcome_page_gates_primary_button(self):
         controller, dialog = self.make(self.base_responses())
@@ -1884,3 +2116,263 @@ class ManagedCliInstallDocsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+TUTORIAL_FILE = os.path.join(ROOT, "docs", "tutorials", "cloud.html")
+MODELS_PATH = "/api/settings/models"
+
+
+class CloudConfigTests(LocalAppDataSandboxMixin, unittest.TestCase):
+    def make(self, http=None):
+        return setup_wizard.WizardController(
+            BASE, TOKEN, http=http or FakeHttp())
+
+    def test_vision_preference_is_staged_and_saved(self):
+        controller = self.make(FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)]}))
+        controller.load_settings()
+        self.assertFalse(controller.preference_value("vision_enabled"))
+        controller.set_preference("vision_enabled", True)
+        self.assertEqual(controller.preference_payload(),
+                         {"vision_enabled": True})
+
+    def test_cloud_defaults_summary_provider_to_deepseek(self):
+        controller = self.make(FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)]}))
+        controller.load_settings()
+        summary = controller.cloud_draft("summary")
+        self.assertEqual(summary["provider"], "deepseek")
+        self.assertIn("deepseek.com", summary["api_base"])
+        vision = controller.cloud_draft("vision")
+        self.assertIn(vision["provider"], ("qwen", "relay"))
+        self.assertTrue(controller.cloud_model_supports_vision(
+            vision["model"]))
+
+    def test_cloud_payload_writes_four_keys_and_complete_persists(self):
+        http = FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)],
+            ("PUT", SETTINGS_PATH): [(200, {"ok": True})],
+            ("POST", SETUP_PATH): [(200, {"ok": True})],
+        })
+        controller = self.make(http)
+        controller.load_settings()
+        controller.set_cloud_key("summary", "sk-summary-secret")
+        controller.set_cloud_key("asr", "sk-doubao-secret")
+        controller.set_cloud_key("vision", "sk-vision-secret")
+        controller.set_cloud_key("search", "sk-search-secret")
+        payload = controller.cloud_payload()
+        self.assertEqual(payload["api_key"], "sk-summary-secret")
+        self.assertEqual(payload["asr_doubao_key"], "sk-doubao-secret")
+        self.assertEqual(payload["vision_api_key"], "sk-vision-secret")
+        self.assertEqual(payload["search_api_key"], "sk-search-secret")
+        self.assertEqual(payload["provider"], "deepseek")
+        self.assertTrue(payload["vision_model"])
+
+        # 设置状态展示不得回显明文密钥。
+        rendered = json.dumps(controller.cloud_items(), ensure_ascii=False)
+        for secret in ("sk-summary-secret", "sk-doubao-secret",
+                       "sk-vision-secret", "sk-search-secret"):
+            self.assertNotIn(secret, rendered)
+
+        self.assertTrue(controller.complete())
+        put = next(call for call in http.calls
+                   if call["method"] == "PUT")
+        self.assertEqual(put["payload"]["values"]["api_key"],
+                         "sk-summary-secret")
+        self.assertEqual(put["payload"]["values"]["vision_api_key"],
+                         "sk-vision-secret")
+
+    def test_cloud_keys_are_not_written_to_qtextedit(self):
+        controller = self.make(FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)]}))
+        controller.load_settings()
+        controller.set_cloud_key("summary", "sk-very-secret")
+        self.assertNotIn("sk-very-secret", controller.last_error)
+        self.assertNotIn("sk-very-secret", str(controller.settings))
+
+    def test_fetch_cloud_models_uses_vision_draft_and_autoselects(self):
+        http = FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)],
+            (("POST"), MODELS_PATH): [(200, {
+                "ok": True,
+                "models": ["qwen3-max", "qwen-vl-max", "qwen-vl-plus",
+                           "gpt-4o"],
+            })],
+        })
+        controller = self.make(http)
+        controller.load_settings()
+        controller.set_cloud_field("vision", "api_base",
+                                   "https://relay.example.com/v1")
+        controller.set_cloud_key("vision", "sk-vision")
+        self.assertTrue(controller.fetch_cloud_models("vision"))
+        call = http.calls[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["url"], BASE + MODELS_PATH)
+        self.assertEqual(call["payload"]["values"]["vision_api_base"],
+                         "https://relay.example.com/v1")
+        self.assertEqual(controller.cloud_draft("vision")["model"],
+                         "qwen-vl-plus")
+        self.assertEqual(controller.cloud_warning("vision"), "")
+        self.assertIn("qwen3-max", controller.cloud_model_options("vision"))
+
+    def test_unsupported_vision_model_is_selectable_but_warned(self):
+        controller = self.make(FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)]}))
+        controller.load_settings()
+        controller.apply_cloud_models("vision", ["qwen3-max", "qwen-vl-plus"])
+        controller.select_cloud_model("vision", "qwen3-max")
+        self.assertEqual(controller.cloud_draft("vision")["model"], "qwen3-max")
+        self.assertIn("该模型可能不支持视觉理解",
+                      controller.cloud_warning("vision"))
+
+    def test_fetch_cloud_models_reports_error_without_leaking_key(self):
+        http = FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)],
+            ("POST", MODELS_PATH): [(401, {"detail": "unauthorized"})],
+        })
+        controller = self.make(http)
+        controller.load_settings()
+        controller.set_cloud_key("vision", "sk-secret-never-log")
+        self.assertFalse(controller.fetch_cloud_models("vision"))
+        self.assertNotIn("sk-secret-never-log",
+                         controller.cloud_model_error("vision"))
+
+    def test_tutorial_anchors_exist_in_static_page(self):
+        with open(TUTORIAL_FILE, encoding="utf-8") as handle:
+            page = handle.read()
+        for anchor in ("deepseek", "doubao", "qwen", "search", "extension"):
+            self.assertIn('id="%s"' % anchor, page)
+        controller = self.make()
+        self.assertTrue(controller.tutorial_url("summary").endswith("#deepseek"))
+        self.assertTrue(controller.tutorial_url("asr").endswith("#doubao"))
+        self.assertTrue(controller.tutorial_url("vision").endswith("#qwen"))
+        self.assertTrue(controller.tutorial_url("search").endswith("#search"))
+        self.assertTrue(controller.tutorial_url("extension").endswith("#extension"))
+
+    def test_tutorial_opens_system_browser_file_url(self):
+        with mock.patch("setup_wizard.webbrowser.open",
+                        return_value=True) as opener:
+            opened, url, error = setup_wizard.open_tutorial("vision")
+        self.assertTrue(opened)
+        self.assertEqual(error, "")
+        self.assertTrue(url.startswith("file:///"))
+        self.assertTrue(url.endswith("#qwen"))
+        opener.assert_called_once_with(url)
+
+
+class CloudWizardViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtCore, QtWidgets
+        cls.QtWidgets = QtWidgets
+        cls.QtCore = QtCore
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make(self, responses=None):
+        controller = setup_wizard.WizardController(
+            BASE, TOKEN, http=FakeHttp(responses))
+        controller.load_settings()
+        dialog = setup_wizard._build_dialog(controller)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        return controller, dialog
+
+    def base_responses(self):
+        return {
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)],
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_READY)],
+            ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
+            ("GET", CLI_UPDATES_PATH): [(200, cli_updates())],
+        }
+
+    def go_cloud(self, dialog):
+        page = dialog.page(setup_wizard.STEP_WELCOME)
+        page.privacy_box.setChecked(True)
+        page.copyright_box.setChecked(True)
+        for _ in range(3):
+            dialog.next()
+        return dialog.currentPage()
+
+    def test_preferences_page_has_vision_switch(self):
+        controller, dialog = self.make(self.base_responses())
+        page = dialog.page(setup_wizard.STEP_PREFERENCES)
+        page.vision_switch.setOn(True)
+        self.assertTrue(controller.preference_value("vision_enabled"))
+
+    def test_cloud_page_has_four_interactive_groups(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        self.assertEqual(dialog.currentId(), setup_wizard.STEP_CLOUD)
+        self.assertEqual(page.card_count(), 4)
+        self.assertEqual(set(page.group_widgets),
+                         {"summary", "asr", "vision", "search"})
+        for group in page.group_widgets.values():
+            self.assertIn("key", group)
+            self.assertIn("tutorial", group)
+        self.assertIn("provider", page.group_widgets["summary"])
+        self.assertIn("model", page.group_widgets["summary"])
+        self.assertIn("fetch", page.group_widgets["summary"])
+        self.assertIn("model", page.group_widgets["vision"])
+        self.assertIn("fetch", page.group_widgets["vision"])
+
+    def test_cloud_page_tutorial_button_opens_matching_anchor(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        with mock.patch("setup_wizard.webbrowser.open",
+                        return_value=True) as opener:
+            page.group_widgets["vision"]["tutorial"].click()
+        url = opener.call_args[0][0]
+        self.assertTrue(url.endswith("#qwen"))
+
+    def test_cloud_page_gpu_row_shows_specific_reason(self):
+        environment = dict(
+            ENV_READY,
+            gpu={"cuda_available": False,
+                 "fallback_reason": "Blackwell 架构过新，当前 CUDA 运行库不兼容"
+                                    "（缺少 cuBLAS），已使用 CPU/int8"})
+        responses = self.base_responses()
+        responses[("GET", ENVIRONMENT_PATH)] = [(200, environment)]
+        controller, dialog = self.make(responses)
+        page = dialog.page(setup_wizard.STEP_COMPONENTS)
+        page.on_enter()
+        row = {item["label"]: item for item in
+               page.rows[3].data["detail_rows"]}["GPU"]
+        self.assertIn("Blackwell", row["text"])
+        self.assertIn("cuBLAS", row["text"])
+
+    def test_plugin_autoload_builds_edge_command(self):
+        target = os.path.join(self._env_root, "ext-target")
+        os.makedirs(target, exist_ok=True)
+        profile = os.path.join(self._env_root, "edge-profile")
+        popen = mock.Mock()
+        result = setup_wizard.launch_browser_with_extension(
+            target, profile,
+            browsers=[("edge", "msedge.exe", setup_wizard.EDGE_EXTENSIONS_URL)],
+            popen=popen)
+        self.assertTrue(result["attempted"])
+        self.assertEqual(result["browser"], "edge")
+        self.assertFalse(result["confirmed"])
+        command = popen.call_args[0][0]
+        self.assertIn("--load-extension=%s" % target, command)
+        self.assertTrue(any(part.startswith("--user-data-dir=")
+                            for part in command))
+        self.assertTrue(os.path.isdir(profile))
+
+    def test_plugin_failure_opens_extension_tutorial(self):
+        target = os.path.join(self._env_root, "ext-target")
+        launcher = mock.Mock(return_value={
+            "attempted": False, "browser": "", "command": [],
+            "profile": "", "confirmed": False, "error": "no edge"})
+        opener = mock.Mock(return_value=(False, "", "no edge"))
+        tutorial = mock.Mock(return_value=(True, ""))
+        controller = setup_wizard.WizardController(
+            BASE, TOKEN, http=FakeHttp({}), opener=opener,
+            extension_dir=target, launcher=launcher,
+            tutorial_opener=tutorial)
+        result = controller.install_extension()
+        self.assertTrue(result["installed"])
+        tutorial.assert_called_once()
+        self.assertTrue(tutorial.call_args[0][0].endswith("#extension"))
+        self.assertTrue(result["tutorial"]["opened"])
+        self.assertIn("教程", controller.extension_hint_text())

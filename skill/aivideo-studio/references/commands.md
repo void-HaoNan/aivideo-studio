@@ -903,8 +903,12 @@ aivideo-cli settings set --set ui_theme=dark --set auto_summarize_enabled=false 
 `POST /api/settings/test-vision`，测试画面语义模型，会真实调用模型。
 
 ```json
-{"ok": true, "model": "qwen3.8-omni-flash", "reply": "……"}
+{"ok": true, "model": "qwen-vl-plus", "vision_supported": true, "reply": "……"}
 ```
+
+若 `vision_model` 的 id 不含 `vl` / `vision` / `omni` / `gpt-4o` / `gemini` / `claude` 等视觉标记，响应仍为 `ok: true`，但会带
+`vision_supported: false` 与中文 `warning`（「该模型可能不支持视觉理解」）；保存设置时 `PUT /api/settings`
+也会在响应里附 `vision_warning`。警告不阻止保存，调用方必须转告用户确认模型是否支持图片输入。
 
 四个 `settings test*` 命令都必须加 `--yes-cost`；`--json` 都是"草稿设置对象"，支持 `@文件` / `-`；不写库。
 
@@ -915,6 +919,16 @@ aivideo-cli settings set --set ui_theme=dark --set auto_summarize_enabled=false 
 ```json
 {"ok": true, "models": ["deepseek-chat", "deepseek-reasoner"]}
 ```
+
+请求体默认使用 `api_base` / `api_key`。要列画面语义服务商的模型时，改传 `vision_api_base` / `vision_api_key`
+草稿（例如千问 DashScope 或中转站地址），响应结构不变；服务端只对视觉草稿执行同样的 HTTPS/本机回环校验。
+
+```json
+{"values": {"vision_api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "vision_api_key": "sk-..."}}
+```
+
+模型列表中的视觉模型按 `vl` / `vision` / `omni` / `gpt-4o` / `gemini` / `claude` 等 id 标记筛选；
+不匹配的模型仍可选用，但设置向导与测试连接会提示「该模型可能不支持视觉理解」。
 
 ### `settings extension-token`
 

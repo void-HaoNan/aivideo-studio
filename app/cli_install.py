@@ -49,6 +49,9 @@ _BILI_RELEASE = ("https://github.com/qwerprog/bili-tools/releases/download/"
                  "v1.0.4/")
 _BILI_API = ("https://api.github.com/repos/qwerprog/bili-tools/releases/tags/"
              "v1.0.4")
+# GitHub 直连在国内常被阻断；只对 bit 的 GitHub Release 资产加 ghproxy 回退，
+# 抖音 CDN 直连不做代理。校验和仍强制，镜像下载不能绕过 SHA256。
+GH_PROXY_PREFIX = "https://mirror.ghproxy.com/"
 
 _log = logging.getLogger("aivideo.cli_install")
 
@@ -120,6 +123,25 @@ def zip_url(platform):
 def checksum_urls(platform):
     """按尝试顺序返回校验和来源；全部找不到时安装失败关闭。"""
     return tuple(url for url, _kind in _spec(platform).checksum)
+
+
+def download_urls(platform):
+    """安装包下载顺序：bit 为 GitHub 直连 → ghproxy 镜像；抖音 CDN 不变。"""
+    spec = _spec(platform)
+    urls = [spec.zip_url]
+    if spec.platform == "bili" and spec.zip_url.startswith("https://github.com/"):
+        urls.append(GH_PROXY_PREFIX + spec.zip_url)
+    return tuple(urls)
+
+
+def _checksum_attempts(platform):
+    """校验和来源顺序；GitHub Release 资产在直连失败后走 ghproxy。"""
+    spec = _spec(platform)
+    for url, kind in spec.checksum:
+        yield url, kind
+        if (spec.platform == "bili"
+                and url.startswith("https://github.com/")):
+            yield GH_PROXY_PREFIX + url, kind
 
 
 # ------------------------------------------------------------------ 受控目录
@@ -283,16 +305,25 @@ def _download_zip(platform, fetcher):
         _update_progress(platform, downloaded_bytes=int(downloaded or 0),
                          total_bytes=None if total is None else int(total))
 
-    try:
-        data = _fetch(fetcher, spec.zip_url, report)
-    except Exception as exc:
-        raise InstallError("下载 %s 失败：%s" % (
-            spec.zip_filename, _safe_text(exc)))
-    if not data:
-        raise InstallError("下载 %s 得到空文件，安装已中止" % spec.zip_filename)
-    _update_progress(platform, downloaded_bytes=len(data),
-                     total_bytes=len(data))
-    return data
+    errors = []
+    for index, url in enumerate(download_urls(platform)):
+        if index:
+            # 回退到镜像时进度重新计数，避免两段下载叠加成超过 100%。
+            _update_progress(platform, downloaded_bytes=0, total_bytes=None)
+        try:
+            data = _fetch(fetcher, url, report)
+        except Exception as exc:
+            errors.append(_safe_text(exc))
+            continue
+        if not data:
+            errors.append("空文件")
+            continue
+        _update_progress(platform, downloaded_bytes=len(data),
+                         total_bytes=len(data))
+        return data
+    detail = "；".join(error for error in errors if error) or "无可用下载地址"
+    raise InstallError("下载 %s 失败：%s" % (spec.zip_filename, detail))
+
 
 
 _SUM_LINE = re.compile(r"^([0-9a-fA-F]{64})[ \t]+\*?(\S.*)$")
@@ -376,7 +407,7 @@ def _expected_digest(platform, fetcher):
     """按候选顺序找锁定安装包的 SHA256；全部找不到则失败关闭。"""
     spec = _spec(platform)
     attempted = 0
-    for url, kind in spec.checksum:
+    for url, kind in _checksum_attempts(platform):
         attempted += 1
         try:
             raw = _fetch(fetcher, url, None)

@@ -3740,8 +3740,33 @@ def _models_url(api_base: str) -> str:
     return base + "/models"
 
 
+def _vision_model_notice(model):
+    """保存/测试视觉配置时的中文提醒；空字符串表示模型 id 看起来支持视觉。"""
+    return vision_understanding.vision_model_warning(model)
+
+
 def _models_config(values: dict):
     """草稿优先，空值/掩码才回退已保存设置或环境变量。"""
+    if "vision_api_base" in values or "vision_api_key" in values:
+        api_base = values.get("vision_api_base", "")
+        if not isinstance(api_base, str):
+            raise HTTPException(400, "vision_api_base 格式无效")
+        api_base = api_base.strip() or db.get_setting("vision_api_base", "")
+        if not api_base:
+            raise HTTPException(400, "请先填写画面语义模型 API 地址")
+        _validate_api_base(api_base)
+
+        api_key = values.get("vision_api_key", "")
+        if not isinstance(api_key, str):
+            raise HTTPException(400, "vision_api_key 格式无效")
+        api_key = api_key.strip()
+        if api_key == "__CLEAR__":
+            api_key = os.environ.get("VISION_API_KEY", "")
+        elif not api_key or "***" in api_key:
+            api_key = (db.get_setting("vision_api_key", "")
+                       or os.environ.get("VISION_API_KEY", ""))
+        return api_base, api_key
+
     api_base = values.get("api_base", "")
     if not isinstance(api_base, str):
         raise HTTPException(400, "api_base 格式无效")
@@ -3810,12 +3835,15 @@ def _read_models_payload(response):
 def list_models(req: SettingsReq | None = None):
     """用当前草稿请求 OpenAI 兼容的 /models；只返回列表，不写设置。"""
     values = dict(req.values or {}) if req else {}
+    vision_mode = "vision_api_base" in values or "vision_api_key" in values
     try:
         api_base, api_key = _models_config(values)
     except HTTPException as exc:
         return {"ok": False, "error": str(exc.detail)}
     if not api_key:
-        return {"ok": False, "error": "未配置 API Key：请在设置中填写，或设置环境变量 DEEPSEEK_API_KEY"}
+        env_name = "VISION_API_KEY" if vision_mode else "DEEPSEEK_API_KEY"
+        return {"ok": False, "error": "未配置 API Key：请在设置中填写，或设置环境变量 %s"
+                % env_name}
 
     request = urllib.request.Request(
         _models_url(api_base),
@@ -4048,7 +4076,12 @@ def put_settings(req: SettingsReq):
             db.save_settings(vals)
         # 设置变更后立刻丢弃密钥缓存：下一条错误响应/日志必须用新密钥集合脱敏。
         text_sanitize.reset_cache()
-        return db.get_settings()
+        saved = db.get_settings()
+        if "vision_model" in vals:
+            warning = _vision_model_notice(saved.get("vision_model", ""))
+            if warning:
+                saved["vision_warning"] = warning
+        return saved
 
 
 @app.post("/api/settings/test")
@@ -4137,7 +4170,12 @@ def test_vision(req: SettingsReq):
     _validate_api_base(conf["api_base"])
     try:
         reply, model = vision_understanding.test_connection(conf)
-        return {"ok": True, "model": model, "reply": str(reply)[:80]}
+        warning = _vision_model_notice(model)
+        result = {"ok": True, "model": model, "reply": str(reply)[:80],
+                  "vision_supported": not warning}
+        if warning:
+            result["warning"] = warning
+        return result
     except Exception as e:
         return {"ok": False,
                 "error": _redact_text(llm_summary.friendly_error(e), (key,))}

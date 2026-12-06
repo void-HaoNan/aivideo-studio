@@ -252,6 +252,15 @@ def _gpu_report(requested, available, count, name, reason):
     }
 
 
+def _gpu_architecture_hint(name):
+    """识别已知需要更新 CUDA 运行库的新架构，给用户具体原因。"""
+    text = str(name or "").lower()
+    if ("rtx 50" in text or "blackwell" in text or "b200" in text
+            or "gb200" in text or "rtx pro 6000" in text):
+        return "Blackwell 架构过新（RTX 50 系列），"
+    return ""
+
+
 def _check_gpu():
     requested = _asr_device_setting()
     try:
@@ -272,10 +281,16 @@ def _check_gpu():
     libraries_ok, missing = _cuda_libraries_status()
     name = _gpu_device_name()
     if not libraries_ok:
-        return _gpu_report(
-            requested, False, count, name,
-            "CUDA 运行库不完整（缺少 %s），将使用 CPU/int8；"
-            "请更新显卡驱动或安装匹配的 CUDA/cuDNN 运行库" % "、".join(missing))
+        hint = _gpu_architecture_hint(name)
+        if hint:
+            reason = ("%s当前 CUDA 运行库不兼容（缺少 %s），已使用 CPU/int8；"
+                      "请更新显卡驱动或安装匹配的 CUDA/cuDNN 运行库"
+                      % (hint, "、".join(missing)))
+        else:
+            reason = ("当前 CUDA 运行库不完整（缺少 %s），将使用 CPU/int8；"
+                      "请更新显卡驱动或安装匹配的 CUDA/cuDNN 运行库"
+                      % "、".join(missing))
+        return _gpu_report(requested, False, count, name, reason)
     return _gpu_report(requested, True, count, name, "")
 
 
