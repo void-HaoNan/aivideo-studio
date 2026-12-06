@@ -20,10 +20,14 @@ PROMPT = """你是视频画面证据提取器。输入图片按给定帧名排�
 只输出严格 JSON：{"observations":[{"frame":"输入帧名","text":"画面语义","verbatim":"画面原文，没有则为空"}]}。
 没有可靠信息时返回空数组。frame 必须原样使用输入帧名。"""
 
+REPAIR_HINT = ("上次输出不符合要求（%s）。请只输出一个完整的 JSON 对象，格式为 "
+               '{"observations":[{"frame":"输入帧名","text":"画面语义",'
+               '"verbatim":"画面原文"}]}，不要输出任何其他文字，确保 JSON 完整不被截断。')
+
 DEFAULT_MODEL = "qwen3.8-omni-flash"
 VISION_MODEL_WARNING = "该模型可能不支持视觉理解"
 VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
-DEFAULT_MAX_TOKENS = 1200
+DEFAULT_MAX_TOKENS = 2048
 DEFAULT_MAX_FRAMES = 24
 DEFAULT_MAX_BATCHES = 4
 MAX_TOKENS_LIMIT = 4096
@@ -348,7 +352,7 @@ def _record_vision_usage(video_id, usage, model, ok):
         pass
 
 
-def _post(conf, frames, stream=None, on_status=None):
+def _post(conf, frames, stream=None, on_status=None, repair_hint=None):
     error = _config_error(conf)
     if error:
         raise VisionConfigError(error)
@@ -357,6 +361,8 @@ def _post(conf, frames, stream=None, on_status=None):
     model = (conf.get("model") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     limit = _image_limit(conf)
     content = [{"type": "text", "text": PROMPT}]
+    if repair_hint:
+        content.append({"type": "text", "text": repair_hint})
     for _, _, path in frames:
         encoded = base64.b64encode(_encode_image(path, limit)).decode("ascii")
         content.append({"type": "text", "text": f"帧名：{os.path.basename(path)}"})
@@ -439,13 +445,31 @@ def _post_stream(conf, url, key, payload, model, on_status=None):
     return reply
 
 
+def _extract_json(text):
+    """模型偶尔把 JSON 包在说明文字里：截取最外层对象/数组再解析。"""
+    for opener, closer in (("{", "}"), ("[", "]")):
+        start = text.find(opener)
+        end = text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start:end + 1])
+            except ValueError:
+                continue
+    raise ValueError("画面语义模型输出不是有效 JSON")
+
+
 def _observations(content):
     if not isinstance(content, str):
         raise ValueError("画面语义模型返回内容不是字符串")
     text = content.strip()
     if text.startswith("```"):
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = _extract_json(text)
+    if isinstance(data, list):
+        return data
     values = data.get("observations") if isinstance(data, dict) else None
     if not isinstance(values, list):
         raise ValueError("画面语义模型缺少 observations 数组")
@@ -503,6 +527,7 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                                  "frames": len(batch)})
         values = None
         last_error = ""
+        repair_hint = None
         for attempt in range(retries + 1):
             if should_stop and should_stop():
                 result.update(status="cancelled", blocks=[], error=None)
@@ -513,8 +538,10 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
             attempt_usage = None
             attempt_ok = False
             try:
-                reply = (_post(conf, batch, stream=True, on_status=on_status)
-                         if stream_enabled else _post(conf, batch))
+                reply = (_post(conf, batch, stream=True, on_status=on_status,
+                               repair_hint=repair_hint)
+                         if stream_enabled else
+                         _post(conf, batch, repair_hint=repair_hint))
                 usage = getattr(reply, "usage", None)
                 if isinstance(reply, tuple) and len(reply) == 2:
                     reply, usage = reply
@@ -522,6 +549,7 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                     attempt_usage = usage
                 values = _observations(reply)
                 attempt_ok = True
+                repair_hint = None
                 if getattr(reply, "streamed", False):
                     streamed_batches += 1
                 elif getattr(reply, "fallback", False):
@@ -569,6 +597,8 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                         attempt_usage = failed_usage
                 last_error = f"{type(exc).__name__}: {exc}"[:300]
                 errors.append(last_error)
+                if isinstance(exc, ValueError):
+                    repair_hint = REPAIR_HINT % str(exc)[:120]
             finally:
                 # 成功与失败都按上游真实 usage 入账；没拿到 usage 的尝试不写。
                 if attempt_usage:

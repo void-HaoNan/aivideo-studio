@@ -353,6 +353,61 @@ CHROME_EXTENSIONS_URL = "chrome://extensions"
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def extension_source_dir():
+    """随包插件目录：冻结态 ``_MEIPASS/extension``，源码态仓库根。"""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            return os.path.join(os.path.abspath(meipass), EXTENSION_DIRNAME)
+    return os.path.join(_REPO_ROOT, EXTENSION_DIRNAME)
+
+
+def extension_target_dir():
+    """稳定用户目录：``%LOCALAPPDATA%\\AIVideoStudio\\extension``。"""
+    base = os.environ.get("LOCALAPPDATA", "").strip()
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    return os.path.abspath(os.path.join(base, EXTENSION_APP_DIR,
+                                        EXTENSION_DIRNAME))
+
+
+def _manifest_version(directory):
+    try:
+        with open(os.path.join(directory, EXTENSION_MANIFEST),
+                  encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    return str(payload.get("version") or "")
+
+
+def refresh_extension_copy(source_dir=None, target_dir=None):
+    """升级刷新：随包插件版本与用户目录副本不一致时覆盖复制。
+
+    重装/升级不会重跑首次向导，用户目录的旧插件副本会一直滞留；这里只做
+    文件同步，不打开浏览器、不动配对设置。目标目录不存在时交给首次向导。
+    返回 ``{"refreshed", "from", "to", "error"}``，失败只记录不抛异常。
+    """
+    source = os.path.abspath(source_dir or extension_source_dir())
+    target = os.path.abspath(target_dir or extension_target_dir())
+    result = {"refreshed": False, "from": "", "to": "", "error": ""}
+    try:
+        if not os.path.isfile(os.path.join(target, EXTENSION_MANIFEST)):
+            return result
+        old = _manifest_version(target)
+        new = _manifest_version(source)
+        result["from"], result["to"] = old, new
+        if not new or new == old:
+            return result
+        shutil.copytree(source, target, dirs_exist_ok=True)
+        result["refreshed"] = True
+    except OSError as exc:
+        result["error"] = str(exc)[:200]
+    return result
+
+
 def _browser_candidates():
     """按 Edge 优先、Chrome 兜底的顺序返回可执行文件与扩展页 URL。"""
     roots = [os.environ.get("PROGRAMFILES"),
@@ -691,22 +746,13 @@ class WizardController:
     # -------------------------------------------------------------- 浏览器插件
     def extension_source_dir(self):
         """随包插件目录：冻结态 ``_MEIPASS/extension``，源码态仓库根。"""
-        if getattr(sys, "frozen", False):
-            meipass = getattr(sys, "_MEIPASS", "")
-            if meipass:
-                return os.path.join(os.path.abspath(meipass),
-                                    EXTENSION_DIRNAME)
-        return os.path.join(_REPO_ROOT, EXTENSION_DIRNAME)
+        return extension_source_dir()
 
     def extension_target_dir(self):
         """稳定用户目录：``%LOCALAPPDATA%\\AIVideoStudio\\extension``。"""
         if self._extension_dir:
             return self._extension_dir
-        base = os.environ.get("LOCALAPPDATA", "").strip()
-        if not base:
-            base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
-        return os.path.abspath(os.path.join(base, EXTENSION_APP_DIR,
-                                            EXTENSION_DIRNAME))
+        return extension_target_dir()
 
     def extension_profile_dir(self):
         """自动加载插件用的独立浏览器配置目录（不污染日常浏览数据）。"""
@@ -722,15 +768,7 @@ class WizardController:
 
     @staticmethod
     def _manifest_version(directory):
-        try:
-            with open(os.path.join(directory, EXTENSION_MANIFEST),
-                      encoding="utf-8") as handle:
-                payload = json.load(handle)
-        except (OSError, ValueError):
-            return ""
-        if not isinstance(payload, dict):
-            return ""
-        return str(payload.get("version") or "")
+        return _manifest_version(directory)
 
     def extension_version(self):
         directory = (self.extension_target_dir() if self.extension_installed()

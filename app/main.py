@@ -707,6 +707,25 @@ class SettingsReq(BaseModel):
 
 def _startup():
     db.init()
+    # 升级刷新：重装/升级不重跑首次向导，用户目录的插件副本会滞留旧版本；
+    # 冻结态启动时按随包版本同步。失败只记录，不阻塞启动。
+    if getattr(sys, "frozen", False):
+        try:
+            try:
+                from packaging import setup_wizard
+            except ImportError:
+                import setup_wizard
+            outcome = setup_wizard.refresh_extension_copy()
+            if outcome.get("refreshed"):
+                logging.getLogger("aivideo.extension").info(
+                    "浏览器插件副本已同步：%s → %s",
+                    outcome.get("from"), outcome.get("to"))
+            elif outcome.get("error"):
+                logging.getLogger("aivideo.extension").warning(
+                    "浏览器插件副本刷新失败（已忽略）：%s", outcome["error"])
+        except Exception:
+            logging.getLogger("aivideo.extension").warning(
+                "浏览器插件副本刷新跳过", exc_info=True)
     # 首次运行/安装后没有环境变量时，生成并持久化本机访问令牌；页面通过
     # 同源 /config.js 读取它，插件则使用自己的配对 Bearer。
     _ensure_app_token()

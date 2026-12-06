@@ -177,7 +177,7 @@ class VisionPayloadTest(VisionBudgetTestBase):
 
     def test_payload_sets_default_max_tokens(self):
         _, payload = self._post_with_fake_api(self.conf())
-        self.assertEqual(payload["max_tokens"], 1200)
+        self.assertEqual(payload["max_tokens"], 2048)
         self.assertEqual(payload["model"], "qwen3.8-omni-flash")
         self.assertEqual(payload["response_format"], {"type": "json_object"})
 

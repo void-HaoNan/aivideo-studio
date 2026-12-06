@@ -226,5 +226,77 @@ class VisualStorageTest(unittest.TestCase):
             self.assertIn("visual_blocks", db.RESULT_TABLES)
 
 
+class VisionReplyToleranceTest(unittest.TestCase):
+    """模型返回体偏离契约时的容错：顶层数组、说明文字包裹 JSON、修复式重试。"""
+
+    def test_observations_accepts_top_level_array(self):
+        values = vision_understanding._observations(
+            '[{"frame": "f.jpg", "text": "画面", "verbatim": ""}]')
+        self.assertEqual(len(values), 1)
+        self.assertEqual(values[0]["frame"], "f.jpg")
+
+    def test_observations_extracts_json_from_prose(self):
+        content = ('好的，以下是提取结果：\n'
+                   '{"observations": [{"frame": "f.jpg", "text": "画面"}]}\n'
+                   '希望对你有帮助。')
+        values = vision_understanding._observations(content)
+        self.assertEqual(len(values), 1)
+
+    def test_observations_still_rejects_missing_array(self):
+        with self.assertRaises(ValueError):
+            vision_understanding._observations('{"result": "ok"}')
+
+    def test_observations_rejects_non_json(self):
+        with self.assertRaises(ValueError):
+            vision_understanding._observations("完全不是 JSON 的回复")
+
+
+class VisionRepairRetryTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-vision-repair-")
+        self.addCleanup(self.temp.cleanup)
+        path = os.path.join(self.temp.name, "f_00001.jpg")
+        with open(path, "wb") as file:
+            file.write(b"jpeg")
+        self.sampled = ([(1, 0.0, path)], 5.0, 10.0)
+        self.conf = {"api_base": "https://vision.example.com/v1",
+                     "api_key": "test-key", "model": "qwen3.8-omni-flash",
+                     "batch_size": 2, "max_retries": 1, "timeout_sec": 30}
+
+    def test_schema_failure_retries_with_repair_hint(self):
+        good = json.dumps({"observations": [
+            {"frame": "f_00001.jpg", "text": "画面语义", "verbatim": ""}]})
+        hints = []
+
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            hints.append(repair_hint)
+            return "抱歉，我无法处理这些图片" if len(hints) == 1 else good
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(self.sampled, self.conf)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(result["blocks"]), 1)
+        self.assertIsNone(hints[0])
+        self.assertIsNotNone(hints[1])
+        self.assertIn("observations", hints[1])
+
+    def test_truncated_json_retries_with_repair_hint(self):
+        good = json.dumps({"observations": [
+            {"frame": "f_00001.jpg", "text": "画面语义", "verbatim": ""}]})
+        hints = []
+
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            hints.append(repair_hint)
+            return '{"observations": [{"frame": "f_00001.jpg", "text": "被截' \
+                if len(hints) == 1 else good
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(self.sampled, self.conf)
+        self.assertEqual(result["status"], "ok")
+        self.assertIsNotNone(hints[1])
+
+
 if __name__ == "__main__":
     unittest.main()

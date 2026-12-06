@@ -643,10 +643,12 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertEqual(controller.extension_version(), "0.0.1")
         result = controller.install_extension(target)
         self.assertTrue(result["installed"], result)
+        source_version = setup_wizard._manifest_version(
+            controller.extension_source_dir())
         with open(os.path.join(target, "manifest.json"),
                   encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle).get("version"), "2.0.2")
-        self.assertEqual(controller.extension_version(), "2.0.2")
+            self.assertEqual(json.load(handle).get("version"), source_version)
+        self.assertEqual(controller.extension_version(), source_version)
 
     def test_install_extension_without_source_reports_error(self):
         opener = mock.Mock(return_value=(True, "edge", ""))
@@ -2563,3 +2565,53 @@ class SettingsActionLayoutTests(LocalAppDataSandboxMixin, unittest.TestCase):
         margins = card.layout().contentsMargins()
         self.assertEqual(margins.top(), setup_wizard.CARD_PAD)
         self.assertEqual(margins.right(), setup_wizard.CARD_PAD)
+
+
+class ExtensionRefreshTests(unittest.TestCase):
+    """升级刷新：随包插件版本变化时同步用户目录副本，不重跑向导。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-wizard-ext-refresh-")
+        self.addCleanup(self.temp.cleanup)
+        self.source = os.path.join(self.temp.name, "source")
+        self.target = os.path.join(self.temp.name, "target")
+        os.makedirs(self.source)
+        os.makedirs(self.target)
+        self._write_manifest(self.source, "2.0.3")
+        self._write_manifest(self.target, "2.0.2")
+        with open(os.path.join(self.source, "content.js"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("// new")
+
+    @staticmethod
+    def _write_manifest(directory, version):
+        with open(os.path.join(directory, "manifest.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"manifest_version": 3, "version": version}, handle)
+
+    def test_version_mismatch_refreshes_copy(self):
+        outcome = setup_wizard.refresh_extension_copy(self.source, self.target)
+        self.assertTrue(outcome["refreshed"])
+        self.assertEqual(outcome["from"], "2.0.2")
+        self.assertEqual(outcome["to"], "2.0.3")
+        self.assertEqual(
+            setup_wizard._manifest_version(self.target), "2.0.3")
+        self.assertTrue(os.path.isfile(os.path.join(self.target, "content.js")))
+
+    def test_same_version_is_noop(self):
+        self._write_manifest(self.target, "2.0.3")
+        outcome = setup_wizard.refresh_extension_copy(self.source, self.target)
+        self.assertFalse(outcome["refreshed"])
+        self.assertEqual(outcome["error"], "")
+
+    def test_missing_target_left_to_wizard(self):
+        shutil.rmtree(self.target)
+        outcome = setup_wizard.refresh_extension_copy(self.source, self.target)
+        self.assertFalse(outcome["refreshed"])
+        self.assertFalse(os.path.exists(self.target))
+
+    def test_missing_source_manifest_is_noop(self):
+        os.remove(os.path.join(self.source, "manifest.json"))
+        outcome = setup_wizard.refresh_extension_copy(self.source, self.target)
+        self.assertFalse(outcome["refreshed"])
+        self.assertEqual(outcome["to"], "")
