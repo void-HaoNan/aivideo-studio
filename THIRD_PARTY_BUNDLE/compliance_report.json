@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-06T14:58:37.637155+00:00",
+  "generated_at": "2026-12-06T15:30:35.019321+00:00",
   "tool": "packaging/collect_notices.py",
   "python": "3.12.10",
   "platform": "Windows-11-10.0.26300-SP0",
