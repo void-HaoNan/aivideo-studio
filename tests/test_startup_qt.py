@@ -380,6 +380,9 @@ class _ControllerStub:
     def skip_preferences(self):
         return None
 
+    def cloud_provider_options(self, group):
+        return [{"label": "DeepSeek", "key": "deepseek"}]
+
 
 if __name__ == "__main__":
     unittest.main()
