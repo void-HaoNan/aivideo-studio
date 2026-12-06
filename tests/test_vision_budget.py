@@ -149,7 +149,7 @@ class VisionFrameBudgetTest(VisionBudgetTestBase):
         payload = json.dumps({"observations": []})
         with mock.patch.object(vision_understanding, "_post", return_value=payload) as post:
             result = vision_understanding.run_vision((frames, 5.0, 2000.0), self.conf())
-        self.assertLessEqual(post.call_count, 4)
+        self.assertLessEqual(post.call_count, 6)
         names = self.sent_frames(post)
         self.assertLessEqual(len(names), 24)
         self.assertEqual(names[0], os.path.basename(frames[0][2]))
@@ -177,7 +177,7 @@ class VisionPayloadTest(VisionBudgetTestBase):
 
     def test_payload_sets_default_max_tokens(self):
         _, payload = self._post_with_fake_api(self.conf())
-        self.assertEqual(payload["max_tokens"], 2048)
+        self.assertEqual(payload["max_tokens"], 4096)
         self.assertEqual(payload["model"], "qwen3.8-omni-flash")
         self.assertEqual(payload["response_format"], {"type": "json_object"})
 
@@ -188,6 +188,19 @@ class VisionPayloadTest(VisionBudgetTestBase):
     def test_payload_rejects_absurd_max_tokens(self):
         _, payload = self._post_with_fake_api(self.conf(max_tokens=10 ** 9))
         self.assertEqual(payload["max_tokens"], 4096)
+
+    def test_truncated_response_raises_actionable_error(self):
+        frames = self.frames(1)
+        response = _FakeResponse({
+            "choices": [{"message": {"content": '{"observations": ['},
+                         "finish_reason": "length"}],
+            "usage": {"total_tokens": 10}})
+        with mock.patch.object(vision_understanding.urllib.request, "urlopen",
+                               return_value=response):
+            with self.assertRaises(ValueError) as ctx:
+                vision_understanding._post(self.conf(), frames)
+        self.assertIn("截断", str(ctx.exception))
+        self.assertEqual(ctx.exception.usage, {"total_tokens": 10})
 
 
 class VisionExampleConfigTest(unittest.TestCase):

@@ -43,10 +43,10 @@
   "api_base": "",
   "model": "qwen3.8-omni-flash",
   "max_frames": 24,
-  "max_batches": 4,
-  "batch_size": 6,
+  "max_batches": 6,
+  "batch_size": 4,
   "max_retries": 1,
-  "max_tokens": 1200,
+  "max_tokens": 4096,
   "timeout_sec": 120
  },
  "paths": {

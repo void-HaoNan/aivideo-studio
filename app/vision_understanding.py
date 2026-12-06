@@ -24,12 +24,15 @@ REPAIR_HINT = ("上次输出不符合要求（%s）。请只输出一个完整�
                '{"observations":[{"frame":"输入帧名","text":"画面语义",'
                '"verbatim":"画面原文"}]}，不要输出任何其他文字，确保 JSON 完整不被截断。')
 
+TRUNCATION_MESSAGE = ("画面语义模型输出被截断（finish_reason=length）："
+                      "请减小 vision.batch_size 或增大 vision.max_tokens")
+
 DEFAULT_MODEL = "qwen3.8-omni-flash"
 VISION_MODEL_WARNING = "该模型可能不支持视觉理解"
 VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
-DEFAULT_MAX_TOKENS = 2048
+DEFAULT_MAX_TOKENS = 4096
 DEFAULT_MAX_FRAMES = 24
-DEFAULT_MAX_BATCHES = 4
+DEFAULT_MAX_BATCHES = 6
 MAX_TOKENS_LIMIT = 4096
 MAX_FRAMES_LIMIT = 48
 MAX_BATCHES_LIMIT = 8
@@ -414,6 +417,15 @@ def _post(conf, frames, stream=None, on_status=None, repair_hint=None):
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError("画面语义模型响应结构不完整") from exc
     usage = data.get("usage") if isinstance(data, dict) else None
+    finish_reason = ""
+    try:
+        finish_reason = str(data["choices"][0].get("finish_reason") or "")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    if finish_reason == "length":
+        error = ValueError(TRUNCATION_MESSAGE)
+        error.usage = usage
+        raise error
     return _VisionReply(content_value, usage)
 
 
@@ -442,6 +454,10 @@ def _post_stream(conf, url, key, payload, model, on_status=None):
                              "fallback": result.fallback,
                              "fallback_reason": result.fallback_reason,
                              "chunks": result.chunks})
+    if result.finish_reason == "length":
+        error = ValueError(TRUNCATION_MESSAGE)
+        error.usage = result.usage
+        raise error
     return reply
 
 
@@ -497,7 +513,7 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
         _emit_status(on_status, {"type": "status", "phase": "skipped",
                                  "reason": error})
         return result
-    batch_size = _bounded_int(conf, "batch_size", 6, 1, 12)
+    batch_size = _bounded_int(conf, "batch_size", 4, 1, 12)
     retries = _bounded_int(conf, "max_retries", 1, 0, 2)
     max_frames = _bounded_int(conf, "max_frames", DEFAULT_MAX_FRAMES, 1, MAX_FRAMES_LIMIT)
     max_batches = _bounded_int(conf, "max_batches", DEFAULT_MAX_BATCHES, 1, MAX_BATCHES_LIMIT)
@@ -599,6 +615,9 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                 errors.append(last_error)
                 if isinstance(exc, ValueError):
                     repair_hint = REPAIR_HINT % str(exc)[:120]
+                    if str(exc) == TRUNCATION_MESSAGE:
+                        # 确定性截断：同样预算重试必然再次截断，不浪费调用。
+                        break
             finally:
                 # 成功与失败都按上游真实 usage 入账；没拿到 usage 的尝试不写。
                 if attempt_usage:

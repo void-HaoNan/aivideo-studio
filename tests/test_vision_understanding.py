@@ -281,6 +281,20 @@ class VisionRepairRetryTest(unittest.TestCase):
         self.assertIsNotNone(hints[1])
         self.assertIn("observations", hints[1])
 
+    def test_deterministic_truncation_skips_retry(self):
+        calls = []
+
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            calls.append(repair_hint)
+            raise ValueError(vision_understanding.TRUNCATION_MESSAGE)
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(self.sampled, self.conf)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("截断", result["error"])
+
     def test_truncated_json_retries_with_repair_hint(self):
         good = json.dumps({"observations": [
             {"frame": "f_00001.jpg", "text": "画面语义", "verbatim": ""}]})
