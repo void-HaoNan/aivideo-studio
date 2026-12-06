@@ -103,7 +103,7 @@ class LifespanAndSecurityTest(_ApiBase):
     def test_healthz_keeps_exact_contract_and_version_constant(self):
         self.assertEqual(main.healthz(),
                          {"service": "video-asr", "status": "ok"})
-        self.assertEqual(main.APP_VERSION, "2.0.1")
+        self.assertEqual(main.APP_VERSION, "2.0.2")
         self.assertEqual(main.SERVICE_ID, "video-asr")
 
     def test_docs_are_disabled_by_default(self):
@@ -155,7 +155,7 @@ class LifespanAndSecurityTest(_ApiBase):
                          "img-src 'self' data: blob:", "media-src 'self' blob:",
                          "connect-src 'self'", "frame-ancestors 'none'"):
             self.assertIn(fragment, csp)
-        self.assertEqual(headers["x-app-version"], "2.0.1")
+        self.assertEqual(headers["x-app-version"], "2.0.2")
 
     def test_optional_app_token_protects_writes_and_sensitive_gets(self):
         with mock.patch.dict(os.environ, {"AIVIDEO_APP_TOKEN": "shell-token"}):
@@ -640,7 +640,7 @@ class ExportQaBatchTest(_ApiBase):
 
             status, body = get("/api/system/info")
             self.assertEqual(status, 200)
-            self.assertEqual(json.loads(body)["version"], "2.0.1")
+            self.assertEqual(json.loads(body)["version"], "2.0.2")
         with mock.patch.object(main.pipeline, "load_config", return_value={}), \
                 mock.patch.object(env_check, "check_environment", return_value={}):
             self.assertEqual(get("/api/system/environment")[0], 200)

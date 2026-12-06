@@ -402,14 +402,14 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
 
     def test_cli_rows_incompatible_is_red_and_points_to_manual_import(self):
         item = self._cli_item(cli_updates(douyin={
-            "version": "2.0.1", "latest": "2.0.0",
+            "version": "2.0.2", "latest": "2.0.0",
             "update_available": False, "compatible": False}), "cli_douyin")
         self.assertEqual(item["badge"], "版本不兼容")
         self.assertEqual(item["badge_kind"], "err")
         self.assertEqual(item["detail_kind"], "err")
         self.assertIn("1.x", item["detail"])
         self.assertIn("手动粘贴", item["detail"])
-        self.assertIn("2.0.1", item["detail"])
+        self.assertIn("2.0.2", item["detail"])
 
     def test_cli_rows_installed_current_is_green(self):
         item = self._cli_item(cli_updates(), "cli_bili")
@@ -599,9 +599,9 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         os.makedirs(target)
         with open(os.path.join(target, "manifest.json"), "w",
                   encoding="utf-8") as handle:
-            handle.write('{"manifest_version": 3, "version": "2.0.1"}')
+            handle.write('{"manifest_version": 3, "version": "2.0.2"}')
         self.assertTrue(controller.extension_installed())
-        self.assertEqual(controller.extension_version(), "2.0.1")
+        self.assertEqual(controller.extension_version(), "2.0.2")
 
     def test_install_extension_copies_full_tree_and_overwrites(self):
         opener = mock.Mock(return_value=(True, "edge", ""))
@@ -630,8 +630,8 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertTrue(result["installed"], result)
         with open(os.path.join(target, "manifest.json"),
                   encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle).get("version"), "2.0.1")
-        self.assertEqual(controller.extension_version(), "2.0.1")
+            self.assertEqual(json.load(handle).get("version"), "2.0.2")
+        self.assertEqual(controller.extension_version(), "2.0.2")
 
     def test_install_extension_without_source_reports_error(self):
         opener = mock.Mock(return_value=(True, "edge", ""))
@@ -1601,7 +1601,7 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
 
     def test_cli_row_incompatible_is_red(self):
         payload = cli_updates(bili={
-            "version": "2.0.1", "latest": "2.0.0",
+            "version": "2.0.2", "latest": "2.0.0",
             "update_available": False, "compatible": False})
         responses = self.base_responses({
             ("GET", CLI_UPDATES_PATH): [(200, payload)]})
