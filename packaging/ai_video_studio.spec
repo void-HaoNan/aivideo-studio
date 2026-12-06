@@ -5,8 +5,9 @@
 
     pyinstaller --noconfirm --clean packaging/ai_video_studio.spec
 
-CPU-only 是默认变体（不收集约 1.9GB 的 NVIDIA CUDA/cuDNN 轮子）。仅当需要
-GPU 加速包时设置 ``AIVIDEO_CPU_ONLY=0`` 再构建::
+CPU-only 是默认变体（不收集约 2GB 的 NVIDIA CUDA/cuDNN 轮子）。GPU 加速包
+设置 ``AIVIDEO_CPU_ONLY=0`` 再构建，此时显式收集已安装的 nvidia/* 运行库
+（cuBLAS/cuDNN/nvrtc/cudart）与 ctranslate2 自带 DLL::
 
     set AIVIDEO_CPU_ONLY=0
     pyinstaller --noconfirm --clean packaging/ai_video_studio.spec
@@ -162,6 +163,23 @@ hiddenimports = [
     "setup_wizard",
 ]
 
+# GPU 变体（AIVIDEO_CPU_ONLY=0）：ctranslate2 运行期才 LoadLibrary CUDA，
+# 二进制依赖分析收不到 NVIDIA 轮子，必须按已安装的 nvidia/* 显式收集，
+# 保持 nvidia/<pkg>/bin 布局；冻结后 asr_backends 以 _MEIPASS 为根搜索。
+# ctranslate2 自带 DLL（cudnn 加载器 stub 等）一并收集，与源码环境一致。
+if not CPU_ONLY:
+    from PyInstaller.utils.hooks import collect_dynamic_libs
+    binaries.extend(collect_dynamic_libs("ctranslate2"))
+    _nv_spec = importlib.util.find_spec("nvidia")
+    if _nv_spec and _nv_spec.submodule_search_locations:
+        # nvidia/* 是无 __init__.py 的命名空间子包，pkgutil.iter_modules
+        # 会跳过，直接按目录枚举。
+        for _nv_root in _nv_spec.submodule_search_locations:
+            for _nv_dir in sorted(Path(_nv_root).iterdir()):
+                if _nv_dir.is_dir() and (_nv_dir / "bin").is_dir():
+                    binaries.extend(
+                        collect_dynamic_libs("nvidia." + _nv_dir.name))
+
 # pywebview 是可选窗口依赖：装了才打入，未装时启动器自动回退系统浏览器。
 if importlib.util.find_spec("webview") is not None:
     hiddenimports.extend([
@@ -193,8 +211,8 @@ analysis = Analysis(
     noarchive=False,
 )
 
-# 合规过滤钩子：Analysis 之后再去一次 NVIDIA 二进制，覆盖 hook 自动收集
-# 进来的 nvidia 目录等（excludes 只能按模块名排除）。GPL 编码器保留。
+# 合规过滤钩子：Analysis 之后再去一次 NVIDIA 二进制，覆盖显式收集与
+# 依赖分析进来的 nvidia 目录等（excludes 只能按模块名排除）。GPL 编码器保留。
 analysis.binaries = cf.filter_binaries(analysis.binaries, cpu_only=CPU_ONLY)
 analysis.binaries = cf.replace_system_runtime_binaries(analysis.binaries)
 analysis.datas = cf.filter_datas(analysis.datas, cpu_only=CPU_ONLY)

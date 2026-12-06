@@ -103,8 +103,20 @@ def _close_generator(gen):
 
 
 # ---------------------------------------------------------------- 本地后端
+def _runtime_lib_base():
+    """CUDA 运行库的搜索根目录。
+
+    源码运行用 pip 的 purelib；PyInstaller 冻结后 purelib 指向不存在的
+    ``_internal/Lib/site-packages``，必须改用 ``_MEIPASS``（_internal 根），
+    打包时 NVIDIA DLL 与 ctranslate2 自带 DLL 都落在这下面。
+    """
+    if getattr(sys, "frozen", False):
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    return sysconfig.get_paths()["purelib"]
+
+
 def _setup_cuda_dlls():
-    nvidia_dir = os.path.join(sysconfig.get_paths()["purelib"], "nvidia")
+    nvidia_dir = os.path.join(_runtime_lib_base(), "nvidia")
     if not os.path.isdir(nvidia_dir):
         return
     for bin_dir in glob.glob(os.path.join(nvidia_dir, "*", "bin")):
@@ -139,7 +151,7 @@ _CUDA_LIBRARY_GROUPS = (
 
 def _cuda_library_dirs():
     """ctranslate2 查找 CUDA 运行库的目录：pip 的 nvidia/*/bin 与自带 DLL 目录。"""
-    purelib = sysconfig.get_paths()["purelib"]
+    purelib = _runtime_lib_base()
     dirs = list(glob.glob(os.path.join(purelib, "nvidia", "*", "bin")))
     bundled = os.path.join(purelib, "ctranslate2")
     if os.path.isdir(bundled):

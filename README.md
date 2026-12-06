@@ -436,7 +436,7 @@ pyinstaller --noconfirm --clean packaging\ai_video_studio.spec
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" packaging\installer.iss
 ```
 
-- **CPU-only 默认**：`AIVIDEO_CPU_ONLY` 默认开启；设为 `0` 才构建 CUDA 变体。CPU-only 会剔除 `nvidia-*` 轮子、NVIDIA 命名空间与散落的 CUDA/cuDNN DLL，GPU 组件不混入同一个安装包。
+- **CPU-only 默认**：`AIVIDEO_CPU_ONLY` 默认开启；设为 `0` 才构建 CUDA 变体。CPU-only 会剔除 `nvidia-*` 轮子、NVIDIA 命名空间与散落的 CUDA/cuDNN DLL，GPU 组件不混入同一个安装包。CUDA 变体显式收集构建机已安装的 `nvidia/*` 运行库（cuBLAS/cuDNN/nvrtc/cudart，约 2GB）与 ctranslate2 自带 DLL，安装后无需另装 CUDA 即可在受支持的 NVIDIA 显卡上启用 GPU 转写；安装包体积相应增大。
 - **三个可执行入口**：spec 构建主程序 `AIVideoStudio.exe`、`yt-dlp.exe` 与 `aivideo-cli.exe`，三者共享 `_internal`；`aivideo-cli` 使用独立 Analysis 与隐藏导入。
 - **发布门禁**：发布构建要求构建机安装 PySide6（首次设置向导），并要求 `SOURCE_OFFER.md` 已生成且不含占位符；缺失时构建失败，只有显式关闭门禁的本地非发布构建可以跳过。
 - **随包工具**：`packaging/vendor_tools.py` 从构建机定位 ffmpeg/ffprobe，记录版本、来源、SHA-256 与许可义务到 `vendor_binaries.json`；缺工具时构建直接失败。RapidOCR 的 `config.yaml` 与 ONNX 模型显式收集。

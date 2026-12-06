@@ -380,5 +380,48 @@ class TranscribeDeviceMatrixTest(unittest.TestCase):
         self.assertEqual(result["meta"]["device_fallback_from"], "cuda")
 
 
+class CudaLibraryPathTest(unittest.TestCase):
+    """冻结态 CUDA 运行库搜索路径：purelib 冻结后失效，必须回退 _MEIPASS。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-cudadll-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = self.temp.name
+        os.makedirs(os.path.join(self.base, "nvidia", "cublas", "bin"))
+        os.makedirs(os.path.join(self.base, "nvidia", "cudnn", "bin"))
+        os.makedirs(os.path.join(self.base, "ctranslate2"))
+
+    def test_source_mode_uses_purelib(self):
+        import sysconfig
+        with mock.patch.object(sys, "frozen", False, create=True):
+            self.assertEqual(asr_backends._runtime_lib_base(),
+                             sysconfig.get_paths()["purelib"])
+
+    def test_frozen_mode_uses_meipass(self):
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "_MEIPASS", self.base, create=True):
+            self.assertEqual(asr_backends._runtime_lib_base(), self.base)
+            dirs = asr_backends._cuda_library_dirs()
+        self.assertIn(os.path.join(self.base, "nvidia", "cublas", "bin"), dirs)
+        self.assertIn(os.path.join(self.base, "nvidia", "cudnn", "bin"), dirs)
+        self.assertIn(os.path.join(self.base, "ctranslate2"), dirs)
+
+    def test_frozen_setup_registers_nvidia_bin_dirs(self):
+        added = []
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "_MEIPASS", self.base, create=True), \
+                mock.patch.dict(os.environ), \
+                mock.patch.object(os, "add_dll_directory",
+                                  side_effect=lambda p: added.append(p)):
+            asr_backends._setup_cuda_dlls()
+            path_dirs = os.environ["PATH"].split(os.pathsep)
+        cublas = os.path.join(self.base, "nvidia", "cublas", "bin")
+        cudnn = os.path.join(self.base, "nvidia", "cudnn", "bin")
+        self.assertIn(cublas, added)
+        self.assertIn(cudnn, added)
+        self.assertIn(cublas, path_dirs)
+        self.assertIn(cudnn, path_dirs)
+
+
 if __name__ == "__main__":
     unittest.main()
