@@ -293,8 +293,9 @@ class VisionRepairRetryTest(unittest.TestCase):
             result = vision_understanding.run_vision(self.sampled, self.conf)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["status"], "failed")
+        # 批次已是单帧、无从再拆：文案必须如实，不能声称"已自动降低批次"。
         self.assertEqual(result["error"],
-                         vision_understanding.TRUNCATION_USER_MESSAGE)
+                         vision_understanding.TRUNCATION_SINGLE_MESSAGE)
 
     def test_truncated_json_retries_with_repair_hint(self):
         good = json.dumps({"observations": [
@@ -367,8 +368,36 @@ class VisionBatchSplitTest(unittest.TestCase):
             result = vision_understanding.run_vision(self.sampled, self.conf)
         self.assertEqual(result["status"], "partial")
         self.assertEqual(len(result["blocks"]), 3)
+        # 失败发生在单帧子批（f_00004），无从再拆：文案必须如实。
         self.assertEqual(result["error"],
-                         vision_understanding.TRUNCATION_USER_MESSAGE)
+                         vision_understanding.TRUNCATION_SINGLE_MESSAGE)
+
+    def test_split_budget_exhaustion_stops_and_reports(self):
+        """拆批子调用有全局预算：耗尽即停，如实上报，不无限放大计费。"""
+        frames = []
+        for idx in range(5, 13):
+            path = os.path.join(self.temp.name, f"f_{idx:05d}.jpg")
+            with open(path, "wb") as file:
+                file.write(b"jpeg" + bytes([idx]))
+            frames.append((idx, float(idx - 1) * 5, path))
+        sampled = (self.sampled[0] + frames, 5.0, 60.0)
+        events = []
+        calls = []
+
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            calls.append(len(batch))
+            raise ValueError(vision_understanding.TRUNCATION_MESSAGE)
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(
+                sampled, self.conf, on_status=events.append)
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(any(e.get("error") ==
+                            vision_understanding.TRUNCATION_BUDGET_MESSAGE
+                            for e in events))
+        # 预算 = max(帧数 12, 2*4-1=7) = 12 次子调用 + 3 次整批 = 15 次封顶。
+        self.assertLessEqual(len(calls), 15)
 
     def test_split_down_to_single_frame(self):
         calls = []

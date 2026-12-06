@@ -25,6 +25,8 @@ browser_profile/
 cookies/
 
 # ===== 缓存与编译产物 =====
+# 源码模式下 data_dir 就是仓库根，douyin_official 会写 cache/douyin-official-status.json
+cache/
 __pycache__/
 *.pyc
 *.pyo

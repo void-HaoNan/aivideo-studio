@@ -401,7 +401,24 @@ def refresh_extension_copy(source_dir=None, target_dir=None):
         result["from"], result["to"] = old, new
         if not new or new == old:
             return result
-        shutil.copytree(source, target, dirs_exist_ok=True)
+        # 原子替换：直接 copytree(dirs_exist_ok=True) 中途失败会留下半新半旧的
+        # 插件目录，扩展会静默损坏而用户只看到一条日志。先整体拷到同级临时目录，
+        # 再用 rename 换上；换不上就把旧目录挪回来。
+        staging = target + ".new"
+        backup = target + ".old"
+        if os.path.isdir(staging):
+            shutil.rmtree(staging, ignore_errors=True)
+        shutil.copytree(source, staging)
+        if os.path.isdir(backup):
+            shutil.rmtree(backup, ignore_errors=True)
+        os.replace(target, backup)
+        try:
+            os.replace(staging, target)
+        except OSError:
+            os.replace(backup, target)
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
         result["refreshed"] = True
     except OSError as exc:
         result["error"] = str(exc)[:200]

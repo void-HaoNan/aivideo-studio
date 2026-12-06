@@ -25,8 +25,13 @@ REPAIR_HINT = ("上次输出不符合要求（%s）。请只输出一个完整�
                '"verbatim":"画面原文"}]}，不要输出任何其他文字，确保 JSON 完整不被截断。')
 
 TRUNCATION_MESSAGE = ("画面语义模型输出被截断（finish_reason=length）："
-                      "请减小 vision.batch_size 或增大 vision.max_tokens")
+                      "请减小 vision.batch_size；vision.max_tokens 已达上限，"
+                      "无法再调大")
 TRUNCATION_USER_MESSAGE = "画面语义输出过长，已自动降低批次仍失败，可尝试更换视觉模型"
+# 批次已拆到单帧仍被截断：没有再拆的余地，文案不能声称"已自动降低批次"。
+TRUNCATION_SINGLE_MESSAGE = "画面语义输出过长，单帧批次仍被截断，可尝试更换视觉模型"
+# 拆批递归有全局调用预算；耗尽后继续拆只会放大计费与耗时。
+TRUNCATION_BUDGET_MESSAGE = "画面语义输出过长，拆分批次已达调用预算上限，已停止继续拆分"
 
 DEFAULT_MODEL = "qwen3.8-omni-flash"
 VISION_MODEL_WARNING = "该模型可能不支持视觉理解"
@@ -413,20 +418,23 @@ def _post(conf, frames, stream=None, on_status=None, repair_hint=None):
             raise VisionHTTPError(
                 status, f"画面语义请求鉴权/配置失败（{message}）") from exc
         raise
-    try:
-        content_value = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise ValueError("画面语义模型响应结构不完整") from exc
     usage = data.get("usage") if isinstance(data, dict) else None
     finish_reason = ""
     try:
         finish_reason = str(data["choices"][0].get("finish_reason") or "")
     except (KeyError, IndexError, TypeError, AttributeError):
         pass
-    if finish_reason == "length":
+    # 截断判定必须排在取 content 之前：被截断的响应常常缺 message，
+    # 先取 content 会抛"响应结构不完整"，导致自动拆批降级与跳过重试全部失效。
+    # 部分 OpenAI 兼容厂商用 "max_tokens" 作为 length 的别名。
+    if finish_reason in ("length", "max_tokens"):
         error = ValueError(TRUNCATION_MESSAGE)
         error.usage = usage
         raise error
+    try:
+        content_value = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("画面语义模型响应结构不完整") from exc
     return _VisionReply(content_value, usage)
 
 
@@ -455,7 +463,7 @@ def _post_stream(conf, url, key, payload, model, on_status=None):
                              "fallback": result.fallback,
                              "fallback_reason": result.fallback_reason,
                              "chunks": result.chunks})
-    if result.finish_reason == "length":
+    if result.finish_reason in ("length", "max_tokens"):
         error = ValueError(TRUNCATION_MESSAGE)
         error.usage = result.usage
         raise error
@@ -533,19 +541,32 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
     fallback_batches = 0
     fallback_reason = ""
     batches_total = (len(frames) + batch_size - 1) // batch_size
+    # 拆批降级的全局子调用预算。拆批最坏会把调用数放大到 2*batch_size-1 倍
+    # （batch_size=4 时每批 1+2+4=7 次），既放大真实计费又可能把单任务拖到
+    # timeout_sec×调用数。预算取「帧数」与「单批完整拆分所需」的较大者：
+    # 小任务允许完整拆到单帧，大任务在帧数处封顶，避免全量拆分。
+    split_budget = max(len(frames), 2 * batch_size - 1)
+    split_calls = 0
     _emit_status(on_status, {"type": "status", "phase": "start",
                              "frames": len(frames), "batches": batches_total,
                              "stream": stream_enabled})
     class _BatchCancelled(Exception):
         pass
 
-    def _run_batch(batch, batch_index):
+    def _run_batch(batch, batch_index, split=False):
         """单批请求与重试；确定性截断时自动对半拆批降级。
 
         返回 ``(values, last_error)``：values 为 None 表示整批失败；
         拆批后部分成功时 values 保留成功半批的结果，last_error 非空。
+
+        ``split=True`` 表示这是拆批产生的子调用，受全局预算约束：预算耗尽后
+        不再发起新的子调用，直接如实上报，避免无限放大计费与耗时。
         """
-        nonlocal streamed_batches, fallback_batches, fallback_reason
+        nonlocal streamed_batches, fallback_batches, fallback_reason, split_calls
+        if split:
+            if split_calls >= split_budget:
+                return None, TRUNCATION_BUDGET_MESSAGE
+            split_calls += 1
         values = None
         last_error = ""
         repair_hint = None
@@ -633,15 +654,16 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                                      "total": batches_total,
                                      "frames": len(batch),
                                      "into": [mid, len(batch) - mid]})
-            left_values, left_error = _run_batch(batch[:mid], batch_index)
-            right_values, right_error = _run_batch(batch[mid:], batch_index)
+            left_values, left_error = _run_batch(batch[:mid], batch_index, split=True)
+            right_values, right_error = _run_batch(batch[mid:], batch_index, split=True)
             merged = (left_values or []) + (right_values or [])
             error = left_error or right_error
             if left_values is None and right_values is None:
                 return None, error or TRUNCATION_USER_MESSAGE
             return merged, error
         if truncated:
-            return None, TRUNCATION_USER_MESSAGE
+            # 批次已拆到单帧，没有再拆的余地：文案不能声称"已自动降低批次"。
+            return None, TRUNCATION_SINGLE_MESSAGE
         if values is not None:
             return values, ""
         return None, last_error

@@ -202,6 +202,32 @@ class VisionPayloadTest(VisionBudgetTestBase):
         self.assertIn("截断", str(ctx.exception))
         self.assertEqual(ctx.exception.usage, {"total_tokens": 10})
 
+    def test_truncation_alias_max_tokens_recognized(self):
+        frames = self.frames(1)
+        response = _FakeResponse({
+            "choices": [{"message": {"content": '{"observations": ['},
+                         "finish_reason": "max_tokens"}],
+            "usage": {"total_tokens": 10}})
+        with mock.patch.object(vision_understanding.urllib.request, "urlopen",
+                               return_value=response):
+            with self.assertRaises(ValueError) as ctx:
+                vision_understanding._post(self.conf(), frames)
+        self.assertEqual(str(ctx.exception),
+                         vision_understanding.TRUNCATION_MESSAGE)
+
+    def test_truncation_detected_even_without_message_content(self):
+        """截断响应常缺 message：判定必须先于取 content，否则降级失效。"""
+        frames = self.frames(1)
+        response = _FakeResponse({
+            "choices": [{"finish_reason": "length"}],
+            "usage": {"total_tokens": 10}})
+        with mock.patch.object(vision_understanding.urllib.request, "urlopen",
+                               return_value=response):
+            with self.assertRaises(ValueError) as ctx:
+                vision_understanding._post(self.conf(), frames)
+        self.assertEqual(str(ctx.exception),
+                         vision_understanding.TRUNCATION_MESSAGE)
+
 
 class VisionExampleConfigTest(unittest.TestCase):
     def test_example_config_keeps_vision_off_with_safe_budget(self):
