@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-06T12:46:23.051362+00:00",
+  "generated_at": "2026-12-06T13:45:38.233436+00:00",
   "tool": "packaging/collect_notices.py",
   "python": "3.12.10",
   "platform": "Windows-11-10.0.26300-SP0",
-  "cpu_only": true,
+  "cpu_only": false,
   "package_count": 59,
   "license_file_count": 97,
   "missing_license": [
