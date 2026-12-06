@@ -2376,3 +2376,98 @@ class CloudWizardViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertTrue(tutorial.call_args[0][0].endswith("#extension"))
         self.assertTrue(result["tutorial"]["opened"])
         self.assertIn("教程", controller.extension_hint_text())
+
+
+class SettingsActionLayoutTests(LocalAppDataSandboxMixin, unittest.TestCase):
+    """向导设置页与主程序设置页共用按钮规格：36px 高、成组右对齐、留白一致。"""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtCore, QtWidgets
+        cls.QtWidgets = QtWidgets
+        cls.QtCore = QtCore
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make(self, responses=None):
+        controller = setup_wizard.WizardController(
+            BASE, TOKEN, http=FakeHttp(responses))
+        controller.load_settings()
+        dialog = setup_wizard._build_dialog(controller)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        return controller, dialog
+
+    def base_responses(self):
+        return {
+            ("GET", SETTINGS_PATH): [(200, SETTINGS)],
+            ("GET", ENVIRONMENT_PATH): [(200, ENV_READY)],
+            ("GET", DIARIZATION_PATH): [(200, DIA_MISSING)],
+            ("GET", CLI_UPDATES_PATH): [(200, cli_updates())],
+        }
+
+    def go_cloud(self, dialog):
+        page = dialog.page(setup_wizard.STEP_WELCOME)
+        page.privacy_box.setChecked(True)
+        page.copyright_box.setChecked(True)
+        for _ in range(3):
+            dialog.next()
+        return dialog.currentPage()
+
+    def test_layout_tokens_match_main_settings_page(self):
+        self.assertEqual(setup_wizard.CONTROL_HEIGHT, 36)
+        self.assertEqual(setup_wizard.ACTION_GAP, 8)
+        self.assertEqual(setup_wizard.CARD_PAD, 12)
+
+    def test_cloud_action_buttons_share_36px_height(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        self.app.processEvents()
+        for group in ("summary", "vision"):
+            fetch = page.group_widgets[group]["fetch"]
+            self.assertEqual(fetch.minimumHeight(),
+                             setup_wizard.CONTROL_HEIGHT,
+                             "获取模型列表按钮必须统一 36px 高")
+            self.assertEqual(fetch.maximumHeight(),
+                             setup_wizard.CONTROL_HEIGHT)
+        for group in ("summary", "asr", "vision", "search"):
+            tutorial = page.group_widgets[group]["tutorial"]
+            self.assertEqual(tutorial.minimumHeight(),
+                             setup_wizard.CONTROL_HEIGHT,
+                             "卡片头部的教程按钮必须与同类按钮同高")
+        for button in (dialog.back_button, dialog.skip_button,
+                       dialog.primary_button):
+            self.assertEqual(button.height(), setup_wizard.CONTROL_HEIGHT)
+
+    def test_cloud_action_group_is_right_aligned_with_shared_gap(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        self.app.processEvents()
+        for group in ("summary", "vision"):
+            fetch = page.group_widgets[group]["fetch"]
+            row = page.group_widgets[group]["fetch_row"]
+            self.assertIsNotNone(row, "操作按钮必须放在独立操作组里")
+            self.assertEqual(row.spacing(), setup_wizard.ACTION_GAP)
+            self.assertIsNotNone(row.itemAt(0).spacerItem(),
+                                 "操作组必须用弹性空白把按钮推到右侧")
+            self.assertIs(row.itemAt(row.count() - 1).widget(), fetch)
+
+    def test_card_padding_top_equals_right_and_layout_gap_is_shared(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        self.app.processEvents()
+        for card in page.cards:
+            layout = card.layout()
+            margins = layout.contentsMargins()
+            self.assertEqual(margins.top(), setup_wizard.CARD_PAD)
+            self.assertEqual(margins.right(), setup_wizard.CARD_PAD)
+            self.assertEqual(margins.bottom(), setup_wizard.CARD_PAD)
+            self.assertEqual(layout.spacing(), setup_wizard.ACTION_GAP)
+
+        preferences = dialog.page(setup_wizard.STEP_PREFERENCES)
+        self.app.processEvents()
+        card = getattr(preferences, "card", None)
+        self.assertIsNotNone(card, "处理偏好页缺少卡片引用，无法校验留白")
+        margins = card.layout().contentsMargins()
+        self.assertEqual(margins.top(), setup_wizard.CARD_PAD)
+        self.assertEqual(margins.right(), setup_wizard.CARD_PAD)

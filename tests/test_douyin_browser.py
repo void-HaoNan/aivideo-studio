@@ -4,8 +4,10 @@
 下载浏览器（``browser_profile``）与官方 ``douyin-open-cli`` 是两套独立会话：
 这里只检查浏览器配置里是否存在 ``sessionid`` / ``sessionid_ss`` Cookie，只读
 Cookie 的 host/name，不读取值；查询前把数据库复制到临时目录，避免与正在运行
-的 Edge 争锁。所有用例离线：SQLite 夹具自建 Cookie 文件，启动器全部 mock，
-HTTP 端点走进程内 ASGI 调用。
+的 Edge 争锁。Cookie 库锁库/缺失/损坏时走 DOM 备用检测（测试注入探测桩，绝不
+启动真实浏览器）；登录窗口置顶只验证调用顺序与失败降级，ctypes 枚举被 mock。
+所有用例离线：SQLite 夹具自建 Cookie 文件，启动器全部 mock，HTTP 端点走进程内
+ASGI 调用。
 """
 import asyncio
 import json
@@ -13,6 +15,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -47,6 +50,11 @@ class BrowserSessionStateTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.data_dir = self.temp.name
         self.profile = os.path.join(self.data_dir, "browser_profile")
+        # 单测一律离线：默认 DOM 检测桩返回“无法判定”，需要覆写的用例显式注入。
+        self.probe = mock.patch.object(
+            douyin_browser, "_dom_login_probe", return_value=None)
+        self.probe.start()
+        self.addCleanup(self.probe.stop)
 
     def _network_cookie_path(self):
         return os.path.join(self.profile, "Default", "Network", "Cookies")
@@ -66,6 +74,9 @@ class BrowserSessionStateTests(unittest.TestCase):
         self.assertFalse(state["logged_in"])
         self.assertEqual(state["cookie_count"], 0)
         self.assertIn("未登录", state["hint"])
+        self.assertEqual(state["via"], "dom",
+                         "Cookie 库读不到时必须走 DOM 备用检测")
+        self.assertEqual(state["reason"], "dom_unavailable")
 
     def test_network_cookie_with_sessionid_is_logged_in(self):
         _write_cookies(self._network_cookie_path(), [
@@ -147,6 +158,9 @@ class BrowserSessionStateTests(unittest.TestCase):
         self.assertTrue(state["profile_exists"])
         self.assertFalse(state["logged_in"])
         self.assertEqual(state["cookie_count"], 0)
+        self.assertEqual(state["via"], "dom",
+                         "Cookie 库损坏时必须尝试 DOM 备用检测")
+        self.assertEqual(state["reason"], "dom_unavailable")
 
     def test_original_cookie_file_is_left_untouched(self):
         path = self._network_cookie_path()
@@ -156,6 +170,139 @@ class BrowserSessionStateTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(os.path.getsize(path), before)
 
+    def test_sqlite_verdict_skips_dom_probe_and_reports_via(self):
+        _write_cookies(self._network_cookie_path(), [
+            (".douyin.com", "sessionid", "value-a"),
+        ])
+        probe = mock.patch.object(
+            douyin_browser, "_dom_login_probe",
+            side_effect=AssertionError("sqlite 可读时不得启动浏览器探测"))
+        with probe as called:
+            state = douyin_browser.browser_session_state(self.data_dir)
+        called.assert_not_called()
+        self.assertEqual(state["via"], "sqlite")
+        self.assertEqual(state["reason"], "cookie_found")
+
+    def test_readable_cookie_file_without_login_cookie_is_definitive(self):
+        _write_cookies(self._network_cookie_path(), [
+            (".douyin.com", "ttwid", "value-b"),
+        ])
+        with mock.patch.object(
+                douyin_browser, "_dom_login_probe",
+                side_effect=AssertionError("无需回退")):
+            state = douyin_browser.browser_session_state(self.data_dir)
+        self.assertFalse(state["logged_in"])
+        self.assertEqual(state["via"], "sqlite")
+        self.assertEqual(state["reason"], "cookie_absent")
+
+    def test_missing_profile_is_definitive_without_probe(self):
+        with mock.patch.object(
+                douyin_browser, "_dom_login_probe",
+                side_effect=AssertionError("无 profile 时没有可探测的会话")):
+            state = douyin_browser.browser_session_state(self.data_dir)
+        self.assertEqual(state["via"], "sqlite")
+        self.assertEqual(state["reason"], "profile_missing")
+        self.assertIn("未创建配置", state["hint"])
+
+    def test_logged_in_hint_mentions_saved_login_state(self):
+        _write_cookies(self._network_cookie_path(), [
+            (".douyin.com", "sessionid", "value-a"),
+        ])
+        state = douyin_browser.browser_session_state(self.data_dir)
+        self.assertIn("已保存登录状态到本机浏览器配置，后续下载自动生效",
+                      state["hint"])
+        self.assertIn("已保存登录状态到本机浏览器配置，后续下载自动生效",
+                      douyin_browser.READY_HINT)
+
+
+class DomFallbackTests(unittest.TestCase):
+    """sqlite 读不到（锁库/文件不存在/损坏）时用 playwright 页面检测兜底。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="douyin-dom-fallback-")
+        self.addCleanup(self.temp.cleanup)
+        self.data_dir = self.temp.name
+        self.profile = os.path.join(self.data_dir, "browser_profile")
+        self.cookie_path = os.path.join(
+            self.profile, "Default", "Network", "Cookies")
+
+    def _state(self, probe, timeout=15.0):
+        return douyin_browser.browser_session_state(
+            self.data_dir, dom_probe=probe, probe_timeout=timeout)
+
+    def test_locked_database_falls_back_to_dom_login(self):
+        os.makedirs(os.path.dirname(self.cookie_path))
+        with mock.patch.object(
+                douyin_browser, "_count_login_cookies",
+                side_effect=sqlite3.OperationalError("database is locked")):
+            state = self._state(lambda *a, **k: True)
+        self.assertTrue(state["logged_in"])
+        self.assertEqual(state["via"], "dom")
+        self.assertEqual(state["reason"], "dom_logged_in")
+        self.assertIn("已保存登录状态到本机浏览器配置，后续下载自动生效",
+                      state["hint"])
+
+    def test_missing_cookie_file_falls_back_to_dom(self):
+        os.makedirs(self.profile)
+        probe = mock.Mock(return_value=True)
+        state = self._state(probe)
+        probe.assert_called_once()
+        self.assertTrue(state["logged_in"])
+        self.assertEqual(state["via"], "dom")
+
+    def test_dom_probe_not_logged_in_reports_reason(self):
+        os.makedirs(self.profile)
+        state = self._state(lambda *a, **k: False)
+        self.assertFalse(state["logged_in"])
+        self.assertEqual(state["via"], "dom")
+        self.assertEqual(state["reason"], "dom_logged_out")
+        self.assertIn("登录浏览器", state["hint"])
+
+    def test_dom_probe_exception_does_not_block(self):
+        os.makedirs(self.profile)
+
+        def probe(*_args, **_kwargs):
+            raise OSError("browser launch failed")
+
+        state = self._state(probe)
+        self.assertFalse(state["logged_in"])
+        self.assertEqual(state["via"], "dom")
+        self.assertEqual(state["reason"], "dom_unavailable")
+
+    def test_dom_probe_timeout_is_bounded_and_reports_timeout(self):
+        os.makedirs(self.profile)
+
+        def slow_probe(*_args, **_kwargs):
+            time.sleep(0.6)
+            return True
+
+        started = time.monotonic()
+        state = self._state(slow_probe, timeout=0.1)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 0.5, "DOM 检测超时必须按时返回，不阻塞状态接口")
+        self.assertFalse(state["logged_in"])
+        self.assertEqual(state["via"], "dom")
+        self.assertEqual(state["reason"], "dom_timeout")
+
+    def test_timeout_is_capped_at_fifteen_seconds(self):
+        self.assertLessEqual(douyin_browser.DOM_PROBE_TIMEOUT, 15.0)
+
+    def test_probe_dict_result_is_honoured(self):
+        os.makedirs(self.profile)
+        state = self._state(lambda *a, **k: {
+            "logged_in": True, "reason": "dom_avatar_visible"})
+        self.assertTrue(state["logged_in"])
+        self.assertEqual(state["via"], "dom")
+        self.assertEqual(state["reason"], "dom_avatar_visible")
+
+    def test_dom_classifier_uses_login_indicators(self):
+        classify = douyin_browser.classify_login_dom
+        self.assertTrue(classify("发布作品 私信", False))
+        self.assertTrue(classify("随便什么", True))
+        self.assertFalse(classify("扫码登录 打开抖音", False))
+        self.assertFalse(classify("登录", False))
+        self.assertIsNone(classify("", False))
+
 
 class BrowserLoginTests(unittest.TestCase):
     def setUp(self):
@@ -163,6 +310,12 @@ class BrowserLoginTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.data_dir = self.temp.name
         self.edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+        # 单测绝不枚举真实窗口：默认置顶桩直接返回成功。
+        self.pin = mock.patch.object(
+            douyin_browser, "pin_login_window_topmost",
+            return_value={"pinned": True, "hwnd": 1, "reason": "topmost_set"})
+        self.pin_mock = self.pin.start()
+        self.addCleanup(self.pin.stop)
 
     def _open(self, spawner):
         with mock.patch.object(douyin_browser.env_check, "_find_edge",
@@ -231,6 +384,81 @@ class BrowserLoginTests(unittest.TestCase):
         result = self._open(lambda argv: calls.append(argv))
         self.assertTrue(result["opened"])
         self.assertEqual(len(calls), 1)
+
+    def test_open_pins_login_window_after_spawn(self):
+        order = []
+
+        def spawner(argv):
+            order.append("spawn")
+
+        def pin():
+            order.append("pin")
+            return {"pinned": True, "hwnd": 7, "reason": "topmost_set"}
+
+        with mock.patch.object(
+                douyin_browser, "pin_login_window_topmost", side_effect=pin):
+            self._open(spawner)
+        self.assertEqual(order, ["spawn", "pin"],
+                         "登录窗口必须在启动浏览器之后置顶")
+
+    def test_pin_failure_does_not_block_login(self):
+        with mock.patch.object(
+                douyin_browser, "pin_login_window_topmost",
+                side_effect=RuntimeError("SetWindowPos failed")):
+            result = self._open(lambda argv: None)
+        self.assertTrue(result["opened"], "置顶失败不能阻断登录流程")
+
+
+class LoginWindowTopmostTests(unittest.TestCase):
+    """Win32 置顶：标题匹配登录窗口，失败只记录不抛错，非 Windows 静默跳过。"""
+
+    def _pin(self, finder, setter):
+        return douyin_browser.pin_login_window_topmost(
+            attempts=3, interval=0, finder=finder, setter=setter)
+
+    def test_non_windows_returns_silently_without_enumeration(self):
+        finder = mock.Mock(return_value=0)
+        with mock.patch.object(douyin_browser, "PLATFORM_WINDOWS", False):
+            result = douyin_browser.pin_login_window_topmost(
+                attempts=2, interval=0, finder=finder, setter=mock.Mock())
+        finder.assert_not_called()
+        self.assertFalse(result["pinned"])
+        self.assertEqual(result["reason"], "not_windows")
+
+    def test_matching_window_is_raised_topmost(self):
+        setter = mock.Mock(return_value=True)
+        result = self._pin(mock.Mock(return_value=4242), setter)
+        setter.assert_called_once_with(4242)
+        self.assertTrue(result["pinned"])
+        self.assertEqual(result["hwnd"], 4242)
+
+    def test_retries_until_window_appears(self):
+        finder = mock.Mock(side_effect=[0, 0, 777])
+        setter = mock.Mock(return_value=True)
+        result = self._pin(finder, setter)
+        self.assertEqual(finder.call_count, 3)
+        setter.assert_called_once_with(777)
+        self.assertTrue(result["pinned"])
+
+    def test_gives_up_without_crashing_when_window_missing(self):
+        setter = mock.Mock(return_value=True)
+        result = self._pin(mock.Mock(return_value=0), setter)
+        setter.assert_not_called()
+        self.assertFalse(result["pinned"])
+        self.assertEqual(result["reason"], "window_not_found")
+
+    def test_set_window_pos_failure_is_reported_not_raised(self):
+        result = self._pin(mock.Mock(return_value=99),
+                           mock.Mock(return_value=False))
+        self.assertFalse(result["pinned"])
+
+    def test_window_title_match_accepts_douyin_and_bili_titles(self):
+        self.assertIn("抖音", douyin_browser.LOGIN_WINDOW_TITLES)
+        self.assertIn("B站登录", douyin_browser.LOGIN_WINDOW_TITLES)
+        helper = douyin_browser._title_matches_login_window
+        self.assertTrue(helper("抖音 - Microsoft Edge"))
+        self.assertTrue(helper("B站登录 - Microsoft Edge"))
+        self.assertFalse(helper("Microsoft Edge 新标签页"))
 
 
 # ------------------------------------------------------------------ HTTP 端点

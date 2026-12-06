@@ -28,6 +28,9 @@
   --danger-fg:#ffffff;                 /* 危险按钮文字：不跟随半透明 surface */
   --w-left:268px; --w-right:360px; --split:6px;
   --ctrl-h:36px; --ctrl-r:10px;   /* 顶栏控件统一规格 */
+  /* 设置页操作组：36px 高、同一行右对齐；gap 与卡片上下/左右留白共用同一变量 */
+  --hint-icon-size:18px; --hint-icon-glyph:14px;
+  --action-gap:var(--s2); --action-pad:var(--s3);
   /* 与插件弹窗共享的基线令牌；实际主题由下方 [data-accent] 覆盖 */
   --accent:#2563eb; --accent-weak:#eff6ff; --accent-deep:#1d4ed8; --accent-ink:#1e40af;
   --badge-blue:#2563eb; --badge-blue-bg:#eff6ff;  /* 图文徽标：固定蓝色，不随强调色变化 */
@@ -235,6 +238,12 @@ header h1 .brand-text{min-width:0;overflow-wrap:anywhere}
 .douyin-status{margin:0;font-size:var(--fs-small);line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
 .douyin-status.error{color:var(--err)}
 .douyin-status.ready{color:var(--ok)}
+/* 后台作业进行中的小徽标：与状态行同层，隐藏时不占位 */
+.douyin-job-badge{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;
+  padding:1px 8px;border-radius:999px;border:1px solid var(--glass-line-2);
+  background:var(--accent-weak);color:var(--accent-ink);
+  font-size:var(--fs-aux);line-height:1.7;white-space:nowrap}
+.douyin-job-badge[hidden]{display:none}
 /* 下载浏览器是独立于官方 CLI 的第二套会话；状态行与“登录浏览器”按钮并列 */
 .douyin-browser,.account-browser{display:flex;align-items:center;gap:var(--s2);
   justify-content:space-between;flex-wrap:wrap}
@@ -243,10 +252,11 @@ header h1 .brand-text{min-width:0;overflow-wrap:anywhere}
 .douyin-browser-state.ok,.account-browser-state.ok{color:var(--ok)}
 .douyin-browser-state.warn,.account-browser-state.warn{color:var(--warn)}
 .douyin-browser-actions,.account-browser-actions{display:inline-flex;align-items:center;
-  gap:var(--s1);flex:none;margin-left:auto}
-.douyin-browser-login,.account-browser-login{padding:4px var(--s2)}
+  gap:var(--action-gap);flex:none;margin-left:auto}
+.douyin-browser-login,.account-browser-login{height:var(--ctrl-h);padding:0 var(--s3);
+  display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
 .douyin-browser-refresh,.account-browser-refresh{display:inline-flex;align-items:center;
-  justify-content:center;width:28px;height:28px;padding:0}
+  justify-content:center;width:var(--ctrl-h);height:var(--ctrl-h);padding:0}
 .douyin-tabs{display:flex;gap:var(--s1);padding:2px;border:1px solid var(--glass-line-2);
   border-radius:12px;background:var(--glass-card-2)}
 .douyin-panel .douyin-tabs .douyin-tab{flex:1 1 0;display:inline-flex;align-items:center;
@@ -478,11 +488,17 @@ header .icon-btn .ico{width:17px;height:17px}
 .hintline{font-size:var(--fs-aux);color:var(--text-3);margin-top:var(--s2);line-height:1.5}
 .setting-row{display:flex;align-items:center;gap:var(--s2);min-height:36px}
 .setting-row .switch{flex:1}
+.settings .setting-row>.btn{height:var(--ctrl-h);min-height:var(--ctrl-h);padding:0 var(--s3);
+  display:inline-flex;align-items:center;justify-content:center;margin-left:auto;flex:none;white-space:nowrap}
+.settings .account-actions .btn{height:var(--ctrl-h);padding:0 var(--s3);
+  display:inline-flex;align-items:center;justify-content:center}
 .field-label{display:flex;align-items:center;gap:var(--s1)}
-.hint-icon{width:24px;height:24px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--glass-line-2);border-radius:50%;
-  background:var(--glass-card);color:var(--text-3);padding:0;line-height:1;cursor:pointer;
+.hint-icon{width:var(--hint-icon-size);height:var(--hint-icon-size);box-sizing:border-box;padding:0;
+  flex:none;display:inline-flex;align-items:center;justify-content:center;line-height:0;
+  border:1px solid var(--glass-line-2);border-radius:50%;
+  background:var(--glass-card);color:var(--text-3);cursor:pointer;
   box-shadow:inset 0 1px 0 var(--glass-hi-soft);transition:color .15s,border-color .15s}
-.hint-icon .ico{width:14px;height:14px}
+.hint-icon>.ico{display:block;width:var(--hint-icon-glyph);height:var(--hint-icon-glyph);vertical-align:0}
 .hint-icon:hover{color:var(--accent-ink);border-color:var(--accent)}
 .hint-icon.tip-dismissed{color:var(--text-3)}
 /* 提示浮层固定在 body/top-layer：不受设置面板或对话框 overflow 裁剪 */
@@ -1215,16 +1231,19 @@ body.lightbox-open{overflow:hidden}
 
 /* ============ 10. 统一规格：设置页操作按钮 / 对话框处理项 / 简介展开 / 滚动条 ============ */
 /* 操作按钮统一规格：与顶栏控件一致（高 --ctrl-h、圆角 --ctrl-r、左右内边距 --s4、字号 --fs-small、单行居中）。
-   “清除密钥 / 测试连接”成对等宽并排（间距 --s2），“获取模型列表”与其中一个按钮等宽。 */
+   同一张卡片的操作按钮成组排一行、统一 36px 高，并整体右对齐。 */
 .settings .btn.keyclear,.settings .btn.model-test,.settings #setModelFetch,.settings .field-inline .btn,#termsSave{
   height:var(--ctrl-h);padding:0 var(--s4);border-radius:var(--ctrl-r);font-size:var(--fs-small);line-height:1;
   display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;margin-top:0}
-.btn-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);margin:0;padding:var(--s3) 0 0;min-width:0}
-/* 作为 details 直接子项时，沿用卡片统一的 12px 内边距（左右 12px 与输入框对齐，上下各 12px） */
-.settings details:not(.terms-editor)>.btn-pair{padding:var(--s3) var(--s3)}
-.btn-pair .btn{width:100%;min-width:0;margin:0}
-.settings #setModelFetch{width:calc(50% - var(--s2) / 2 - var(--s3));margin:0 0 var(--s3) var(--s3)}
-.settings .search-box .field-inline .btn{flex:1 1 0;min-width:0}
+/* 卡片的操作按钮组成一行、右对齐；上方与右侧留白都使用 --action-pad，保证视觉等距 */
+.btn-pair{display:flex;flex-wrap:nowrap;justify-content:flex-end;gap:var(--action-gap);
+  margin:0;padding:var(--action-pad) 0 0;min-width:0}
+/* 作为 details 直接子项时覆盖折叠卡片的默认内边距，使右侧留白与上方一致 */
+.settings details:not(.terms-editor)>.btn-pair{padding:var(--action-pad) var(--action-pad) 0}
+.btn-pair .btn{flex:0 0 auto;width:auto;min-width:0;margin:0;height:var(--ctrl-h)}
+.settings .btn-pair #setModelFetch{width:auto;margin:0}
+.settings .search-box .field-inline{justify-content:flex-end}
+.settings .search-box .field-inline .btn{flex:0 0 auto;min-width:0}
 .terms-editor{clear:both}
 
 /* 重新处理弹窗的“本次处理项”：标题行在卡片内部（不再压在边框上），选项按可用宽度自动分列 */
@@ -1283,14 +1302,13 @@ body.lightbox-open{overflow:hidden}
 .qr-item img{display:block;width:100%;max-width:150px;aspect-ratio:3/4;object-fit:contain;border-radius:8px;
   box-shadow:0 4px 14px rgba(31,45,72,.14)}
 .qr-item figcaption{font-size:var(--fs-aux);color:var(--text-2)}
-.sponsor-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
-.sponsor-actions .btn{width:100%;min-width:0;margin:0}
-#sponsorConfirm{grid-column:1 / -1}
-.sponsor-actions:has(#sponsorReset:not([hidden])) #sponsorConfirm{grid-column:auto}
+.sponsor-actions{display:flex;flex-wrap:nowrap;justify-content:flex-end;gap:var(--action-gap)}
+.sponsor-actions .btn{flex:0 0 auto;width:auto;min-width:0;margin:0;height:var(--ctrl-h)}
 .sponsor-card #sponsorHint{margin:0;text-align:center}
 @media (max-width:420px){
   .sponsor-qr{grid-template-columns:minmax(0,1fr)}
   .qr-item img{max-width:180px}
+  .btn-pair,.sponsor-actions{flex-wrap:wrap}
 }
 /* 播放器左上角实时状态：叠在视频上的深色胶囊，文字与圆点不随主题变暗（亮色模式下 accent-ink 过深不可见） */
 .live-badge.player-live{background:rgba(17,24,32,.78);color:#fff;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
@@ -1514,7 +1532,8 @@ body.lightbox-open{overflow:hidden}
 .qr-item img{display:block;width:auto;max-width:100%;max-height:190px;aspect-ratio:3/4;object-fit:contain;border-radius:8px;
   box-shadow:0 4px 14px rgba(31,45,72,.14)}
 .qr-item figcaption{font-size:var(--fs-small);color:var(--text-2)}
-.sponsor-actions .btn{width:100%;min-width:0;margin:0}
+/* 操作按钮组统一右对齐并保持 36px 高；完成后撤回按钮仍留在同一行 */
+.sponsor-actions .btn{flex:0 0 auto;width:auto;min-width:0;margin:0;height:var(--ctrl-h)}
 .sponsor-card #sponsorHint{margin:0;text-align:center}
 .sponsor-amount{text-align:center;margin:0;color:var(--text-2)}
 .sponsor-amount b{color:var(--accent-ink);font-size:var(--fs-body)}
@@ -1548,9 +1567,7 @@ body.lightbox-open{overflow:hidden}
 .sponsor-tiers .tier:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sponsor-tiers .tier.on{border-color:var(--accent);background:var(--accent-weak);box-shadow:0 0 0 1px var(--accent)}
 .sponsor-tiers .tier.on b{color:var(--accent-ink)}
-/* 完成后只剩“撤回本机赞助记录”一个按钮：独占整行，不再缩成半宽 */
-.sponsor-actions:has(#sponsorConfirm[hidden]){grid-template-columns:minmax(0,1fr)}
-.sponsor-actions:has(#sponsorConfirm[hidden]) #sponsorReset{grid-column:1 / -1;width:100%}
+/* 完成后只剩“撤回本机赞助记录”一个按钮：保持右对齐单行 */
 
 /* ============ 20. 退出终态页 ============ */
 .shutdown-page{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s3);

@@ -1716,3 +1716,142 @@ class RootBackgroundContractTest(unittest.TestCase):
     def test_light_theme_declares_light_color_scheme(self):
         self.assertRegex(CSS, r'\[data-theme="light"\]\{[^}]*color-scheme:light')
         self.assertRegex(CSS, r'\[data-theme="dark"\]\{[^}]*color-scheme:dark')
+
+
+class DiscoveryProgressUiContractTest(unittest.TestCase):
+    """后台更新徽标、面板互斥与面板内小徽标的静态契约。"""
+
+    def test_job_badges_exist_hidden_and_share_one_style(self):
+        for element_id in ("douyinJobBadge", "biliJobBadge"):
+            node = _by_id(DOCUMENT, element_id)
+            self.assertIsNotNone(node, "缺少 #%s" % element_id)
+            self.assertIn("hidden", node.attrs, "#%s 默认必须隐藏" % element_id)
+            self.assertIn("后台正在更新…", _normalized_text(node))
+            self.assertIn("douyin-job-badge", node.classes())
+        self.assertRegex(
+            CSS,
+            r"\.douyin-job-badge\{[^}]*display:inline-flex[^}]*align-items:center")
+
+    def test_badge_cleanup_is_wired_to_tab_close_task_and_cancel(self):
+        for token in ("discoveryBadgeShow", "discoveryBadgeHide",
+                      "discoveryBadgeReset", "discoveryBadgeSync"):
+            self.assertIn(token, JS, "缺少徽标状态函数 %s" % token)
+        cancel_start = JS.index("function cliJobCancelPlatform(platform){")
+        cancel_block = JS[cancel_start:JS.index("\n}\n", cancel_start)]
+        self.assertIn("discoveryBadgeReset(platform)", cancel_block,
+                      "取消平台作业必须清理平台徽标")
+        all_start = JS.index("function cliJobCancelAll(){")
+        all_block = JS[all_start:JS.index("\n}\n", all_start)]
+        self.assertIn('discoveryBadgeReset("douyin")', all_block)
+        self.assertIn('discoveryBadgeReset("bili")', all_block)
+        invalidation = JS[JS.index("function douyinInvalidateCache(){"):
+                          JS.index("function biliInvalidateCache(){")]
+        self.assertIn("discoveryBadgeReset", invalidation,
+                      "退出/失效缓存必须清理徽标")
+
+    def test_opening_one_card_closes_the_other_details_element(self):
+        helper_start = JS.index("function closeOtherDiscoveryCard(")
+        helper = JS[helper_start:JS.index("\n}\n", helper_start)]
+        self.assertIn('$("#douyinCard")', helper)
+        self.assertIn('$("#biliCard")', helper)
+        self.assertIn("open=false", helper.replace(" ", ""))
+        for header, keep in (("async function douyinOpenCard(){", "douyin"),
+                             ("async function biliOpenCard(){", "bili")):
+            start = JS.index(header)
+            block = JS[start:JS.index("\n}\n", start)]
+            self.assertIn(
+                'closeOtherDiscoveryCard("%s")' % keep, block,
+                "%s 必须先关闭另一个发现面板" % header)
+
+
+class HintIconGeometryContractTest(unittest.TestCase):
+    """提示图标：外层圆框与内层图标共用规格并严格居中。"""
+
+    def test_hint_icon_ring_and_glyph_use_shared_tokens(self):
+        self.assertRegex(CSS, r"--hint-icon-size:18px")
+        self.assertRegex(CSS, r"--hint-icon-glyph:14px")
+        ring = re.search(r"\.hint-icon\{([^}]*)\}", CSS)
+        self.assertIsNotNone(ring)
+        body = ring.group(1)
+        for declaration in ("width:var(--hint-icon-size)",
+                            "height:var(--hint-icon-size)",
+                            "display:inline-flex",
+                            "align-items:center",
+                            "justify-content:center",
+                            "box-sizing:border-box",
+                            "padding:0"):
+            self.assertIn(declaration, body.replace(" ", ""),
+                          "提示图标外框缺少统一规格：%s" % declaration)
+        glyph = re.search(r"\.hint-icon\s*>\s*\.ico\{([^}]*)\}", CSS)
+        self.assertIsNotNone(glyph, "内层图标必须由同一选择器统一尺寸")
+        glyph_body = glyph.group(1)
+        self.assertIn("width:var(--hint-icon-glyph)", glyph_body.replace(" ", ""))
+        self.assertIn("height:var(--hint-icon-glyph)", glyph_body.replace(" ", ""))
+        self.assertIn("display:block", glyph_body.replace(" ", ""))
+
+    def test_every_hint_button_uses_the_same_sm_glyph(self):
+        buttons = re.findall(r'<button class="hint-icon"[\s\S]*?</button>', HTML)
+        self.assertGreaterEqual(len(buttons), 10,
+                                "提示图标数量异常，契约需要覆盖所有提示按钮")
+        for button in buttons:
+            self.assertEqual(button.count('class="ico sm"'), 1,
+                             "每个提示图标必须恰好包含一个 .ico.sm：%s" % button[:80])
+
+
+class SettingsActionLayoutContractTest(unittest.TestCase):
+    """设置页操作按钮：成组一行、36px 高、右对齐、上下/左右留白一致。"""
+
+    def _rule(self, selector):
+        match = re.search(re.escape(selector) + r"\{([^}]*)\}", CSS)
+        self.assertIsNotNone(match, "缺少规则 %s" % selector)
+        return match.group(1).replace(" ", "")
+
+    def test_action_group_tokens_and_alignment(self):
+        self.assertRegex(CSS, r"--action-gap:var\(--s2\)")
+        self.assertRegex(CSS, r"--action-pad:var\(--s3\)")
+        pair = self._rule(".btn-pair")
+        self.assertIn("display:flex", pair)
+        self.assertIn("flex-wrap:nowrap", pair)
+        self.assertIn("justify-content:flex-end", pair)
+        self.assertIn("gap:var(--action-gap)", pair)
+        self.assertIn("padding:var(--action-pad)00", pair,
+                      "按钮组顶部留白必须使用统一变量")
+        self.assertIn("flex:00auto", self._rule(".btn-pair .btn"))
+        self.assertIn("height:var(--ctrl-h)", self._rule(".btn-pair .btn"))
+        details_pair = self._rule(
+            ".settings details:not(.terms-editor)>.btn-pair")
+        self.assertIn("padding:var(--action-pad)var(--action-pad)0", details_pair)
+
+    def test_setting_rows_and_sponsor_actions_push_buttons_right(self):
+        row = self._rule(".settings .setting-row>.btn")
+        self.assertIn("height:var(--ctrl-h)", row)
+        self.assertIn("margin-left:auto", row)
+        sponsor = self._rule(".sponsor-actions")
+        self.assertIn("display:flex", sponsor)
+        self.assertIn("justify-content:flex-end", sponsor)
+        self.assertIn("gap:var(--action-gap)", sponsor)
+        self.assertIn("height:var(--ctrl-h)",
+                      self._rule(".sponsor-actions .btn"))
+
+    def test_browser_login_and_refresh_share_one_36px_row(self):
+        actions = self._rule(".douyin-browser-actions,.account-browser-actions")
+        self.assertIn("display:inline-flex", actions)
+        self.assertIn("align-items:center", actions)
+        self.assertIn("gap:var(--action-gap)", actions)
+        self.assertIn("height:var(--ctrl-h)",
+                      self._rule(".douyin-browser-login,.account-browser-login"))
+        refresh = self._rule(".douyin-browser-refresh,.account-browser-refresh")
+        self.assertIn("width:var(--ctrl-h)", refresh)
+        self.assertIn("height:var(--ctrl-h)", refresh)
+        for panel, login_id, refresh_id in (
+                ("douyinCard", "douyinBrowserLogin", "douyinBrowserRefresh"),
+                ("accountBrowser-douyin", "accountBrowserLogin-douyin",
+                 "accountBrowserRefresh-douyin")):
+            login = _by_id(DOCUMENT, login_id)
+            refresh_btn = _by_id(DOCUMENT, refresh_id)
+            self.assertIsNotNone(login)
+            self.assertIsNotNone(refresh_btn)
+            self.assertIs(login.parent, refresh_btn.parent,
+                          "%s 的登录浏览器与刷新图标必须在同一操作组" % panel)
+            self.assertEqual(login.parent.attrs.get("class"),
+                             refresh_btn.parent.attrs.get("class"))

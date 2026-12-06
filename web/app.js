@@ -4376,6 +4376,8 @@ let douyinItems=[], douyinWorksSeq=0;
 let douyinStatus=null, douyinStatusTask=null;
 /* 下载浏览器（browser_profile）与官方 CLI 是两套独立会话，状态单独读取 */
 let douyinBrowserStatus=null, douyinBrowserStatusTask=null;
+/* 上一次确认的登录态：只在未登录→已登录时提示一次“已保存”，避免刷新反复弹窗 */
+let douyinBrowserLastLoggedIn=null;
 let douyinSource="own", douyinNextMaxTime=null, douyinHasMore=false;
 let douyinLoadingMore=false, douyinImporting=false, douyinSelected=new Set();
 let douyinImportSeq=0;
@@ -4412,9 +4414,46 @@ function cliJobCancelPlatform(platform){
   [...cliJobTasks.values()].forEach(task=>{
     if(task.platform===platform)cliJobCancel(task);
   });
+  discoveryBadgeReset(platform);
 }
 function cliJobCancelAll(){
   [...cliJobTasks.values()].forEach(cliJobCancel);
+  discoveryBadgeReset("douyin");
+  discoveryBadgeReset("bili");
+}
+/* ---- 发现列表后台更新徽标：按平台汇总在跑作业，切来源/收起/取消后立即清理 ---- */
+const discoveryBadgeActive={douyin:new Set(),bili:new Set()};
+function discoveryBadgeShow(platform,key){
+  const active=discoveryBadgeActive[platform];
+  if(!active)return;
+  active.add(String(key));
+  discoveryBadgeSync(platform);
+}
+function discoveryBadgeHide(platform,key){
+  const active=discoveryBadgeActive[platform];
+  if(!active)return;
+  active.delete(String(key));
+  discoveryBadgeSync(platform);
+}
+function discoveryBadgeReset(platform){
+  const active=discoveryBadgeActive[platform];
+  if(active)active.clear();
+  const badge=$(`#${platform}JobBadge`);
+  if(badge)badge.hidden=true;
+}
+function discoveryBadgeSync(platform){
+  const badge=$(`#${platform}JobBadge`);
+  if(!badge)return;
+  const card=$(`#${platform}Card`);
+  if(card&&!card.open){badge.hidden=true;return;}
+  const source=platform==="douyin"?douyinSource:biliSource;
+  const active=discoveryBadgeActive[platform]||new Set();
+  badge.hidden=![...active].some(key=>key.startsWith(`${source}:`));
+}
+function closeOtherDiscoveryCard(keep){
+  const other=keep==="douyin"?$("#biliCard"):$("#douyinCard");
+  if(other&&other.open)other.open=false;
+  discoveryBadgeSync(keep==="douyin"?"bili":"douyin");
 }
 function cliJobResult(state){
   if(!state||typeof state!=="object")return {};
@@ -4633,6 +4672,14 @@ function renderDouyinBrowserStatus(){
     const el=$(selector);
     if(el)el.hidden=!showLogin;
   });
+  /* 检测到登录态为真：把“已保存登录状态”明确告诉用户；只在状态翻转时提示一次 */
+  if(status&&!status.error){
+    const loggedIn=!!status.logged_in;
+    if(loggedIn&&douyinBrowserLastLoggedIn===false){
+      toast("已保存登录状态到本机浏览器配置，后续下载自动生效","ok");
+    }
+    douyinBrowserLastLoggedIn=loggedIn;
+  }
 }
 async function loadDouyinBrowserStatus(force=false){
   if(!force&&douyinBrowserStatus)return douyinBrowserStatus;
@@ -5446,6 +5493,7 @@ function douyinSetTab(source){
   if(own)own.setAttribute("aria-selected",String(douyinSource==="own"));
   if(fav)fav.setAttribute("aria-selected",String(douyinSource==="favorites"));
   if(body)body.setAttribute("aria-labelledby",douyinSource==="favorites"?"douyinFav":"douyinOwn");
+  discoveryBadgeSync("douyin");
 }
 function douyinSyncMore(){
   const more=$("#douyinMore"), end=$("#douyinEnd");
@@ -5612,20 +5660,25 @@ async function douyinFetchWorks(source,cursor=null){
   const running=douyinInflight.get(key);
   if(running)return running;
   const task=(async()=>{
-    const activeTask={startedAt:Date.now()};
-    douyinShowLoading(wanted,activeTask);
-    const result=await cliJobRun({
-      platform:"douyin",
-      action:"works",
-      source:wanted,
-      payload:Object.assign({count:DOUYIN_PAGE_SIZE},
-        cursor===null||cursor===undefined?{}:{max_time:cursor}),
-      onRunning:(state,runningTask)=>douyinShowLoading(wanted,runningTask,state),
-      fallback:()=>douyinFetchWorksSync(wanted,cursor)
-    });
-    if(!result)return null;
-    if(!result.ok)throw new Error(result.error||"读取失败");
-    return douyinCacheState(result.result);
+    discoveryBadgeShow("douyin",key);
+    try{
+      const activeTask={startedAt:Date.now()};
+      douyinShowLoading(wanted,activeTask);
+      const result=await cliJobRun({
+        platform:"douyin",
+        action:"works",
+        source:wanted,
+        payload:Object.assign({count:DOUYIN_PAGE_SIZE},
+          cursor===null||cursor===undefined?{}:{max_time:cursor}),
+        onRunning:(state,runningTask)=>douyinShowLoading(wanted,runningTask,state),
+        fallback:()=>douyinFetchWorksSync(wanted,cursor)
+      });
+      if(!result)return null;
+      if(!result.ok)throw new Error(result.error||"读取失败");
+      return douyinCacheState(result.result);
+    }finally{
+      discoveryBadgeHide("douyin",key);
+    }
   })();
   douyinInflight.set(key,task);
   try{ return await task; }
@@ -5661,6 +5714,7 @@ function douyinInvalidateCache(){
   douyinCache.favorites=null;
   douyinPrefetchTask=null;
   douyinInflight.clear();
+  discoveryBadgeReset("douyin");
   cliJobCancelPlatform("douyin");
 }
 function douyinResetList(source){
@@ -5731,6 +5785,7 @@ async function douyinLoadInitial(){
 }
 function douyinSelectSource(source){
   const wanted=source==="favorites"?"favorites":"own";
+  douyinSetTab(wanted);
   const cached=douyinCache[wanted];
   if(cached&&!cached.error&&douyinCacheFresh(cached)){ douyinRenderCached(wanted); return Promise.resolve(); }
   if(douyinPrefetchTask){
@@ -5748,8 +5803,13 @@ async function loadDouyinWorks(source){
   const wanted=source==="favorites"?"favorites":"own";
   const kind=douyinKind(wanted);
   const seq=++douyinWorksSeq;
-  douyinResetList(wanted);
-  list.innerHTML=douyinEmptyRow(douyinLoadingText(wanted,{startedAt:Date.now()}));
+  const cached=douyinCache[wanted];
+  if(cached&&!cached.error){
+    douyinRenderCached(wanted);   // 旧缓存先上屏，作业完成后替换
+  }else{
+    douyinResetList(wanted);
+    list.innerHTML=douyinEmptyRow(douyinLoadingText(wanted,{startedAt:Date.now()}));
+  }
   try{
     const state=await douyinFetchWorks(wanted);
     if(state===null||seq!==douyinWorksSeq)return;
@@ -5802,11 +5862,14 @@ async function douyinLoadMore(){
 async function douyinOpenCard(){
   // 状态刷新与作品作业并行发起：展开即提交 works 作业，不再先等 status 返回。
   // 状态已知且确认未安装/不兼容时没有必要起 CLI，跳过作业提交。
+  closeOtherDiscoveryCard("douyin");
+  discoveryBadgeSync("douyin");
+  const cached=douyinCache[douyinSource];
+  if(cached&&!cached.error)douyinRenderCached(douyinSource);   // 有缓存先渲染，作业结果回来再替换
   const known=douyinStatus;
   const blocked=!!known&&!known.checking&&
     (!known.installed||known.compatible===false);
   const statusTask=loadDouyinStatus(true);
-  const cached=douyinCache[douyinSource];
   const worksTask=(blocked||(cached&&!cached.error&&douyinCacheFresh(cached)))
     ?Promise.resolve()
     :douyinPrefetchBoth();
@@ -5853,6 +5916,7 @@ if($("#accountConfirmDialog"))$("#accountConfirmDialog").addEventListener("close
   if(accountConfirmResolve)accountConfirmCancel();
 });
 if($("#douyinCard"))$("#douyinCard").addEventListener("toggle",()=>{
+  discoveryBadgeSync("douyin");
   if($("#douyinCard").open)douyinOpenCard();
 });
 /* ---- B站发现列表：与抖音同构，作业端点 + 60 秒缓存（bit 每次调用约 10 秒） ---- */
@@ -6000,6 +6064,7 @@ function biliSetTab(source){
   const body=$("#biliBody");
   if(body)body.setAttribute("aria-labelledby",`bili${biliSource[0].toUpperCase()}${biliSource.slice(1)}`);
   biliShowFolderBar(biliSource==="fav");
+  discoveryBadgeSync("bili");
 }
 function biliSyncMore(){
   const end=$("#biliEnd"), more=$("#biliMore");
@@ -6075,6 +6140,7 @@ function biliInvalidateCache(){
   biliFavLoading=false;
   biliPrefetchTask=null;
   biliInflight.clear();
+  discoveryBadgeReset("bili");
   cliJobCancelPlatform("bili");
 }
 async function biliFetchOwnPage(page){
@@ -6083,30 +6149,35 @@ async function biliFetchOwnPage(page){
   const running=biliInflight.get(key);
   if(running)return running;
   const task=(async()=>{
-    biliShowLoading("own",{startedAt:Date.now()});
-    const result=await cliJobRun({
-      platform:"bili",
-      action:"own",
-      source:"own",
-      payload:{page:pageNo,page_size:BILI_OWN_PAGE_SIZE},
-      onRunning:(state,runningTask)=>biliShowLoading("own",runningTask,state)
-    });
-    if(!result)return null;
-    if(!result.ok)throw new Error(result.error||"读取失败");
-    const payload=result.result||{};
-    const items=Array.isArray(payload.items)?payload.items:[];
-    const hasMore=!!(payload.has_more!==undefined?payload.has_more:payload.hasMore);
-    let nextPage=payload.next_page!==undefined&&payload.next_page!==null
-      ?Number(payload.next_page):null;
-    if(hasMore&&!(nextPage>=1))nextPage=pageNo+1;
-    return {
-      page:pageNo,
-      items,
-      has_more:hasMore,
-      next_page:hasMore?nextPage:null,
-      total:payload.total,
-      from_cache:!!(payload.from_cache!==undefined?payload.from_cache:payload.fromCache)
-    };
+    discoveryBadgeShow("bili",key);
+    try{
+      biliShowLoading("own",{startedAt:Date.now()});
+      const result=await cliJobRun({
+        platform:"bili",
+        action:"own",
+        source:"own",
+        payload:{page:pageNo,page_size:BILI_OWN_PAGE_SIZE},
+        onRunning:(state,runningTask)=>biliShowLoading("own",runningTask,state)
+      });
+      if(!result)return null;
+      if(!result.ok)throw new Error(result.error||"读取失败");
+      const payload=result.result||{};
+      const items=Array.isArray(payload.items)?payload.items:[];
+      const hasMore=!!(payload.has_more!==undefined?payload.has_more:payload.hasMore);
+      let nextPage=payload.next_page!==undefined&&payload.next_page!==null
+        ?Number(payload.next_page):null;
+      if(hasMore&&!(nextPage>=1))nextPage=pageNo+1;
+      return {
+        page:pageNo,
+        items,
+        has_more:hasMore,
+        next_page:hasMore?nextPage:null,
+        total:payload.total,
+        from_cache:!!(payload.from_cache!==undefined?payload.from_cache:payload.fromCache)
+      };
+    }finally{
+      discoveryBadgeHide("bili",key);
+    }
   })();
   biliInflight.set(key,task);
   try{ return await task; }
@@ -6168,28 +6239,34 @@ async function biliLoadFavFolders(force=false){
   finally{ if(biliFavFoldersTask===task)biliFavFoldersTask=null; }
 }
 async function biliFetchFavPage(folderId,page){
-  biliShowLoading("fav",{startedAt:Date.now()});
-  const result=await cliJobRun({
-    platform:"bili",
-    action:"fav",
-    source:"fav",
-    payload:{media_id:folderId,page,page_size:BILI_FAV_PAGE_SIZE},
-    onRunning:(state,runningTask)=>biliShowLoading("fav",runningTask,state)
-  });
-  if(!result)return null;
-  if(!result.ok)throw new Error(result.error||"读取失败");
-  const payload=result.result||{};
-  const items=Array.isArray(payload.items)?payload.items:[];
-  const hasMore=!!(payload.has_more!==undefined?payload.has_more:payload.hasMore);
-  let nextPage=payload.next_page!==undefined&&payload.next_page!==null
-    ?Number(payload.next_page):null;
-  if(hasMore&&!(nextPage>=1))nextPage=page+1;
-  return {
-    items,
-    has_more:hasMore,
-    next_page:hasMore?nextPage:null,
-    from_cache:!!(payload.from_cache!==undefined?payload.from_cache:payload.fromCache)
-  };
+  const badgeKey=`fav:${String(folderId)}:${Number(page)}`;
+  discoveryBadgeShow("bili",badgeKey);
+  try{
+    biliShowLoading("fav",{startedAt:Date.now()});
+    const result=await cliJobRun({
+      platform:"bili",
+      action:"fav",
+      source:"fav",
+      payload:{media_id:folderId,page,page_size:BILI_FAV_PAGE_SIZE},
+      onRunning:(state,runningTask)=>biliShowLoading("fav",runningTask,state)
+    });
+    if(!result)return null;
+    if(!result.ok)throw new Error(result.error||"读取失败");
+    const payload=result.result||{};
+    const items=Array.isArray(payload.items)?payload.items:[];
+    const hasMore=!!(payload.has_more!==undefined?payload.has_more:payload.hasMore);
+    let nextPage=payload.next_page!==undefined&&payload.next_page!==null
+      ?Number(payload.next_page):null;
+    if(hasMore&&!(nextPage>=1))nextPage=page+1;
+    return {
+      items,
+      has_more:hasMore,
+      next_page:hasMore?nextPage:null,
+      from_cache:!!(payload.from_cache!==undefined?payload.from_cache:payload.fromCache)
+    };
+  }finally{
+    discoveryBadgeHide("bili",badgeKey);
+  }
 }
 function biliApplyFavPage(folderId,page,state,reset){
   const list=$("#biliList");
@@ -6298,8 +6375,13 @@ async function biliLoadOwnPage(page,opts={}){
   const seq=++biliWorksSeq;
   const list=$("#biliList");
   if(reset){
-    biliResetList("own");
-    if(list)list.innerHTML=biliEmptyRow(biliLoadingText("own",{startedAt:Date.now()}));
+    const cached=biliCache.own;
+    if(cached&&!cached.error){
+      biliRenderCached("own");   // 有缓存先上屏，后台作业完成后替换
+    }else{
+      biliResetList("own");
+      if(list)list.innerHTML=biliEmptyRow(biliLoadingText("own",{startedAt:Date.now()}));
+    }
   }else{
     biliOwnLoading=true;
     biliSyncMore();
@@ -6550,6 +6632,7 @@ function biliSelectSource(source){
     biliWorksSeq++;
     biliFavLoading=false;
   }
+  biliSetTab(wanted);
   biliShowFolderBar(false);
   const cached=biliCache.own;
   if(cached&&!cached.error&&biliCacheFresh(cached)){ biliRenderCached("own"); return Promise.resolve(); }
@@ -6563,6 +6646,10 @@ function biliSelectSource(source){
   return biliLoadOwnPage(1,{reset:true});
 }
 async function biliOpenCard(){
+  closeOtherDiscoveryCard("bili");
+  discoveryBadgeSync("bili");
+  const cached=biliCache[biliSource];
+  if(cached&&!cached.error)biliRenderCached(biliSource);   // 有缓存先渲染，后台作业完成再刷新
   if(!biliStatus||biliStatus.checking)await loadBiliStatus(true);
   const st=biliStatus;
   if(!st||st.checking||!st.installed||st.compatible===false)return;
@@ -6613,6 +6700,7 @@ if($("#biliImportSelected"))$("#biliImportSelected").onclick=biliImportSelected;
 if($("#biliLogin"))$("#biliLogin").onclick=()=>accountLoginBegin("bili");
 if($("#biliAccountSwitch"))$("#biliAccountSwitch").onclick=()=>accountSwitch("bili");
 if($("#biliCard"))$("#biliCard").addEventListener("toggle",()=>{
+  discoveryBadgeSync("bili");
   if($("#biliCard").open)biliOpenCard();
 });
 /* 分享文案粘贴即解析：自动改成规范链接，标题/标签写入输入框提示，导入无需二次编辑 */

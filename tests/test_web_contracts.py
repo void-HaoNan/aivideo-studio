@@ -3089,5 +3089,46 @@ class CenterTabsAndMediaFitContractTest(unittest.TestCase):
                          r"\.carousel-slide img\.fit-cover[^{]*\{[^}]*object-fit:contain")
 
 
+class DiscoveryBackgroundRefreshTest(unittest.TestCase):
+    """发现列表作业：先渲染缓存再后台刷新，徽标随作业起止。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = _read_source()
+
+    def test_open_card_renders_cached_items_before_waiting_for_status(self):
+        for header, render_call, sync_call in (
+                ("async function douyinOpenCard(){",
+                 "douyinRenderCached(douyinSource)", 'discoveryBadgeSync("douyin")'),
+                ("async function biliOpenCard(){",
+                 "biliRenderCached(biliSource)", 'discoveryBadgeSync("bili")')):
+            block = _function_block(self.src, header)
+            self.assertIn(render_call, block,
+                          "%s 必须先渲染已有缓存" % header)
+            self.assertIn(sync_call, block,
+                          "%s 展开时必须同步已有作业徽标" % header)
+            first_render = block.index(render_call)
+            first_await = block.index("await ")
+            self.assertLess(first_render, first_await,
+                            "%s 的缓存渲染不得排在首个 await 之后" % header)
+
+    def test_works_job_badge_is_cleared_in_finally(self):
+        cases = (
+            ("async function douyinFetchWorks(source,cursor=null){", "douyin"),
+            ("async function biliFetchOwnPage(page){", "bili"),
+            ("async function biliFetchFavPage(folderId,page){", "bili"),
+        )
+        for header, platform in cases:
+            block = _function_block(self.src, header)
+            marker_show = 'discoveryBadgeShow("%s"' % platform
+            marker_hide = 'discoveryBadgeHide("%s"' % platform
+            self.assertIn(marker_show, block)
+            self.assertIn(marker_hide, block)
+            show = block.index(marker_show)
+            hide = block.index(marker_hide)
+            self.assertLess(show, hide)
+            self.assertIn("finally", block[show:hide])
+
+
 if __name__ == "__main__":
     unittest.main()

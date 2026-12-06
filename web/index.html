@@ -58,6 +58,7 @@
     <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从抖音账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
     <div class="douyin-panel glass-panel" role="group" aria-label="从抖音账号导入">
       <p class="douyin-status" id="douyinStatus" role="status" aria-live="polite">正在检查抖音官方 CLI…</p>
+      <span class="douyin-job-badge" id="douyinJobBadge" role="status" aria-live="polite" hidden>后台正在更新…</span>
       <div class="douyin-browser" id="douyinBrowserRow">
         <span class="douyin-browser-state" id="douyinBrowserState" role="status" aria-live="polite">下载浏览器：检测中…</span>
         <span class="douyin-browser-actions">
@@ -92,6 +93,7 @@
     <summary class="btn ghost douyin-toggle"><svg class="ico sm" aria-hidden="true"><use href="#i-globe"/></svg> 从 B站账号导入 <svg class="ico sm douyin-caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
     <div class="douyin-panel glass-panel" role="group" aria-label="从 B站账号导入">
       <p class="douyin-status" id="biliStatus" role="status" aria-live="polite">正在检查 B站 CLI…</p>
+      <span class="douyin-job-badge" id="biliJobBadge" role="status" aria-live="polite" hidden>后台正在更新…</span>
       <div class="douyin-account" id="biliAccountBar" hidden>
         <span class="douyin-account-id" id="biliAccountId"></span>
         <button class="btn ghost douyin-account-switch" id="biliAccountSwitch" type="button">切换账号</button>
@@ -216,10 +218,10 @@
         <div class="field"><label for="setModel">模型</label><select id="setModel" name="model"></select></div>
       </div>
       <div class="field"><label for="setBase">API 地址</label><input id="setBase" name="api_base" value="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false" /></div>
-      <button class="btn ghost" id="setModelFetch" type="button">获取模型列表</button>
-      <div class="hintline" id="setModelHint">请先获取模型列表：点击上方“获取模型列表”按钮，下拉只显示实际获取到的模型。</div>
+      <div class="hintline" id="setModelHint">请先获取模型列表：点击下方“获取模型列表”按钮，下拉只显示实际获取到的模型。</div>
       <div class="field"><div class="field-label"><label for="setKey">AI 总结 API Key</label><button class="hint-icon" type="button" id="keyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="AI 总结密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setKey" name="summary_api_key" type="password" autocomplete="current-password" placeholder="sk-..." /></div>
       <div class="btn-pair">
+        <button class="btn ghost" id="setModelFetch" type="button">获取模型列表</button>
         <button class="btn ghost keyclear" id="setKeyClear" type="button">清除密钥</button>
         <button class="btn ghost model-test" id="setTest" type="button">测试连接</button>
       </div>

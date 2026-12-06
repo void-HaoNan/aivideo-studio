@@ -332,6 +332,12 @@ HINT_GAP_BUTTONS = 16
 HINT_LINE_HEIGHT = 150
 LINK_GAP = 12
 
+# 设置类页面统一规格：同类按钮成组排一行、统一 36px 高；操作组右对齐，
+# 卡片上方与右侧留白共用同一变量（与 web 设置页 --ctrl-h/--action-* 对齐）。
+CONTROL_HEIGHT = 36
+ACTION_GAP = 8
+CARD_PAD = 12
+
 IDLE_DOWNLOAD = {
     "status": "idle", "percent": 0.0, "downloaded_bytes": 0,
     "total_bytes": 0, "file": "", "error": "",
@@ -2142,7 +2148,7 @@ def _build_dialog(controller, parent=None):
         frame.setObjectName("soft")
         return frame
 
-    def make_button(kind, text, height=36, width=None):
+    def make_button(kind, text, height=CONTROL_HEIGHT, width=None):
         button = QtWidgets.QPushButton(text)
         button.setObjectName(kind)
         button.setFont(ui_font(12, QtGui.QFont.Weight.Medium))
@@ -2889,8 +2895,9 @@ def _build_dialog(controller, parent=None):
             layout.setSpacing(12)
 
             card = soft_card()
+            self.card = card
             card_layout = QtWidgets.QVBoxLayout(card)
-            card_layout.setContentsMargins(16, 12, 16, 12)
+            card_layout.setContentsMargins(CARD_PAD, CARD_PAD, CARD_PAD, CARD_PAD)
             card_layout.setSpacing(0)
 
             engine_row = QtWidgets.QWidget()
@@ -3058,17 +3065,33 @@ def _build_dialog(controller, parent=None):
 
         def _card_header(self, group):
             top = QtWidgets.QHBoxLayout()
-            top.setSpacing(8)
+            top.setSpacing(ACTION_GAP)
             top.addWidget(make_label(CLOUD_GROUP_TITLES[group], 13, p["text"],
                                      QtGui.QFont.Weight.DemiBold), 1)
+            actions = QtWidgets.QHBoxLayout()
+            actions.setSpacing(ACTION_GAP)
             badge = make_badge("未配置", "muted")
-            top.addWidget(badge, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
-            tutorial = make_button("link", "教程", height=28)
-            top.addWidget(tutorial, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            tutorial = make_button("link", "教程", height=CONTROL_HEIGHT)
+            actions.addWidget(badge, 0,
+                              QtCore.Qt.AlignmentFlag.AlignVCenter)
+            actions.addWidget(tutorial, 0,
+                              QtCore.Qt.AlignmentFlag.AlignVCenter)
+            top.addLayout(actions, 0)
             tutorial.clicked.connect(
                 lambda _checked=False, name=group:
                 self._open_tutorial(name))
             return top, badge, tutorial
+
+        @staticmethod
+        def _action_row(layout, button):
+            """操作按钮组：右对齐、同组行内排列，间距与卡片上下留白一致。"""
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(ACTION_GAP)
+            row.addStretch(1)
+            row.addWidget(button, 0,
+                          QtCore.Qt.AlignmentFlag.AlignVCenter)
+            layout.addLayout(row)
+            return row
 
         def _add_field(self, layout, label, widget):
             row = QtWidgets.QHBoxLayout()
@@ -3082,8 +3105,8 @@ def _build_dialog(controller, parent=None):
         def _build_group(self, group):
             card = soft_card()
             layout = QtWidgets.QVBoxLayout(card)
-            layout.setContentsMargins(14, 10, 14, 10)
-            layout.setSpacing(6)
+            layout.setContentsMargins(CARD_PAD, CARD_PAD, CARD_PAD, CARD_PAD)
+            layout.setSpacing(ACTION_GAP)
             top, badge, tutorial = self._card_header(group)
             layout.addLayout(top)
             widgets = {"badge": badge, "tutorial": tutorial}
@@ -3114,13 +3137,14 @@ def _build_dialog(controller, parent=None):
                     lambda value, name=group:
                     self.dialog.controller.select_cloud_model(name, value))
                 self._add_field(layout, "模型", model)
-                fetch = make_button("ghost", "获取模型列表", height=30)
+                fetch = make_button("ghost", "获取模型列表",
+                                    height=CONTROL_HEIGHT)
                 fetch.clicked.connect(
                     lambda _checked=False, name=group:
                     self._fetch_models(name))
-                layout.addWidget(fetch, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
                 widgets.update(provider=provider, api_base=base, model=model,
-                               fetch=fetch)
+                               fetch=fetch,
+                               fetch_row=self._action_row(layout, fetch))
             elif group == "asr":
                 resource = self._input("volc.seedasr.auc")
                 resource.editingFinished.connect(
@@ -3147,13 +3171,14 @@ def _build_dialog(controller, parent=None):
                     lambda value, name=group:
                     self.dialog.controller.select_cloud_model(name, value))
                 self._add_field(layout, "视觉模型", model)
-                fetch = make_button("ghost", "获取模型列表", height=30)
+                fetch = make_button("ghost", "获取模型列表",
+                                    height=CONTROL_HEIGHT)
                 fetch.clicked.connect(
                     lambda _checked=False, name=group:
                     self._fetch_models(name))
-                layout.addWidget(fetch, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
                 widgets.update(provider=provider, api_base=base, model=model,
-                               fetch=fetch)
+                               fetch=fetch,
+                               fetch_row=self._action_row(layout, fetch))
 
             self._add_field(layout, "API Key", key)
             warning = make_label("", 11, p["warn"], wrap=True)

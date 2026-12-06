@@ -5684,9 +5684,139 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
 });
 """
 
+DISCOVERY_BADGE_SCENARIOS_JS = r"""
+const dpbBadge = selector => {
+  const el = v2q(selector);
+  return el ? { hidden: !!el.hidden, text: el.textContent } : null;
+};
+const dpbOpenCard = async selector => {
+  const card = v2q(selector);
+  card.open = true;
+  v2fire(card, 'toggle', { target: card });
+  await v2flush(240);
+};
+const dpbCloseCard = selector => {
+  const card = v2q(selector);
+  card.open = false;
+  v2fire(card, 'toggle', { target: card });
+};
+
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+
+  async v2_discovery_progress_badge() {
+    await v2flush(160);
+    await dpbOpenCard('#douyinCard');
+    const running = {
+      badge: dpbBadge('#douyinJobBadge'),
+      rows: cjRows('#douyinList').length,
+      posts: cjPosts().length
+    };
+    runTimers();
+    await v2flush(220);
+    runTimers();
+    await v2flush(240);
+    const done = {
+      badge: dpbBadge('#douyinJobBadge'),
+      rows: cjRows('#douyinList').length,
+      titles: cjTitles('#douyinList')
+    };
+    const moreTask = dyClick('#douyinMore');
+    await v2flush(220);
+    const more = {
+      badge: dpbBadge('#douyinJobBadge'),
+      rows: cjRows('#douyinList').length
+    };
+    await dyClick('#douyinFav');
+    await v2flush(220);
+    const switched = {
+      badge: dpbBadge('#douyinJobBadge'),
+      selected: v2q('#douyinFav').getAttribute('aria-selected'),
+      rows: cjRows('#douyinList').length,
+      titles: cjTitles('#douyinList'),
+      fromCache: v2q('#douyinList').dataset.fromCache
+    };
+    await dyClick('#douyinOwn');
+    await v2flush(160);
+    const back = { badge: dpbBadge('#douyinJobBadge') };
+    dpbCloseCard('#douyinCard');
+    await v2flush(60);
+    const closed = { badge: dpbBadge('#douyinJobBadge') };
+    await dpbOpenCard('#douyinCard');
+    const reopened = { badge: dpbBadge('#douyinJobBadge') };
+    await select('v1');
+    await v2flush(120);
+    const taskSwitched = { badge: dpbBadge('#douyinJobBadge') };
+    if (moreTask) await moreTask;
+    return { running, done, more, switched, back, closed, reopened, taskSwitched };
+  },
+
+  async v2_discovery_panel_mutex() {
+    await v2flush(200);
+    await dpbOpenCard('#douyinCard');
+    const douyin = {
+      douyinOpen: !!dyProp('#douyinCard', 'open'),
+      biliOpen: !!dyProp('#biliCard', 'open'),
+      douyinBadge: dpbBadge('#douyinJobBadge'),
+      biliBadge: dpbBadge('#biliJobBadge')
+    };
+    await dpbOpenCard('#biliCard');
+    const bili = {
+      douyinOpen: !!dyProp('#douyinCard', 'open'),
+      biliOpen: !!dyProp('#biliCard', 'open'),
+      douyinBadge: dpbBadge('#douyinJobBadge'),
+      biliBadge: dpbBadge('#biliJobBadge')
+    };
+    await dpbOpenCard('#douyinCard');
+    const back = {
+      douyinOpen: !!dyProp('#douyinCard', 'open'),
+      biliOpen: !!dyProp('#biliCard', 'open'),
+      biliBadge: dpbBadge('#biliJobBadge'),
+      douyinBadge: dpbBadge('#douyinJobBadge')
+    };
+    return { douyin, bili, back };
+  }
+});
+"""
+
+BROWSER_SAVED_NOTICE_SCENARIOS_JS = r"""
+globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
+
+  async v2_douyin_browser_saved_notice() {
+    await v2flush(240);
+    const initial = {
+      state: dyText('#douyinBrowserState'),
+      accountState: acText('#accountBrowserState-douyin'),
+      title: (v2q('#douyinBrowserState') || {}).title || ''
+    };
+    const clearToast = () => {
+      const el = v2q('#toast');
+      if (el) el.textContent = '';
+    };
+    clearToast();
+    await dyClick('#douyinBrowserRefresh');
+    await v2flush(220);
+    const stateEl = v2q('#douyinBrowserState');
+    const accountEl = v2q('#accountBrowserState-douyin');
+    const saved = {
+      toast: dyText('#toast'),
+      state: dyText('#douyinBrowserState'),
+      cardTitle: stateEl ? (stateEl.title || '') : '',
+      accountTitle: accountEl ? (accountEl.title || '') : '',
+      cardLoginHidden: dyProp('#douyinBrowserLogin', 'hidden')
+    };
+    clearToast();
+    await dyClick('#douyinBrowserRefresh');
+    await v2flush(220);
+    const repeated = { toast: dyText('#toast'), state: dyText('#douyinBrowserState') };
+    return { initial, saved, repeated };
+  }
+});
+"""
+
 V2_SCENARIOS_JS = (V2_SCENARIOS_JS + DOUYIN_SCENARIOS_JS + ACCOUNT_SCENARIOS_JS +
                    CLI_JOB_SCENARIOS_JS + LIGHTBOX_SCENARIOS_JS + JOB_CARD_SCENARIOS_JS +
-                   CENTER_LAYOUT_SCENARIOS_JS)
+                   CENTER_LAYOUT_SCENARIOS_JS + DISCOVERY_BADGE_SCENARIOS_JS +
+                   BROWSER_SAVED_NOTICE_SCENARIOS_JS)
 
 
 V2_HARNESS = HARNESS_JS
@@ -9130,6 +9260,99 @@ class FrontendV2Test(unittest.TestCase):
         self.assertFalse(r["pending"]["retryHidden"],
                          "下载中失败也要保留重试按钮")
 
+    # ---------------- 发现列表：后台更新徽标与面板互斥 ----------------
+    def _discovery_badge_routes(self):
+        return [
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ]
+
+    def test_discovery_badge_follows_jobs_tab_close_and_task_switch(self):
+        own = [{"item_id": "7300000000000000001", "title": "作品1",
+                "url": "https://www.douyin.com/video/7300000000000000001",
+                "create_time": 1700000000}]
+        favorites = [{"item_id": "7300000000000000002", "title": "作品2",
+                      "url": "https://www.douyin.com/video/7300000000000000002",
+                      "create_time": 1700000100}]
+        r = self.run_scenario(
+            "v2_discovery_progress_badge",
+            self.config(v2Routes=self._discovery_badge_routes(), v2Jobs=[
+                {"platform": "douyin", "source": "own", "states": [
+                    {"state": "running", "stage": "设备同步"},
+                    {"state": "done", "result": {
+                        "items": own, "has_more": True,
+                        "next_max_time": 123, "from_cache": False}},
+                ]},
+                {"platform": "douyin", "source": "favorites", "states": [
+                    {"state": "running", "stage": "设备同步"},
+                    {"state": "done", "result": {
+                        "items": favorites, "has_more": False,
+                        "next_max_time": None, "from_cache": True}},
+                ]},
+                {"platform": "douyin", "source": "own", "max_time": 123,
+                 "states": [{"state": "running", "stage": "刷新中"}]},
+            ]))
+        running = r["running"]
+        self.assertFalse(running["badge"]["hidden"],
+                         "作品/收藏作业运行时必须显示后台更新徽标")
+        self.assertEqual(running["badge"]["text"], "后台正在更新…")
+        done = r["done"]
+        self.assertTrue(done["badge"]["hidden"],
+                        "作业完成后必须隐藏后台更新徽标")
+        self.assertEqual(done["rows"], 1)
+        self.assertFalse(r["more"]["badge"]["hidden"],
+                         "加载更多也是后台作业，必须继续显示徽标")
+        self.assertTrue(r["switched"]["badge"]["hidden"],
+                        "切到无进行中作业的 tab 时不得沿用上一个 tab 的徽标")
+        self.assertEqual(r["switched"]["selected"], "true")
+        self.assertEqual(r["switched"]["rows"], 1)
+        self.assertEqual(r["switched"]["titles"], ["作品2"])
+        self.assertEqual(r["switched"]["fromCache"], "1",
+                         "from_cache 结果必须先渲染缓存列表，再等后台作业")
+        self.assertFalse(r["back"]["badge"]["hidden"],
+                         "切回仍有进行中作业的 tab 时应恢复徽标")
+        self.assertTrue(r["closed"]["badge"]["hidden"],
+                        "收起面板必须清理徽标")
+        self.assertFalse(r["reopened"]["badge"]["hidden"],
+                         "重新展开且作业仍在运行时必须恢复徽标")
+        self.assertTrue(r["taskSwitched"]["badge"]["hidden"],
+                        "切换任务取消作业后必须清理徽标")
+
+    def test_opening_one_discovery_card_closes_the_other(self):
+        r = self.run_scenario(
+            "v2_discovery_panel_mutex",
+            self.config(v2Routes=[
+                {"method": "GET", "url": "/api/douyin/official/status",
+                 "response": self._douyin_status()},
+                {"method": "GET", "url": "/api/bili/status",
+                 "response": {"installed": True, "logged_in": True,
+                              "cli_version": "1.0.4", "account_id": "42",
+                              "compatible": True, "hint": ""}},
+            ], v2Jobs=[
+                {"platform": "douyin", "source": "own",
+                 "states": [{"state": "running", "stage": "设备同步"}]},
+                {"platform": "douyin", "source": "favorites",
+                 "states": [{"state": "running", "stage": "设备同步"}]},
+                {"platform": "bili", "action": "own", "source": "own",
+                 "states": [{"state": "running", "stage": "读取中"}]},
+            ]))
+        opening = r["douyin"]
+        self.assertTrue(opening["douyinOpen"])
+        self.assertFalse(opening["biliOpen"], "打开抖音面板必须关闭 B站面板")
+        self.assertFalse(opening["douyinBadge"]["hidden"])
+        bili = r["bili"]
+        self.assertFalse(bili["douyinOpen"], "打开 B站面板必须关闭抖音面板")
+        self.assertTrue(bili["biliOpen"])
+        self.assertTrue(bili["douyinBadge"]["hidden"],
+                        "被关闭面板的徽标必须一并隐藏")
+        self.assertFalse(bili["biliBadge"]["hidden"])
+        self.assertEqual(bili["biliBadge"]["text"], "后台正在更新…")
+        back = r["back"]
+        self.assertTrue(back["douyinOpen"])
+        self.assertFalse(back["biliOpen"])
+        self.assertTrue(back["biliBadge"]["hidden"])
+        self.assertFalse(back["douyinBadge"]["hidden"])
+
 
 class AccountPlatformFrontendTest(FrontendV2Test):
     """统一账号登录组件与平台版本提醒（抖音/B站同构）。"""
@@ -9710,6 +9933,44 @@ class AccountPlatformFrontendTest(FrontendV2Test):
         self.assertEqual(r["refreshed"]["statusCalls"],
                          r["initial"]["statusCalls"] + 1,
                          "行尾刷新必须重新读取浏览器登录态")
+
+    def test_douyin_browser_saved_notice_is_shown_once_after_login(self):
+        saved_hint = ("下载浏览器已登录：已保存登录状态到本机浏览器配置，"
+                      "后续下载自动生效；登录一次长期有效，与官方 CLI 授权是两套独立会话。")
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+            {"method": "GET", "url": "/api/douyin/browser/status",
+             "responses": [
+                 {"profile_exists": True, "logged_in": False,
+                  "cookie_count": 0, "via": "sqlite", "reason": "cookie_absent",
+                  "hint": "下载浏览器未登录，请完成一次登录"},
+                 {"profile_exists": True, "logged_in": True,
+                  "cookie_count": 2, "via": "dom", "reason": "dom_logged_in",
+                  "hint": saved_hint},
+                 {"profile_exists": True, "logged_in": True,
+                  "cookie_count": 2, "via": "sqlite", "reason": "cookie_found",
+                  "hint": saved_hint},
+             ]},
+        ])
+        r = self.run_scenario("v2_douyin_browser_saved_notice", cfg)
+        self.assertEqual(r["initial"]["state"], "下载浏览器：未登录")
+        saved = r["saved"]
+        self.assertEqual(saved["state"], "下载浏览器：已登录")
+        self.assertTrue(saved["cardLoginHidden"])
+        self.assertIn("已保存登录状态到本机浏览器配置，后续下载自动生效",
+                      saved["toast"], "检测到登录态后必须提示已保存登录状态")
+        self.assertIn("已保存登录状态到本机浏览器配置，后续下载自动生效",
+                      saved["cardTitle"],
+                      "登录态文案必须通过状态行提示输出到前端")
+        self.assertIn("已保存登录状态到本机浏览器配置，后续下载自动生效",
+                      saved["accountTitle"])
+        self.assertEqual(r["repeated"]["toast"], "",
+                         "已登录后重复刷新不得反复弹出保存提示")
+        self.assertEqual(r["repeated"]["state"], "下载浏览器：已登录")
 
     def test_douyin_items_render_original_links_and_images_badge(self):
         cfg = self.config(v2Routes=[
