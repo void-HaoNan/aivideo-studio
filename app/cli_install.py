@@ -51,7 +51,7 @@ _BILI_API = ("https://api.github.com/repos/qwerprog/bili-tools/releases/tags/"
              "v1.0.4")
 # GitHub 直连在国内常被阻断；只对 bit 的 GitHub Release 资产加 ghproxy 回退，
 # 抖音 CDN 直连不做代理。校验和仍强制，镜像下载不能绕过 SHA256。
-GH_PROXY_PREFIX = "https://mirror.ghproxy.com/"
+GH_PROXY_PREFIX = "https://ghproxy.net/"
 
 _log = logging.getLogger("aivideo.cli_install")
 
@@ -317,6 +317,9 @@ def _download_zip(platform, fetcher):
             continue
         if not data:
             errors.append("空文件")
+            continue
+        if not zipfile.is_zipfile(io.BytesIO(data)):
+            errors.append("返回内容不是有效 ZIP（可能是网络错误页）")
             continue
         _update_progress(platform, downloaded_bytes=len(data),
                          total_bytes=len(data))

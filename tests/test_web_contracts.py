@@ -1658,8 +1658,8 @@ class InputIdentityAndModelPickerContractTest(unittest.TestCase):
                       "测试连接必须提交包含密钥草稿的统一 values")
 
     def test_model_list_is_requested_only_on_click_with_the_current_draft(self):
-        self.assertEqual(self.src.count("/api/settings/models"), 1,
-                         "模型列表接口只允许在显式点击路径中出现")
+        self.assertEqual(self.src.count("/api/settings/models"), 2,
+                         "AI 总结与画面语义都只能在各自显式点击路径中请求模型列表")
         block = _arrow_block(self.src, '$("#setModelFetch").onclick=()=>withDisabled("#setModelFetch",async()=>{')
         self.assertIn('method:"POST"', block)
         self.assertIn('"/api/settings/models"', block)

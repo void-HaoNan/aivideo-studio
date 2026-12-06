@@ -26,7 +26,7 @@
 3. 处理偏好：引擎、自动总结、说话人分离、OCR、画面语义五项暂存在控制器，
    完成时统一 PUT /api/settings；点“跳过，使用默认设置”则不写任何键。
 4. 云服务：四组可写配置（AI 总结 DeepSeek、豆包云端转写、千问画面语义、
-   DeepSeek 官方搜索），密钥只写不读；画面语义支持中转站 base_url、模型下拉、
+   DeepSeek 官方搜索），密钥只写不读；画面语义支持 OpenAI 兼容 base_url、模型下拉、
    获取模型列表与视觉模型启发式提醒；每组教程按钮打开本地教程对应锚点。
 5. 完成：摘要 + 先 PUT 设置（若有改动）再 POST setup-wizard，两者成功才算完成。
 
@@ -46,8 +46,6 @@ import sys
 import threading
 import urllib.error
 import urllib.request
-import webbrowser
-from pathlib import Path
 import webbrowser
 from pathlib import Path
 
@@ -181,7 +179,7 @@ CLOUD_GROUPS = ("summary", "asr", "vision", "search")
 CLOUD_GROUP_TITLES = {
     "summary": "AI 总结 · DeepSeek（默认）",
     "asr": "云端转写 · 豆包",
-    "vision": "画面语义 · 千问视觉模型",
+    "vision": "画面语义 · 视觉模型",
     "search": "搜索 · DeepSeek 官方 API",
 }
 CLOUD_KEY_SETTINGS = {
@@ -200,7 +198,7 @@ CLOUD_TUTORIAL_ANCHORS = {
 CLOUD_DEFAULT_SUMMARY_PROVIDER = "deepseek"
 CLOUD_DEFAULT_VISION_BASE = (
     "https://dashscope.aliyuncs.com/compatible-mode/v1")
-CLOUD_DEFAULT_VISION_MODEL = "qwen-vl-plus"
+CLOUD_DEFAULT_VISION_MODEL = "qwen3.8-omni-flash"
 VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
 CLOUD_SUMMARY_PROVIDERS = (
     {"key": "deepseek", "label": "DeepSeek（默认）",
@@ -233,13 +231,13 @@ CLOUD_SUMMARY_PROVIDERS = (
     {"key": "spark", "label": "讯飞星火",
      "api_base": "https://spark-api-open.xf-yun.com/v1",
      "model": "generalv3.5"},
-    {"key": "custom", "label": "自定义中转站", "api_base": "", "model": ""},
+    {"key": "custom", "label": "OpenAI 兼容（自定义）", "api_base": "", "model": ""},
 )
 CLOUD_VISION_PROVIDERS = (
-    {"key": "qwen", "label": "千问（DashScope 兼容）",
+    {"key": "qwen", "label": "千问（DashScope）",
      "api_base": CLOUD_DEFAULT_VISION_BASE,
      "model": CLOUD_DEFAULT_VISION_MODEL},
-    {"key": "relay", "label": "中转站（自定义 base_url）",
+    {"key": "openai", "label": "OpenAI 兼容（自定义 base_url）",
      "api_base": "", "model": ""},
 )
 
@@ -953,7 +951,7 @@ class WizardController:
         if total:
             return max(0.0, min(100.0,
                                 state.get("downloaded_bytes", 0) * 100.0 / total))
-        return 0.0
+        return -1.0
 
     @staticmethod
     def _cli_install_bytes(value):
@@ -1366,7 +1364,9 @@ class WizardController:
             install_label = "一键安装"
         elif managed_present:
             if managed is None:
-                install_label = "一键切换到支持版本"
+                current_version = str(entry.get("version") or "").strip().lstrip("vV")
+                if not supported or current_version != supported:
+                    install_label = "一键切换到支持版本"
             elif supported and managed != supported:
                 install_label = "一键安装"
         if state.get("state") == "error" and install_label:
@@ -1713,8 +1713,12 @@ class WizardController:
 
         vision_base = str(settings.get("vision_api_base")
                           or CLOUD_DEFAULT_VISION_BASE).strip()
-        vision_provider = ("qwen" if "dashscope.aliyuncs.com" in vision_base
-                           else "relay")
+        vision_provider = str(settings.get("vision_provider") or "").strip().lower()
+        if vision_provider == "relay":
+            vision_provider = "openai"
+        if vision_provider not in ("qwen", "openai"):
+            vision_provider = ("qwen" if "dashscope.aliyuncs.com" in vision_base
+                               else "openai")
         vision_model = str(settings.get("vision_model")
                            or CLOUD_DEFAULT_VISION_MODEL).strip()
 
@@ -1804,7 +1808,7 @@ class WizardController:
                 draft["api_base"] = meta["api_base"]
             elif group == "vision":
                 draft["api_base"] = ""
-            if meta.get("model"):
+            if group == "summary" and meta.get("model"):
                 draft["model"] = meta["model"]
         else:
             draft[field] = text
@@ -1900,6 +1904,8 @@ class WizardController:
                 values["asr_doubao_resource_id"] = asr["resource_id"]
         vision = self.cloud_drafts.get("vision") or {}
         if "vision" in self.cloud_touched:
+            values["vision_provider"] = ("openai" if vision.get("provider") == "openai"
+                                         else "qwen")
             if vision.get("api_base"):
                 values["vision_api_base"] = vision["api_base"]
             if vision.get("model"):
@@ -2292,15 +2298,42 @@ def _build_dialog(controller, parent=None):
         def __init__(self):
             super().__init__()
             self._percent = 0.0
+            self._frame = 0
             self.setFixedHeight(6)
+            self.setAccessibleName("下载进度")
+            self.setAccessibleDescription("已完成 0%")
+            self._timer = QtCore.QTimer(self)
+            self._timer.setInterval(40)
+            self._timer.timeout.connect(self._advance)
+
+        def _advance(self):
+            self._frame = (self._frame + 1) % 120
+            self.update()
 
         def setValue(self, value):
             try:
                 percent = float(value)
             except (TypeError, ValueError):
-                percent = 0.0
-            self._percent = max(0.0, min(100.0, percent))
+                percent = -1.0
+            if percent < 0:
+                self._percent = None
+                self.setAccessibleDescription("总大小未知，正在下载")
+                if self.isVisible():
+                    self._timer.start()
+            else:
+                self._timer.stop()
+                self._percent = max(0.0, min(100.0, percent))
+                self.setAccessibleDescription("已完成 %.0f%%" % self._percent)
             self.update()
+
+        def showEvent(self, event):
+            if self._percent is None:
+                self._timer.start()
+            super().showEvent(event)
+
+        def hideEvent(self, event):
+            self._timer.stop()
+            super().hideEvent(event)
 
         def paintEvent(self, _event):
             painter = QtGui.QPainter(self)
@@ -2310,12 +2343,18 @@ def _build_dialog(controller, parent=None):
             painter.setBrush(QtGui.QColor(p["surface"]))
             painter.drawRoundedRect(QtCore.QRectF(rect), 3, 3)
             inner = QtCore.QRectF(rect).adjusted(1, 1, -1, -1)
-            fill_width = inner.width() * self._percent / 100.0
+            indeterminate = self._percent is None
+            fill_width = inner.width() * (0.3 if indeterminate else self._percent / 100.0)
             if fill_width > 0:
+                left = inner.left()
+                if indeterminate:
+                    cycle = (self._frame % 120) / 60.0
+                    position = cycle if cycle <= 1.0 else 2.0 - cycle
+                    left += position * (inner.width() + fill_width) - fill_width
                 painter.setPen(QtCore.Qt.PenStyle.NoPen)
                 painter.setBrush(QtGui.QColor(p["accent"]))
                 painter.drawRoundedRect(
-                    QtCore.QRectF(inner.left(), inner.top(), fill_width,
+                    QtCore.QRectF(left, inner.top(), fill_width,
                                   inner.height()), 2, 2)
 
     class Select(QtWidgets.QComboBox):
@@ -2937,7 +2976,7 @@ def _build_dialog(controller, parent=None):
             card_layout.addWidget(hline())
             self.vision_switch = self._add_switch(
                 card_layout, "画面语义理解",
-                "按抽帧调用云端视觉模型，可能产生费用；需在云服务页配置千问密钥。",
+                "按抽帧调用云端视觉模型，可能产生费用；需在云服务页配置视觉模型密钥。",
                 p["warn"], "vision_enabled")
             card_layout.addWidget(hline())
 
@@ -3057,7 +3096,7 @@ def _build_dialog(controller, parent=None):
 
         @staticmethod
         def _model_combo():
-            combo = QtWidgets.QComboBox()
+            combo = Select([], width=460)
             combo.setEditable(True)
             combo.setFixedHeight(34)
             combo.setFont(ui_font(12))
@@ -3122,7 +3161,7 @@ def _build_dialog(controller, parent=None):
                 provider = Select(
                     [(item["label"], item["key"])
                      for item in self.dialog.controller.cloud_provider_options(
-                         group)], width=260)
+                         group)], width=460)
                 provider.currentIndexChanged.connect(
                     lambda _index, name=group, field=provider:
                     self._provider_changed(name, field))
@@ -3156,7 +3195,7 @@ def _build_dialog(controller, parent=None):
                 provider = Select(
                     [(item["label"], item["key"])
                      for item in self.dialog.controller.cloud_provider_options(
-                         group)], width=260)
+                         group)], width=460)
                 provider.currentIndexChanged.connect(
                     lambda _index, name=group, field=provider:
                     self._provider_changed(name, field))
@@ -3254,10 +3293,10 @@ def _build_dialog(controller, parent=None):
                 base.setText(draft.get("api_base", ""))
 
             model = widgets.get("model")
-            if model is not None and not model.hasFocus():
+            options = controller.cloud_model_options(group)
+            if model is not None and (options or not model.hasFocus()):
                 model.blockSignals(True)
                 model.clear()
-                options = controller.cloud_model_options(group)
                 current_model = draft.get("model", "")
                 if current_model and current_model not in options:
                     options = [current_model] + options

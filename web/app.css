@@ -354,10 +354,7 @@ a.douyin-item-title:focus-visible{border-radius:4px}
 .account-install-progress{display:flex;flex-direction:column;gap:var(--s1);
   padding:var(--s2);border:1px solid var(--glass-line-2);border-radius:var(--ctrl-r);
   background:var(--glass-card-2)}
-.account-install-progress .dl-bar{height:6px;border-radius:999px;
-  background:var(--surface);border:1px solid var(--line);overflow:hidden}
-.account-install-progress .dl-bar i{display:block;height:100%;width:0;
-  background:var(--accent);transition:width .3s}
+.account-install-progress .dl-bar{flex:none}
 .account-install-progress-text{margin:0;font-size:var(--fs-aux);color:var(--text-2);
   line-height:1.5;overflow-wrap:anywhere}
 .account-install-progress-text.error{color:var(--err)}
@@ -1017,8 +1014,33 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 .env-err{color:var(--err)}
 .dia-box{display:flex;flex-direction:column;gap:var(--s2);padding-top:var(--s2);border-top:1px dashed var(--line)}
 .dia-box[hidden]{display:none}
-.dl-bar{height:6px;border-radius:999px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
-.dl-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.dl-bar{--progress-animation-duration:1.5s;appearance:none;display:block;width:100%;height:6px;
+  border:1px solid var(--line);border-radius:999px;background:var(--surface);overflow:clip;container-type:inline-size}
+.dl-bar:indeterminate{--progress-animation:dl-indeterminate var(--progress-animation-duration) infinite linear}
+.dl-bar::-webkit-progress-bar{background:transparent}
+.dl-bar::-webkit-progress-value{background:var(--accent);border-radius:999px;transition:inline-size .3s;
+  animation:var(--progress-animation,none)!important}
+.dl-bar::-moz-progress-bar{background:var(--accent);border-radius:999px;transition:inline-size .3s;
+  animation:var(--progress-animation,none)!important}
+@keyframes dl-indeterminate{
+  from,to{inline-size:30%;margin-right:auto}
+  from{translate:-100%}
+  to{translate:100cqi}
+}
+@media (prefers-reduced-motion:reduce){.dl-bar{--progress-animation-duration:10s}}
+input[type="range"]{--slider-track-size:4px;--slider-thumb-size:12px;--slider-track-color:var(--line);
+  --slider-fill-color:var(--accent);--slider-thumb-color:var(--accent);--slider-progress:0%;
+  appearance:none;-webkit-appearance:none;height:20px;margin:0;padding:0;border:0;background:transparent;cursor:pointer}
+input[type="range"]::-webkit-slider-runnable-track{height:var(--slider-track-size);border:0;border-radius:999px;
+  background:linear-gradient(to right,var(--slider-fill-color) var(--slider-progress),var(--slider-track-color) var(--slider-progress))}
+input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:var(--slider-thumb-size);height:var(--slider-thumb-size);
+  margin-block-start:calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);border:0;border-radius:50%;
+  background:var(--slider-thumb-color);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+input[type="range"]::-moz-range-track{height:var(--slider-track-size);border:0;border-radius:999px;background:var(--slider-track-color)}
+input[type="range"]::-moz-range-progress{height:var(--slider-track-size);border-radius:999px;background:var(--slider-fill-color)}
+input[type="range"]::-moz-range-thumb{width:var(--slider-thumb-size);height:var(--slider-thumb-size);border:0;border-radius:50%;
+  background:var(--slider-thumb-color);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+input[type="range"]:focus-visible{outline:2px solid var(--accent-ink);outline-offset:3px;border-radius:999px}
 .storage-box{display:flex;flex-direction:column;gap:var(--s2);padding-top:var(--s2);border-top:1px dashed var(--line)}
 .storage-box .btn{white-space:normal}
 .terms-editor{border:1px solid var(--line);border-radius:var(--ctrl-r);padding:var(--s2) var(--s3);margin-top:var(--s2)}
@@ -1071,11 +1093,12 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 .compliance-ack input{margin-top:3px;accent-color:var(--accent);flex:none}
 .app-dialog.wide{width:min(620px,calc(100vw - 32px))}
 .transcript-card{position:relative}
-.frame-preview{position:fixed;right:auto;bottom:auto;top:0;left:0;z-index:10000;padding:4px;border-radius:10px;
+.frame-preview{position:fixed;right:auto;bottom:auto;top:0;left:0;z-index:10000;padding:0;border-radius:10px;overflow:hidden;
   border:1px solid var(--glass-line);background:var(--glass-pop);box-shadow:var(--glass-shadow-lg);pointer-events:none;
   -webkit-backdrop-filter:blur(var(--blur-pop)) saturate(var(--sat));backdrop-filter:blur(var(--blur-pop)) saturate(var(--sat))}
 .frame-preview[hidden]{display:none}
-.frame-preview img,.frame-preview video{display:block;max-width:240px;max-height:150px;border-radius:6px}
+.frame-preview img,.frame-preview video{display:block;width:100%;height:100%;max-width:none;max-height:none;
+  aspect-ratio:16/9;object-fit:contain;border-radius:6px}
 .frame-preview [hidden]{display:none}
 /* 图片放大查看：大图按 90vw/90vh 适配并保持宽高比；背景变暗，Esc/背景点击关闭 */
 body.lightbox-open{overflow:hidden}
@@ -1372,17 +1395,8 @@ body.lightbox-open{overflow:hidden}
 /* 音量：Feather 矢量扬声器图标（静音 / 低音量 / 高音量三档自动切换）+ 细滑块 */
 .vol-ico{width:17px;height:17px;transition:opacity .15s}
 .pc-vol.is-muted{color:rgba(255,255,255,.72)}
-.vol-range{flex:none;width:64px;height:18px;margin:0;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer;
-  --v:100%}
-.vol-range::-webkit-slider-runnable-track{height:4px;border-radius:999px;
-  background:linear-gradient(90deg,var(--accent) var(--v),rgba(255,255,255,.24) var(--v))}
-.vol-range::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#fff 0 30%,rgba(255,255,255,.55) 60%,rgba(255,255,255,.25) 100%);
-  border:1px solid rgba(255,255,255,.7);box-shadow:0 2px 6px rgba(0,0,0,.35)}
-.vol-range::-moz-range-track{height:4px;border-radius:999px;background:rgba(255,255,255,.24)}
-.vol-range::-moz-range-progress{height:4px;border-radius:999px;background:var(--accent)}
-.vol-range::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:#fff}
-.vol-range:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:999px}
+.vol-range{flex:none;width:64px;height:18px;--slider-track-color:rgba(255,255,255,.24);
+  --slider-thumb-color:#fff;--slider-progress:100%}
 /* 播放 / 暂停：两个矢量图标交叉过渡（旋转 + 缩放），保持玻璃按钮的动态切换感 */
 .pp-play-ico,.pp-pause-ico{position:absolute;fill:none;stroke:#fff;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;
   transition:opacity .22s var(--ease),transform .26s var(--ease)}

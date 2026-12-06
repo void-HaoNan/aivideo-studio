@@ -134,6 +134,43 @@ class LocalTranscribeTest(unittest.TestCase):
                 "models")
         self.assertIsNone(holder["kwargs"]["language"])
 
+    def test_default_uses_independent_decoding_windows_and_keeps_hotwords(self):
+        terms = os.path.join(self.temp.name, "terms.txt")
+        with open(terms, "w", encoding="utf-8") as file:
+            file.write("RVC\n大肥鱼\n")
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu", "term_file": terms},
+                "models")
+
+        self.assertFalse(holder["kwargs"]["condition_on_previous_text"],
+                         "默认不得把可能重复的上一窗口文本送入下一窗口")
+        self.assertIn("RVC", holder["kwargs"]["hotwords"],
+                      "独立窗口模式仍必须保留热词")
+
+    def test_previous_text_context_is_never_combined_with_hotwords(self):
+        terms = os.path.join(self.temp.name, "terms.txt")
+        with open(terms, "w", encoding="utf-8") as file:
+            file.write("RVC\n大肥鱼\n")
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                self.audio,
+                {"model": "fake", "device": "cpu", "term_file": terms,
+                 "condition_on_previous_text": True}, "models")
+
+        self.assertTrue(holder["kwargs"]["condition_on_previous_text"])
+        self.assertNotIn("hotwords", holder["kwargs"],
+                         "faster-whisper 分别截断热词与前文，叠加后可超过 448 Token")
+        self.assertIsNone(result["meta"]["hotwords"])
+
     def test_non_16k_audio_falls_back_to_file_path(self):
         other = os.path.join(self.temp.name, "audio.8k.wav")
         _write_wav(other, rate=8000)

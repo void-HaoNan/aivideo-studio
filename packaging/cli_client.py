@@ -499,7 +499,7 @@ class Client:
                 "content_type": content_type, "status": int(status or 0)}
 
     def upload(self, path, file_path, filename=None):
-        """以流式请求体上传单个文件，filename 作为查询参数。"""
+        """以字节请求体上传单个文件，filename 作为查询参数。"""
         file_path = os.path.abspath(file_path)
         filename = filename or os.path.basename(file_path)
         try:
@@ -508,11 +508,11 @@ class Client:
         except OSError as exc:
             raise CliError("读取上传文件失败：%s" % exc)
         headers = self._headers("application/octet-stream")
-        headers["Content-Length"] = str(size)
+        data = file.read()
         url = self._url(path, {"filename": filename})
         try:
             request = urllib.request.Request(
-                url, data=file, headers=headers, method="POST")
+                url, data=data, headers=headers, method="POST")
             response = self._execute(
                 request, "POST %s（%s，%d 字节）" % (path, filename, size))
             try:

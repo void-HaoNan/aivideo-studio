@@ -10,11 +10,14 @@
 ; ============================================================================
 
 #define MyAppName "视频信息提取台"
-#define MyAppVersion "2.0.2"
+#define MyAppVersion "2.0.3"
 #define MyAppPublisher "void-HaoNan"
 #define MyAppExeName "AIVideoStudio.exe"
 #define MyAppId "{{8F6B0C7A-6D2E-4B7A-9C3F-2A1D5E7B9C40}"
 #define DistDir "..\dist\AIVideoStudio"
+#ifndef CompressionMode
+  #define CompressionMode "lzma2/max"
+#endif
 
 ; 发布时必须是已生成的真实 SOURCE_OFFER.md；编译验证可用 /DSourceOfferFile=...
 ; 指向临时文件，但默认值缺失仍会编译失败。
@@ -45,7 +48,7 @@ UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=..\dist\installer
 OutputBaseFilename=AIVideoStudio-Setup-{#MyAppVersion}
-Compression=lzma2/max
+Compression={#CompressionMode}
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible

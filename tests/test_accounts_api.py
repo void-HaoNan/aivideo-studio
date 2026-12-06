@@ -188,7 +188,7 @@ class LifespanWarmupTests(_ApiBase):
         lock = threading.Lock()
         seen = []
 
-        def slow_status(data_dir=None):
+        def slow_status(data_dir=None, refresh=False):
             with lock:
                 seen.append(data_dir)
                 if len(seen) >= 2:
@@ -219,7 +219,7 @@ class LifespanWarmupTests(_ApiBase):
             asyncio.run(run())
             elapsed = time.monotonic() - began
             self.assertLess(elapsed, 2.0, "预热不得阻塞启动")
-            douyin.assert_called_once_with(data_dir=main._data_dir())
+            douyin.assert_called_once_with(data_dir=main._data_dir(), refresh=True)
             bili.assert_called_once_with(data_dir=main._data_dir())
             release.set()
         self.assertEqual(
@@ -287,7 +287,7 @@ class LogoutEndpointTests(_ApiBase):
             status, payload = self._post("/api/bili/logout")
             self.assertEqual(status, 200)
             self.assertEqual(payload, {"ok": True})
-        dy.assert_called_once_with()
+        dy.assert_called_once_with(data_dir=main._data_dir())
         bi.assert_called_once_with()
 
 

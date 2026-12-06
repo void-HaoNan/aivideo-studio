@@ -1040,7 +1040,7 @@ const SETTINGS_DRAFT_FIELDS=[
   "#setWeb","#setSearchProvider","#setSearchKey","#setAutoSummary","#setSpeakerAutoName","#setTokenBudget",
   "#setDownloadQuality",
   "#setProvider","#setModel","#setBase","#setKey",
-  "#setAsrBackend","#setAsrDevice","#setAsrLanguage","#setAsrKey","#setVisionBase","#setVisionModel",
+  "#setAsrBackend","#setAsrDevice","#setAsrLanguage","#setAsrKey","#setVisionProvider","#setVisionBase","#setVisionModel",
   "#setVisionKey","#setOcrDedup","#setOcrScene","#setTranslateLang","#setAutoTranslate","#setAutoSubs",
   "#setSubsFontSize","#setSubsFontSizeFullscreen","#setSubsBgOpacity"
 ];
@@ -1075,11 +1075,23 @@ SETTINGS_DRAFT_FIELDS.forEach(selector=>{
 });
 $("#settings").addEventListener("input",refreshSettingsDirty);
 $("#settings").addEventListener("change",refreshSettingsDirty);
+function syncRangeControl(input,ariaText){
+  if(!input)return;
+  const min=Number(input.min)||0, max=Number(input.max)||100, value=Number(input.value)||0;
+  const percent=max>min?Math.max(0,Math.min(100,(value-min)/(max-min)*100)):0;
+  input.style.setProperty("--slider-progress",percent+"%");
+  input.setAttribute("aria-valuetext",ariaText||String(input.value));
+}
+document.querySelectorAll('input[type="range"]').forEach(input=>{
+  syncRangeControl(input);
+  input.addEventListener("input",()=>syncRangeControl(input));
+});
 const subsOpacityInput=$("#setSubsBgOpacity");
 if(subsOpacityInput)subsOpacityInput.addEventListener("input",()=>{
+  const value=Math.max(0,Math.min(100,Math.round(Number(subsOpacityInput.value)||0)));
   const label=$("#setSubsBgOpacityValue");
-  if(label)label.textContent=Math.max(0,Math.min(100,
-    Math.round(Number(subsOpacityInput.value)||0)))+"%";
+  if(label)label.textContent=value+"%";
+  syncRangeControl(subsOpacityInput,value+"%");
 });
 updateSettingsSaveLabel();
 function settingsFocusables(){
@@ -1435,7 +1447,7 @@ const PROVIDER_PRESETS = [
   {id:"volcengine",label:"火山方舟（豆包）",api_base:"https://ark.cn-beijing.volces.com/api/v3",default_model:"doubao-pro-32k"},
   {id:"siliconflow",label:"硅基流动",api_base:"https://api.siliconflow.cn/v1",default_model:"deepseek-ai/DeepSeek-V3"},
   {id:"openai",label:"OpenAI 兼容",api_base:"https://api.openai.com/v1",default_model:"gpt-4o-mini"},
-  {id:"custom",label:"自定义 / 中转站",api_base:"",default_model:""}
+  {id:"custom",label:"OpenAI 兼容（自定义）",api_base:"",default_model:""}
 ];
 let providerPresets = PROVIDER_PRESETS.slice();
 function normalizeProviders(raw){
@@ -1558,12 +1570,90 @@ function asrDraft(){
   const key=$("#setAsrKey").value.trim(); if(key)values.asr_doubao_key=key;
   return values;
 }
+const VISION_PROVIDER_PRESETS={
+  qwen:{api_base:"https://dashscope.aliyuncs.com/compatible-mode/v1"},
+  openai:{api_base:""}
+};
+function normalizeVisionProvider(value,base){
+  const provider=String(value||"").trim().toLowerCase();
+  if(provider==="relay"||provider==="openai")return "openai";
+  if(provider==="qwen")return "qwen";
+  return String(base||"").includes("dashscope.aliyuncs.com")?"qwen":"openai";
+}
+function visionModelSupported(model){
+  const text=String(model||"").trim().toLowerCase();
+  if(!text)return false;
+  if(text.includes("gpt-4o")||text.includes("internvl"))return true;
+  const tokens=new Set(text.replace(/_/g,"-").split("-").filter(Boolean));
+  if(["vl","vision","omni","gemini","claude"].some(token=>tokens.has(token)))return true;
+  return [...tokens].some(token=>/^\\d+v$/.test(token));
+}
+function pickVisionModel(models){
+  const ids=normalizeModelIds(models).filter(visionModelSupported);
+  for(const preferred of ["qwen-vl-plus","qwen-vl-max","qwen3-omni-flash"]){
+    const found=ids.find(id=>id.toLowerCase()===preferred);
+    if(found)return found;
+  }
+  return ids[0]||"";
+}
+function syncVisionModelHint(){
+  const sel=$("#setVisionModel"), hint=$("#setVisionModelHint");
+  if(!sel||!hint)return;
+  hint.hidden=false;
+  if(sel.disabled){
+    hint.textContent="请先获取模型列表：下拉只显示接口返回且支持视觉理解的模型；当前配置会保留到获取成功。";
+  }else if(!visionModelSupported(sel.value)){
+    hint.textContent="该模型可能不支持视觉理解，请确认它支持图片输入后再保存或测试。";
+  }else hint.hidden=true;
+}
+function setVisionModelOptions(models,selected){
+  const sel=$("#setVisionModel"); if(!sel)return;
+  const current=selected===undefined?String(sel.value||""):String(selected||"");
+  const ids=normalizeModelIds(models).filter(visionModelSupported);
+  const options=ids.map(id=>({id,label:id}));
+  if(current&&!ids.includes(current))
+    options.unshift({id:current,label:`${current}（当前配置）`});
+  if(!options.length){
+    sel.innerHTML='<option value="" disabled selected>请先获取视觉模型列表</option>';
+    sel.disabled=true;
+  }else{
+    sel.innerHTML=options.map(option=>`<option value="${esc(option.id)}">${esc(option.label)}</option>`).join("");
+    sel.value=current||ids[0]||"";
+    sel.disabled=false;
+  }
+  syncVisionModelHint();
+}
 function visionDraft(){
-  const values={vision_api_base:$("#setVisionBase").value.trim(),
+  const values={vision_provider:normalizeVisionProvider($("#setVisionProvider").value,$("#setVisionBase").value),
+    vision_api_base:$("#setVisionBase").value.trim(),
     vision_model:$("#setVisionModel").value.trim()};
   const key=$("#setVisionKey").value.trim(); if(key)values.vision_api_key=key;
   return values;
 }
+$("#setVisionProvider").addEventListener("change",()=>{
+  const provider=normalizeVisionProvider($("#setVisionProvider").value);
+  const preset=VISION_PROVIDER_PRESETS[provider];
+  if(preset)$("#setVisionBase").value=preset.api_base;
+  setVisionModelOptions([],$("#setVisionModel").value);
+});
+$("#setVisionModel").addEventListener("change",syncVisionModelHint);
+$("#setVisionModelFetch").onclick=()=>withDisabled("#setVisionModelFetch",async()=>{
+  toast("正在获取视觉模型列表…");
+  try{
+    const raw=await api("/api/settings/models",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({values:visionDraft()})});
+    if(raw&&raw.ok===false){ toast(String(raw.error||"获取模型列表失败"),"warn"); return; }
+    const models=normalizeModelIds(raw).filter(visionModelSupported);
+    if(!models.length){
+      setVisionModelOptions([],$("#setVisionModel").value);
+      toast("未获取到支持视觉理解的模型，请检查服务商、API 地址与密钥","warn");
+      return;
+    }
+    setVisionModelOptions(models,pickVisionModel(models));
+    refreshSettingsDirty();
+    toast(`已获取 ${models.length} 个视觉模型`,"ok");
+  }catch(e){ toast("获取视觉模型失败："+e.message,"warn"); }
+});
 const TASK_OPTION_KEYS = ["asr_enabled","ocr_enabled","vision_enabled","diarization_enabled"];
 // 网页与插件共用 extension/presets.js（经 /presets.js 加载）；这里的 fallback
 // 只用于脚本加载失败时保持可用，不再维护第二份可编辑预设表。
@@ -1678,6 +1768,7 @@ function applySubsSettings(source,opts={}){
   if(opacityInput)opacityInput.value=String(subsState.bgOpacity);
   const opacityValue=$("#setSubsBgOpacityValue");
   if(opacityValue)opacityValue.textContent=subsState.bgOpacity+"%";
+  syncRangeControl(opacityInput,subsState.bgOpacity+"%");
   // 实时应用：字号/不透明度立即作用到当前已打开的字幕，不改变开关状态。
   if(opts.applyLive&&typeof playerSettingsApply==="function")
     playerSettingsApply({subs:true});
@@ -1709,8 +1800,9 @@ async function loadSettings(){
     lastLocalDir=s.last_local_dir||"";
     renderLastDir();
     applyGlobalTaskOptions(s);
+    $("#setVisionProvider").value=normalizeVisionProvider(s.vision_provider,s.vision_api_base);
     $("#setVisionBase").value=s.vision_api_base||"";
-    $("#setVisionModel").value=s.vision_model||"qwen3.8-omni-flash";
+    setVisionModelOptions([],s.vision_model||"qwen3.8-omni-flash");
     $("#visionKeyHint").dataset.tip=s.vision_api_key?("当前密钥："+s.vision_api_key):"未配置画面语义模型密钥";
     $("#keyHint").dataset.tip = s.api_key ? ("当前密钥："+s.api_key) : "未配置密钥，总结将失败";
     // ASR 配置（step44：无云开关/回退开关，引擎选择 + Key + 进阶词表）
@@ -1796,7 +1888,7 @@ $("#setSave").onclick=async()=>{
     download_quality:normalizeDownloadQuality($("#setDownloadQuality").value),
     ocr_dedup_phash:$("#setOcrDedup").checked,
     ocr_scene_detect:$("#setOcrScene").checked,
-    vision_api_base:$("#setVisionBase").value.trim(),vision_model:$("#setVisionModel").value.trim()};
+    ...visionDraft()};
   const k=$("#setKey").value.trim(); if(k) values.api_key=k;
   const ak=$("#setAsrKey").value.trim(); if(ak) values.asr_doubao_key=ak;
   const vk=$("#setVisionKey").value.trim(); if(vk) values.vision_api_key=vk;
@@ -3339,7 +3431,8 @@ function visualRowHtml(b){
   const frame=image?"":`<span class="frame-tag">帧 ${esc(b.frame||"—")}</span>`;
   const verbatim=b.verbatim?`<span class="sub"> 原文：${esc(b.verbatim)}</span>`:"";
   const thumb=image?null:nearestFrame(b.start);
-  let previewAttr=thumb&&thumb.url?` data-frame="${esc(thumb.url)}" title="悬停预览抽帧 ${esc(thumb.name||"")}"`:"";
+  const previewEnd=Number(b.end);
+  let previewAttr=thumb&&thumb.url?` data-frame="${esc(thumb.url)}"${Number.isFinite(previewEnd)?` data-frame-end="${previewEnd}"`:""} title="悬停预览抽帧 ${esc(thumb.name||"")}"`:"";
   if(image&&asset){
     const previewSrc=asset.motion==="live"?(asset.motionUrl||asset.url):asset.url;
     if(previewSrc){
@@ -4373,7 +4466,7 @@ $("#go").onclick=()=>submitVideoUrl();
 $("#url").addEventListener("keydown",e=>{if(isImeEnter(e))return;if(e.key==="Enter")$("#go").click();});
 /* ---- 抖音官方 CLI：扫码登录 + 作品/收藏双 tab（只读发现，导入仍走上面的单条创建流程） ---- */
 let douyinItems=[], douyinWorksSeq=0;
-let douyinStatus=null, douyinStatusTask=null;
+let douyinStatus=null, douyinStatusTask=null, douyinStatusRefreshAttempts=0;
 /* 下载浏览器（browser_profile）与官方 CLI 是两套独立会话，状态单独读取 */
 let douyinBrowserStatus=null, douyinBrowserStatusTask=null;
 /* 上一次确认的登录态：只在未登录→已登录时提示一次“已保存”，避免刷新反复弹窗 */
@@ -4741,6 +4834,20 @@ async function loadDouyinStatus(force=false){
       return douyinStatus;
     }
     douyinStatus=r;
+    if(r.refreshing){
+      statusEl.className="douyin-status ready";
+      statusEl.textContent=r.logged_in?douyinReadyText():"抖音官方 CLI 已安装，正在刷新账号状态…";
+      douyinShowActions(!!r.logged_in);
+      douyinShowLogin(!r.logged_in);
+      douyinShowAccount(!!r.logged_in,r);
+      renderAccountRow("douyin");
+      if(douyinStatusRefreshAttempts<30){
+        douyinStatusRefreshAttempts++;
+        setTimeout(()=>loadDouyinStatus(true),1000);
+      }
+      return r;
+    }
+    douyinStatusRefreshAttempts=0;
     const hint=String(r.hint||"").trim();
     if(r.checking){
       statusEl.className="douyin-status";
@@ -5043,8 +5150,12 @@ function accountInstallNeeded(platform,installed,updates){
   if(!installed)return true;
   if(!accountInstallManagedKnown(updates))return false;
   const managed=accountInstallManaged(updates);
-  if(managed===null)return true;
   const supported=accountInstallSupported(platform);
+  if(managed===null){
+    const external=String(updates.version||"").trim().replace(/^v/i,"");
+    if(supported&&external===supported)return false;
+    return true;
+  }
   return !!(supported&&managed!==supported);
 }
 function accountInstallLabel(installed,updates,st){
@@ -5106,7 +5217,9 @@ function renderAccountInstallStatus(platform,installed,updates){
     let percent=0;
     if(st.state==="installing"||st.state==="done")percent=100;
     else if(st.total)percent=Math.max(0,Math.min(100,Math.round(st.downloaded/st.total*100)));
-    bar.style.width=`${percent}%`;
+    if(st.state==="downloading"&&!st.total)bar.removeAttribute("value");
+    else bar.setAttribute("value",String(percent));
+    bar.setAttribute("aria-valuetext",text&&text.textContent?text.textContent:"");
   }
   if(box){
     if(st.state==="error"){
@@ -7570,12 +7683,17 @@ async function loadDiarizationStatus(){
 function renderDiarizationProgress(progress){
   const bar=$("#diaProgressBar"), text=$("#diaProgressText");
   const percent=Math.max(0,Math.min(100,Number(progress&&progress.percent)||0));
-  if(bar)bar.style.width=`${percent}%`;
+  if(bar){
+    const total=Number(progress&&progress.total_bytes)||0;
+    if(progress&&progress.status==="running"&&!total)bar.removeAttribute("value");
+    else bar.setAttribute("value",String(percent));
+  }
   if(text){
     const status=progress&&progress.status;
     const total=Number(progress&&progress.total_bytes)||0;
     const label=status==="failed"?"下载失败":status==="done"?"下载完成":`下载中 ${percent.toFixed(1)}%`;
     text.textContent=`${label}${total?` · ${fmtBytes(progress.downloaded_bytes)} / ${fmtBytes(total)}`:""}${progress&&progress.error?` · ${progress.error}`:""}`;
+    if(bar)bar.setAttribute("aria-valuetext",text.textContent);
   }
 }
 function pollDiarizationProgress(){
@@ -7675,7 +7793,7 @@ const FRAME_PREVIEW_MAX_W=240;
 const FRAME_PREVIEW_MAX_H=150;
 const FRAME_PREVIEW_GAP=8;
 let framePreviewAnchor=null;
-// 预览优先出现在当前行上方；上方放不下才放到下方，两个方向都放不下就隐藏，绝不覆盖当前行。
+// 预览像任务封面一样固定在内容区最左侧；空间不足时等比缩小，绝不因碰撞而隐藏。
 function positionFramePreview(anchor){
   const box=$("#framePreview");
   if(!box||!anchor)return;
@@ -7684,33 +7802,61 @@ function positionFramePreview(anchor){
   const rowRect=anchor.getBoundingClientRect();
   const paneRect=pane.getBoundingClientRect();
   const cardRect=(card||pane).getBoundingClientRect();
-  const topBound=Math.max(cardRect.top||0,paneRect.top||0);
-  const bottomBound=Math.min(cardRect.bottom||paneRect.bottom,paneRect.bottom||0);
-  if(rowRect.bottom<topBound||rowRect.top>bottomBound){ hideFramePreview(); return; }
-  const leftBound=Math.max(cardRect.left||0,paneRect.left||0)+FRAME_PREVIEW_GAP;
-  const rightBound=Math.min(cardRect.right||paneRect.right,paneRect.right||0)-FRAME_PREVIEW_GAP;
-  const width=Math.min(FRAME_PREVIEW_MAX_W,Math.max(0,rightBound-leftBound));
-  if(width<=0){ hideFramePreview(); return; }
-  const height=FRAME_PREVIEW_MAX_H;
-  const left=Math.max(leftBound,Math.min(rowRect.left||leftBound,rightBound-width));
-  let top=rowRect.top-height-FRAME_PREVIEW_GAP;
-  let placement="above";
-  if(top<topBound+FRAME_PREVIEW_GAP){
-    top=rowRect.bottom+FRAME_PREVIEW_GAP;
-    placement="below";
-    if(top+height>bottomBound-FRAME_PREVIEW_GAP){ hideFramePreview(); return; }
-  }
+  const viewportW=Number(window.innerWidth)||Infinity;
+  const viewportH=Number(window.innerHeight)||Infinity;
+  const topBound=Math.max(cardRect.top||0,paneRect.top||0,FRAME_PREVIEW_GAP);
+  const bottomBound=Math.min(cardRect.bottom||paneRect.bottom,paneRect.bottom||0,viewportH);
+  const left=Math.max(FRAME_PREVIEW_GAP,(paneRect.left||0)+FRAME_PREVIEW_GAP);
+  const right=Math.min(paneRect.right||viewportW,viewportW)-FRAME_PREVIEW_GAP;
+  const maxWidth=Math.max(1,Math.min(FRAME_PREVIEW_MAX_W,right-left));
+  const maxHeight=Math.max(1,Math.min(FRAME_PREVIEW_MAX_H,bottomBound-topBound-2*FRAME_PREVIEW_GAP));
+  const img=$("#framePreviewImg"), video=$("#framePreviewVideo");
+  const media=video&&!video.hidden?video:img;
+  const mediaWidth=Number(media&&(media.videoWidth||media.naturalWidth))||0;
+  const mediaHeight=Number(media&&(media.videoHeight||media.naturalHeight))||0;
+  const ratio=mediaWidth>0&&mediaHeight>0?mediaWidth/mediaHeight:16/9;
+  let width=maxWidth, height=width/ratio;
+  if(height>maxHeight){ height=maxHeight; width=height*ratio; }
+  const minTop=topBound+FRAME_PREVIEW_GAP;
+  const maxTop=Math.max(minTop,bottomBound-FRAME_PREVIEW_GAP-height);
+  const centered=(rowRect.top+rowRect.bottom-height)/2;
+  const top=Math.max(minTop,Math.min(centered,maxTop));
   box.style.left=Math.round(left)+"px";
   box.style.top=Math.round(top)+"px";
-  box.style.width=Math.round(width)+"px";
-  box.dataset.placement=placement;
+  box.style.width=width+"px";
+  box.style.height=height+"px";
+  box.dataset.placement="left";
   box.dataset.height=String(height);
 }
 function refreshFramePreview(){
   if(!framePreviewAnchor)return;
   positionFramePreview(framePreviewAnchor);
 }
+let framePreviewTimer=null;
+function stopFramePreviewCycle(){
+  if(framePreviewTimer!==null)clearInterval(framePreviewTimer);
+  framePreviewTimer=null;
+}
+function startFramePreviewCycle(img,src,anchor){
+  const items=framesState.items||[], end=Number(anchor&&anchor.dataset.frameEnd);
+  if(!anchor||items.length<2||!Number.isFinite(end)||carouselReducedMotion())return;
+  const first=items.findIndex(item=>item&&item.url===src);
+  if(first<0)return;
+  const urls=[];
+  for(let i=first;i<items.length;i++){
+    const item=items[i];
+    if(!item||!item.url||Number(item.t||0)>=end)break;
+    urls.push(item.url);
+  }
+  if(urls.length<2)return;
+  let index=0;
+  framePreviewTimer=setInterval(()=>{
+    index=(index+1)%urls.length;
+    img.setAttribute("src",urls[index]);
+  },700);
+}
 function showFramePreview(src, anchor, kind){
+  stopFramePreviewCycle();
   if(!src){ hideFramePreview(); return; }
   const box=$("#framePreview"), img=$("#framePreviewImg"), video=$("#framePreviewVideo");
   if(!box||!img)return;
@@ -7726,11 +7872,13 @@ function showFramePreview(src, anchor, kind){
     if(video){ try{ video.pause(); }catch(e){} video.hidden=true; video.removeAttribute("src"); }
     img.hidden=false;
     img.setAttribute("src",src);
+    startFramePreviewCycle(img,src,anchor);
   }
   box.hidden=false;
   positionFramePreview(anchor);
 }
 function hideFramePreview(){
+  stopFramePreviewCycle();
   framePreviewAnchor=null;
   const box=$("#framePreview"); if(box)box.hidden=true;
   const video=$("#framePreviewVideo");
@@ -7867,7 +8015,7 @@ let playerControlsSync=null;
     if(!media)return;
     const level=media.muted?0:media.volume;
     volRange.value=String(media.volume);
-    volRange.style.setProperty("--v",String(Math.round(media.volume*100))+"%");
+    syncRangeControl(volRange,Math.round(media.volume*100)+"%");
     volBtn.setAttribute("aria-label",media.muted||!media.volume?"取消静音":"静音");
     volBtn.classList.toggle("is-muted",media.muted||!media.volume);
     volBtn.querySelector("use").setAttribute("href",level?"#i-volume-"+(level<0.5?"1":"2"):"#i-volume-x");

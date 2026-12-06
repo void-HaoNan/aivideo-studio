@@ -515,11 +515,16 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             raise ASRRequestError(f"本地模型加载失败（{device}/{compute}）：{e}")
 
     t1 = time.time()
+    condition_on_previous = bool(conf.get("condition_on_previous_text", False))
+    if condition_on_previous:
+        # faster-whisper 分别给热词和前文最多 223 Token，但控制 Token 会让总提示
+        # 超过 448，最终出现 maximum decoding length <= 0；二者只能保留一个。
+        hotwords = ""
     kwargs = dict(
         language=conf.get("language") or None,
         beam_size=conf.get("beam_size", 5),
         vad_filter=bool(conf.get("vad", True)),
-        condition_on_previous_text=bool(conf.get("condition_on_previous_text", True)),
+        condition_on_previous_text=condition_on_previous,
         word_timestamps=bool(conf.get("word_timestamps", False)),
     )
     if kwargs["vad_filter"]:

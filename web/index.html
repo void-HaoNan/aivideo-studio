@@ -293,10 +293,15 @@
       <div class="model-info"><span>画面语义转写</span><span class="sub">云端配置</span><button class="hint-icon" type="button" data-tip="API 地址、模型与密钥始终可编辑和测试；保存不会启用处理，测试会发起一次真实 API 请求，可能产生少量费用。实际执行由「处理方式」中的画面语义转写决定。" aria-label="画面语义配置说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div id="visionBox">
         <p class="hintline" id="visionScopeHint">配置只保存与测试，不会自动启用或扣费；实际执行由处理方式中的画面语义转写决定。</p>
+        <div class="field-row">
+          <div class="field"><label for="setVisionProvider">服务商</label><select id="setVisionProvider" name="vision_provider"><option value="qwen">千问（DashScope）</option><option value="openai">OpenAI 兼容（自定义）</option></select></div>
+          <div class="field"><label for="setVisionModel">画面语义模型</label><select id="setVisionModel" name="vision_model"></select></div>
+        </div>
         <div class="field"><label for="setVisionBase">API 地址</label><input id="setVisionBase" placeholder="https://…/v1" /></div>
-        <div class="field"><label for="setVisionModel">画面语义模型</label><input id="setVisionModel" value="qwen3.8-omni-flash" /></div>
+        <div class="hintline" id="setVisionModelHint">请先获取模型列表：下拉只显示接口返回且支持视觉理解的模型；当前配置会保留到获取成功。</div>
         <div class="field"><div class="field-label"><label for="setVisionKey">API Key</label><button class="hint-icon" type="button" id="visionKeyHint" data-tip="留空则使用已保存密钥或 VISION_API_KEY 环境变量。" aria-label="画面语义密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setVisionKey" type="password" placeholder="画面语义模型 API Key" /></div>
         <div class="btn-pair">
+          <button class="btn ghost" id="setVisionModelFetch" type="button">获取模型列表</button>
           <button class="btn ghost keyclear" id="setVisionKeyClear" type="button">清除密钥</button>
           <button class="btn ghost model-test" id="setVisionTest" type="button">测试连接</button>
         </div>
@@ -328,7 +333,7 @@
         <p class="hintline" id="diaHint">说话人分离模型尚未下载。</p>
         <div class="switch-row"><label class="switch" for="diaConsent">我已阅读并同意模型许可（MIT / Apache-2.0）<input type="checkbox" id="diaConsent" /></label></div>
         <button class="btn ghost" id="diaDownload" type="button">下载说话人模型</button>
-        <div class="dl-bar" aria-hidden="true"><i id="diaProgressBar"></i></div>
+        <progress class="dl-bar" id="diaProgressBar" max="100" value="0" aria-label="说话人分离模型下载进度"></progress>
         <div class="hintline" id="diaProgressText" role="status"></div>
       </div>
     </div>
@@ -362,7 +367,7 @@
         <div class="account-actions" id="accountActions-douyin"></div>
         <p class="account-install-note" id="accountInstallNote-douyin" hidden></p>
         <div class="account-install-progress" id="accountInstallProgress-douyin" hidden>
-          <div class="dl-bar" aria-hidden="true"><i id="accountInstallBar-douyin"></i></div>
+          <progress class="dl-bar" id="accountInstallBar-douyin" max="100" value="0" aria-label="抖音 CLI 安装进度"></progress>
           <p class="account-install-progress-text" id="accountInstallText-douyin" role="status"></p>
         </div>
         <div class="account-install" id="accountInstall-douyin" hidden></div>
@@ -378,7 +383,7 @@
         <div class="account-actions" id="accountActions-bili"></div>
         <p class="account-install-note" id="accountInstallNote-bili" hidden></p>
         <div class="account-install-progress" id="accountInstallProgress-bili" hidden>
-          <div class="dl-bar" aria-hidden="true"><i id="accountInstallBar-bili"></i></div>
+          <progress class="dl-bar" id="accountInstallBar-bili" max="100" value="0" aria-label="B站 CLI 安装进度"></progress>
           <p class="account-install-progress-text" id="accountInstallText-bili" role="status"></p>
         </div>
         <div class="account-install" id="accountInstall-bili" hidden></div>

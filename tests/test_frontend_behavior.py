@@ -917,6 +917,35 @@ const scenarios = {
     return { initial, full, off, on, interview, edited, tested, cleared };
   },
 
+  async vision_provider_model_fetch() {
+    await flush(120);
+    const provider = document.querySelector('#setVisionProvider');
+    const model = document.querySelector('#setVisionModel');
+    const base = document.querySelector('#setVisionBase');
+    const initial = {
+      provider: provider && provider.value,
+      model: model && model.value,
+      base: base && base.value
+    };
+    provider.value = 'qwen';
+    APP.fire(provider, 'change', {target: provider});
+    const afterProvider = {base: base.value, model: model.value};
+    await document.querySelector('#setVisionModelFetch').onclick();
+    await flush();
+    const fetchBody = APP.details()
+      .filter(row => row.method === 'POST' && row.url === '/api/settings/models')
+      .map(row => row.body)[0] || null;
+    const fetched = {
+      model: model.value,
+      options: [...model.querySelectorAll('option')].map(option => option.value)
+    };
+    await document.querySelector('#setSave').onclick();
+    const putBody = APP.details()
+      .filter(row => row.method === 'PUT' && row.url === '/api/settings')
+      .map(row => row.body)[0] || null;
+    return {initial, afterProvider, fetchBody, fetched, putBody};
+  },
+
   async reprocess_options_customized() {
     await flush();
     const dialog = document.querySelector('#reprocessDialog');
@@ -3309,12 +3338,38 @@ class FrontendBehaviorTest(unittest.TestCase):
         }, "编辑视觉配置不得自动发起云端请求")
         self.assertEqual(r["tested"]["requests"], 1, "只有点击测试才发一次请求")
         self.assertEqual(r["tested"]["body"], {"values": {
+            "vision_provider": "openai",
             "vision_api_base": "https://vision.example/v1",
             "vision_model": "vision-model",
             "vision_api_key": "sk-vision"
         }})
         self.assertEqual(r["cleared"]["puts"], 1, "关闭画面语义时也应能清除已保存密钥")
         self.assertEqual(r["cleared"]["body"], {"values": {"vision_api_key": "__CLEAR__"}})
+
+    def test_vision_provider_model_fetch_filters_visual_models_and_syncs_save(self):
+        r = self.run_scenario("vision_provider_model_fetch", {
+            "models": {"models": ["qwen3-max", "qwen-vl-max", "gpt-4o",
+                                   "deepseek-v4-pro"]},
+            "settings": {"vision_provider": "openai",
+                         "vision_api_base": "https://vision.example/v1",
+                         "vision_model": "qwen3-max"}})
+        self.assertEqual(r["initial"], {
+            "provider": "openai", "model": "qwen3-max",
+            "base": "https://vision.example/v1"})
+        self.assertEqual(r["afterProvider"], {
+            "base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "model": "qwen3-max"}, "切换服务商只更新地址，不得覆盖用户当前模型")
+        self.assertEqual(r["fetchBody"]["values"]["vision_provider"], "qwen")
+        self.assertEqual(r["fetchBody"]["values"]["vision_api_base"],
+                         "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        self.assertEqual(r["fetched"]["model"], "qwen-vl-max")
+        self.assertEqual(r["fetched"]["options"], ["qwen-vl-max", "gpt-4o"],
+                         "视觉列表不得混入纯文本模型")
+        values = r["putBody"]["values"]
+        self.assertEqual(values["vision_provider"], "qwen")
+        self.assertEqual(values["vision_model"], "qwen-vl-max")
+        self.assertEqual(values["vision_api_base"],
+                         "https://dashscope.aliyuncs.com/compatible-mode/v1")
 
     def test_provider_switch_updates_api_base_without_injecting_flagship_model(self):
         r = self.run_scenario("provider_model_flow", {

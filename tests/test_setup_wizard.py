@@ -538,6 +538,21 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertTrue(item["install_visible"])
         self.assertIn("安装本软件支持版本 1.0.12", item["install_tip"])
 
+    def test_external_install_already_at_supported_version_hides_switch(self):
+        responses = {
+            ("GET", CLI_UPDATES_PATH): [
+                (200, cli_updates(douyin={
+                    "installed": True, "version": "1.0.12",
+                    "latest": "1.0.12", "managed_version": None}))],
+        }
+        controller = self.make(FakeHttp(responses))
+        controller.load_cli_updates()
+        item = {row["key"]: row
+                for row in controller.cli_component_items()}["cli_douyin"]
+        self.assertEqual(item["install_action"], "")
+        self.assertFalse(item["install_visible"],
+                         "外部版本已经等于支持版本时不得再提供无意义切换")
+
     def test_skip_components_advances_without_requests(self):
         http = FakeHttp()
         controller = self.make(http)
@@ -1986,6 +2001,24 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertFalse(row.action_button.isEnabled())
         self.assertFalse(row.progress.isVisible())
 
+    def test_progress_bar_distinguishes_indeterminate_and_determinate_states(self):
+        controller = setup_wizard.WizardController(BASE, TOKEN, http=FakeHttp(
+            self.base_responses()))
+        controller.load_settings()
+        dialog = setup_wizard._build_dialog(controller)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        self.accept_first_page(dialog)
+        dialog.next()
+        progress = dialog.currentPage().rows[0].progress
+
+        progress.setValue(-1)
+        self.assertIsNone(progress._percent)
+        self.assertIn("未知", progress.accessibleDescription())
+        progress.setValue(45)
+        self.assertAlmostEqual(progress._percent, 45.0)
+        self.assertIn("45", progress.accessibleDescription())
+
     def test_finish_summary_counts_local_model_download(self):
         http = FakeHttp(self.base_responses({
             ("GET", ENVIRONMENT_PATH): [(200, ENV_NO_MODELS), (200, ENV_READY)],
@@ -2144,7 +2177,8 @@ class CloudConfigTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertEqual(summary["provider"], "deepseek")
         self.assertIn("deepseek.com", summary["api_base"])
         vision = controller.cloud_draft("vision")
-        self.assertIn(vision["provider"], ("qwen", "relay"))
+        self.assertIn(vision["provider"], ("qwen", "openai"))
+        self.assertEqual(vision["model"], "qwen3.8-omni-flash")
         self.assertTrue(controller.cloud_model_supports_vision(
             vision["model"]))
 
@@ -2181,6 +2215,30 @@ class CloudConfigTests(LocalAppDataSandboxMixin, unittest.TestCase):
                          "sk-summary-secret")
         self.assertEqual(put["payload"]["values"]["vision_api_key"],
                          "sk-vision-secret")
+
+    def test_vision_openai_provider_round_trip_and_payload_stay_synced(self):
+        settings = dict(SETTINGS, vision_provider="openai",
+                        vision_api_base="https://vision.example/v1",
+                        vision_model="gpt-4o")
+        controller = self.make(FakeHttp({
+            ("GET", SETTINGS_PATH): [(200, settings)]}))
+        controller.load_settings()
+        self.assertEqual(controller.cloud_draft("vision")["provider"], "openai")
+
+        controller.set_cloud_field("vision", "provider", "qwen")
+        draft = controller.cloud_draft("vision")
+        self.assertEqual(draft["api_base"], setup_wizard.CLOUD_DEFAULT_VISION_BASE)
+        self.assertEqual(draft["model"], "gpt-4o",
+                         "切换服务商不得覆盖用户已选模型")
+        controller.set_cloud_field("vision", "provider", "openai")
+        controller.set_cloud_field("vision", "api_base",
+                                   "https://vision.example/v1")
+        payload = controller.cloud_payload()
+        self.assertEqual(payload["vision_provider"], "openai")
+        self.assertEqual(payload["vision_model"], "gpt-4o")
+
+        controller.load_settings()
+        self.assertEqual(controller.cloud_draft("vision")["provider"], "openai")
 
     def test_cloud_keys_are_not_written_to_qtextedit(self):
         controller = self.make(FakeHttp({
@@ -2315,6 +2373,40 @@ class CloudWizardViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertIn("fetch", page.group_widgets["summary"])
         self.assertIn("model", page.group_widgets["vision"])
         self.assertIn("fetch", page.group_widgets["vision"])
+
+    def test_cloud_provider_is_left_aligned_with_api_fields(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        for group in ("summary", "vision"):
+            widgets = page.group_widgets[group]
+            self.assertEqual(widgets["provider"].x(), widgets["api_base"].x(),
+                             "%s 服务商必须与 API 输入框左对齐" % group)
+
+    def test_cloud_model_combo_reuses_visible_arrow_select_control(self):
+        controller, dialog = self.make(self.base_responses())
+        page = self.go_cloud(dialog)
+        model = page.group_widgets["vision"]["model"]
+        self.assertEqual(type(model).__name__, "Select",
+                         "模型下拉必须复用带可见箭头的 Select，而非被全局样式隐藏箭头的原生 QComboBox")
+        self.assertTrue(model.isEditable(), "模型仍需允许用户自行输入")
+
+    def test_cloud_model_fetch_populates_combo_even_when_it_has_focus(self):
+        responses = self.base_responses()
+        responses[("POST", MODELS_PATH)] = [(200, {
+            "ok": True, "models": ["qwen3-max", "qwen-vl-max", "gpt-4o"]})]
+        controller, dialog = self.make(responses)
+        page = self.go_cloud(dialog)
+        model = page.group_widgets["vision"]["model"]
+        dialog.activateWindow()
+        page.scroll.ensureWidgetVisible(model)
+        page.setFocus()
+        model.setFocus()
+        self.app.processEvents()
+        self.assertTrue(model.hasFocus(), "用例必须覆盖组合框持有焦点的真实点击路径")
+        page._fetch_models("vision")
+        self.assertGreaterEqual(model.count(), 2)
+        self.assertIn("qwen-vl-max", [model.itemText(i) for i in range(model.count())])
+        self.assertIn("gpt-4o", [model.itemText(i) for i in range(model.count())])
 
     def test_cloud_page_tutorial_button_opens_matching_anchor(self):
         controller, dialog = self.make(self.base_responses())

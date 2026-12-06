@@ -165,9 +165,15 @@ def reset_probe_cache():
         _PROBE_CACHE.clear()
 
 
-def reset_status_cache():
+def reset_status_cache(data_dir=None):
     with _STATUS_LOCK:
         _STATUS_CACHE.clear()
+    path = _persistent_status_path(data_dir)
+    if path:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def _parse_version_output(text):
@@ -266,6 +272,74 @@ def _status_cache_put(key, payload, now=None):
     with _STATUS_LOCK:
         _STATUS_CACHE[key] = (
             moment + STATUS_CACHE_TTL_SECONDS, dict(payload))
+
+
+_STATUS_REFRESH_LOCK = threading.Lock()
+_STATUS_REFRESH_THREADS = {}
+
+
+def _persistent_status_path(data_dir):
+    if not data_dir:
+        return ""
+    return os.path.join(os.path.abspath(data_dir), "cache",
+                        "douyin-official-status.json")
+
+
+def _read_persistent_status(data_dir):
+    path = _persistent_status_path(data_dir)
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as file:
+            payload = json.load(file)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict) or not payload.get("installed") \
+            or payload.get("checking"):
+        return None
+    return payload
+
+
+def _write_persistent_status(data_dir, payload):
+    path = _persistent_status_path(data_dir)
+    if not path:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temp = "%s.%d.tmp" % (path, threading.get_ident())
+        with open(temp, "w", encoding="utf-8") as file:
+            json.dump(payload, file, ensure_ascii=False)
+        os.replace(temp, path)
+    except OSError:
+        pass
+
+
+def _refresh_status_async(exe, update_available, data_dir):
+    key = os.path.normcase(str(exe or ""))
+    if not key:
+        return
+    with _STATUS_REFRESH_LOCK:
+        current = _STATUS_REFRESH_THREADS.get(key)
+        if current is not None and current.is_alive():
+            return
+
+        def refresh():
+            try:
+                payload = _status_payload(None, exe, update_available)
+                if payload.get("installed") and not payload.get("checking"):
+                    cache_key = _status_cache_key(exe, data_dir)
+                    _status_cache_put(cache_key, payload)
+                    _write_persistent_status(data_dir, payload)
+            except Exception:
+                pass
+            finally:
+                with _STATUS_REFRESH_LOCK:
+                    _STATUS_REFRESH_THREADS.pop(key, None)
+
+        thread = threading.Thread(target=refresh, daemon=True,
+                                  name="douyin-status-refresh")
+        _STATUS_REFRESH_THREADS[key] = thread
+        thread.start()
 
 
 def _ensure_compatible(path=None, runner=None):
@@ -705,32 +779,38 @@ def _status_payload(runner, exe, update_available):
             "update_available": update_available, "hint": READY_HINT}
 
 
-def status(runner=None, path=None, data_dir=None):
+def status(runner=None, path=None, data_dir=None, refresh=False):
     """官方通道状态；未安装不抛错，返回 installed=False 与中文指引。
 
     同时给出账号标识、CLI 版本、主版本兼容性与缓存里的升级提示。
     ``--version`` 探测与 ``auth status`` 并行执行，耗时取两者最大值。
-    真实 runner 的状态检测按 10 秒 TTL 缓存（注入 runner 时不缓存，保证测试
-    确定性）；CLI 正在安装/替换的瞬间返回 ``checking=True`` 而不是未安装。
+    真实 runner 的状态检测按 10 秒 TTL 缓存；上次成功结果持久化到数据目录，
+    启动时先返回该结果并后台刷新，避免每次都等待官方 CLI 冷启动。
     """
     update_available = cli_versions.update_available("douyin", data_dir)
     exe = cli_path() if path is None else path
     cacheable = runner is None
     key = _status_cache_key(exe, data_dir)
-    if cacheable:
+    if cacheable and not refresh:
         cached = _status_cache_get(key)
         if cached is not None:
             cached["from_cache"] = True
             return cached
+        persistent = _read_persistent_status(data_dir)
+        if persistent is not None:
+            _status_cache_put(key, persistent)
+            _refresh_status_async(exe, update_available, data_dir)
+            return dict(persistent, from_cache=True, stale=True, refreshing=True)
     payload = _status_payload(runner, exe, update_available)
     payload.setdefault("from_cache", False)
     # 检查中/未安装都是瞬时态，不写缓存：安装或外部安装完成后下一次请求立即恢复。
     if cacheable and payload.get("installed") and not payload.get("checking"):
         _status_cache_put(key, payload)
+        _write_persistent_status(data_dir, payload)
     return payload
 
 
-def logout(runner=None, path=None):
+def logout(runner=None, path=None, data_dir=None):
     """退出官方通道登录态；已退出（AUTH_REQUIRED）也按幂等成功处理。"""
     try:
         run_cli(["auth", "logout"], runner=runner, path=path)
@@ -738,7 +818,7 @@ def logout(runner=None, path=None):
         pass
     exe = cli_path() if path is None else path
     forget_nickname(exe)
-    reset_status_cache()
+    reset_status_cache(data_dir)
     return {"ok": True}
 
 

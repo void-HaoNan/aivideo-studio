@@ -59,7 +59,7 @@ import cli_versions
 import providers
 import vision_understanding
 
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 SERVICE_ID = "video-asr"
 # 启动后的版本检查延迟：先让首屏与数据库就绪，再在后台访问两个版本接口。
 # 生产环境默认关闭交互式 API 文档；桌面壳/开发环境可显式打开。
@@ -72,7 +72,10 @@ _shutdown_log = logging.getLogger("aivideo.shutdown")
 def _warm_cli_status(module, data_dir):
     """预热单个平台的 CLI 状态缓存；失败静默，绝不影响启动。"""
     try:
-        module.status(data_dir=data_dir)
+        if module is douyin_official:
+            module.status(data_dir=data_dir, refresh=True)
+        else:
+            module.status(data_dir=data_dir)
     except Exception:
         pass
 
@@ -998,7 +1001,7 @@ def douyin_official_login_complete():
 def douyin_official_logout():
     """退出官方 CLI 登录态；调用方需确认后再触发。"""
     try:
-        result = douyin_official.logout()
+        result = douyin_official.logout(data_dir=_data_dir())
         _douyin_works_cache_clear()
         cli_runtime.invalidate("douyin")
         return result
@@ -3952,6 +3955,13 @@ def _validate_settings(vals: dict):
         _validate_api_base(vals["api_base"])
     if vals.get("vision_api_base"):
         _validate_api_base(vals["vision_api_base"])
+    if "vision_provider" in vals:
+        provider = vals["vision_provider"].strip().lower()
+        if provider == "relay":
+            provider = "openai"
+        if provider not in ("qwen", "openai"):
+            raise HTTPException(400, "vision_provider 只能是 qwen 或 openai")
+        vals["vision_provider"] = provider
     if "asr_backend" in vals and vals["asr_backend"] not in ("local", "doubao"):
         raise HTTPException(400, "asr_backend 只能是 local 或 doubao")
     if "asr_device" in vals and vals["asr_device"] not in ("auto", "cpu", "cuda"):

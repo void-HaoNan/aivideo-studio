@@ -95,7 +95,7 @@
 <section id="deepseek">
   <h2>AI 总结：DeepSeek 密钥<span class="tag">#deepseek</span></h2>
   <p>AI 总结、追问与翻译都通过 OpenAI 兼容接口调用云端大模型。默认服务商是 DeepSeek，
-     也可以选择其他兼容服务商或填写中转站地址。</p>
+     也可以选择其他 OpenAI 兼容服务商并填写对应地址。</p>
   <h3>获取密钥</h3>
   <ol>
     <li>打开 <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer">DeepSeek 开放平台</a>并注册/登录。</li>
@@ -137,7 +137,7 @@
 <section id="qwen">
   <h2>画面语义：千问视觉模型<span class="tag">#qwen</span></h2>
   <p>画面语义会按 OCR 文本变化与帧间差异挑选关键帧，压缩后交给视觉模型描述。
-     默认使用阿里云百炼（DashScope）的千问视觉模型，也可以填中转站地址。</p>
+     默认使用阿里云百炼（DashScope）的千问视觉模型，也可以填写其他 OpenAI 兼容服务地址。</p>
   <h3>获取密钥</h3>
   <ol>
     <li>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noreferrer">阿里云百炼控制台</a>并登录。</li>
@@ -153,7 +153,7 @@
         <code>qwen-vl-plus</code>，其次 <code>qwen-vl-max</code>、<code>qwen3-omni-flash</code>。</li>
     <li>列表里不匹配视觉标记的模型仍然可选，但界面会提示「该模型可能不支持视觉理解」；
         请确认该模型支持图片输入后再保存。</li>
-    <li>使用中转站时，服务商选「中转站」，填写中转站提供的 OpenAI 兼容地址与模型 ID。</li>
+    <li>使用其他 OpenAI 兼容服务时，服务商选「OpenAI 兼容」，填写兼容地址与模型 ID。</li>
   </ul>
   <div class="note">视觉模型按图片和 token 计费。关闭「画面语义理解」后不会抽帧上传，也不会产生这部分费用。</div>
   <p>官方文档：<a href="https://help.aliyun.com/zh/model-studio/vision" target="_blank" rel="noreferrer">百炼视觉理解文档</a></p>

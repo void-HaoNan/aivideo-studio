@@ -8,6 +8,7 @@
    "language": null,
    "beam_size": 5,
    "vad": true,
+   "condition_on_previous_text": false,
    "min_silence_ms": 500,
    "term_file": "terms.txt"
   },

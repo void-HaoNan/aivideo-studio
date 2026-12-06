@@ -1788,6 +1788,7 @@ DEFAULT_SETTINGS = {
     "vision_enabled": False,
     # 最近一次全局处理方式；四项开关才是执行依据，二者保存时保持同步
     "task_preset": "asr_ocr",
+    "vision_provider": "qwen",
     "vision_api_base": "",
     "vision_model": "qwen3.8-omni-flash",
     "vision_api_key": "",

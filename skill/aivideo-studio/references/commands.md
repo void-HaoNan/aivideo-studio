@@ -921,7 +921,7 @@ aivideo-cli settings set --set ui_theme=dark --set auto_summarize_enabled=false 
 ```
 
 请求体默认使用 `api_base` / `api_key`。要列画面语义服务商的模型时，改传 `vision_api_base` / `vision_api_key`
-草稿（例如千问 DashScope 或中转站地址），响应结构不变；服务端只对视觉草稿执行同样的 HTTPS/本机回环校验。
+草稿（例如千问 DashScope 或其他 OpenAI 兼容地址），响应结构不变；服务端只对视觉草稿执行同样的 HTTPS/本机回环校验。
 
 ```json
 {"values": {"vision_api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "vision_api_key": "sk-..."}}

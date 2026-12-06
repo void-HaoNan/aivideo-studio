@@ -723,6 +723,25 @@ class DownloadMirrorFallbackTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="cli-mirror-")
         self.addCleanup(self.temp.cleanup)
 
+    def test_bili_uses_working_ghproxy_net_mirror(self):
+        self.assertEqual(cli_install.GH_PROXY_PREFIX, "https://ghproxy.net/")
+
+    def test_bili_html_error_page_falls_back_to_mirror_instead_of_checksum_failure(self):
+        archive = _bili_archive()
+        proxied = cli_install.GH_PROXY_PREFIX + BILI_ZIP
+        fetcher = _StaticFetcher({
+            BILI_ZIP: b"<html><body>network blocked</body></html>",
+            proxied: archive,
+            BILI_SIDECAR: "%s  bit-v1.0.4-windows-amd64.zip\n" % _sha(archive),
+        })
+
+        result = cli_install.install("bili", fetcher=fetcher, base=self.temp.name)
+
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(fetcher.calls[:2], [BILI_ZIP, proxied])
+        self.assertTrue(os.path.isfile(
+            cli_install.managed_exe("bili", base=self.temp.name)))
+
     def test_bili_direct_failure_falls_back_to_ghproxy(self):
         archive = _bili_archive()
         proxied = cli_install.GH_PROXY_PREFIX + BILI_ZIP

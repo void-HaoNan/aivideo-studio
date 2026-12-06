@@ -1572,7 +1572,8 @@ class AccountPlatformUiTest(unittest.TestCase):
         self.assertIn("framePreviewVideo", HTML)
         self.assertIn("motion_url", JS)
         self.assertRegex(CSS, r"\.frame-preview\{[^}]*right:auto")
-        self.assertRegex(CSS, r"\.frame-preview video\{[^}]*max-height:150px")
+        self.assertRegex(CSS, r"\.frame-preview video\{[^}]*width:100%")
+        self.assertRegex(CSS, r"\.frame-preview video\{[^}]*object-fit:contain")
         self.assertRegex(CSS, r"\.frame-preview\{[^}]*z-index:10000",
                          "预览必须盖过所有面板，不得再被高层级卡片遮挡")
 

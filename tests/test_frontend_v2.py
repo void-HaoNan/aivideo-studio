@@ -585,7 +585,7 @@ globalThis.__v2scenarios = {
       cleanupToast,
       downloadBody: v2body('POST', '/api/models/diarization/download'),
       progressText: v2q('#diaProgressText').textContent,
-      progressWidth: v2q('#diaProgressBar').style.width
+      progressValue: v2q('#diaProgressBar').getAttribute('value')
     };
   },
 
@@ -1328,6 +1328,40 @@ globalThis.__v2scenarios = {
     if (row) v2fire(row, 'mouseleave', {});
     const afterLeave = v2q('#framePreview').hidden;
     return { frames, preview, afterLeave };
+  },
+
+  async v2_frames_cycle() {
+    await select('v1');
+    await v2flush(120);
+    switchTab(v2q('.tab[data-tab="ocr"]'));
+    await v2flush();
+    const row = v2q('#pane .visual-row');
+    const pane = v2q('#pane'), card = v2q('.transcript-card');
+    pane.getBoundingClientRect = () => ({top: 100, bottom: 700, left: 0, right: 800, width: 800, height: 600});
+    if (card) card.getBoundingClientRect = () => ({top: 80, bottom: 720, left: 0, right: 800, width: 800, height: 640});
+    if (row) row.getBoundingClientRect = () => ({top: 300, bottom: 340, left: 20, right: 780, width: 760, height: 40});
+    const src = () => v2q('#framePreviewImg').getAttribute('src');
+    if (row) v2fire(row, 'mouseenter', {});
+    const initial = src();
+    globalThis.__app.tickIntervals();
+    const second = src();
+    globalThis.__app.tickIntervals();
+    const third = src();
+    globalThis.__app.tickIntervals();
+    const wrapped = src();
+    const timerMs = globalThis.__app.intervalSpecs().filter(ms => ms === 700);
+    if (row) v2fire(row, 'mouseleave', {});
+    const stopped = src();
+    globalThis.__app.tickIntervals();
+    return {
+      initial, second, third, wrapped, timerMs,
+      afterLeave: {
+        hidden: v2q('#framePreview').hidden,
+        src: src(),
+        unchanged: src() === stopped,
+        timerMs: globalThis.__app.intervalSpecs().filter(ms => ms === 700)
+      }
+    };
   },
 
   async v2_frames_absent() {
@@ -2504,7 +2538,8 @@ globalThis.__v2scenarios = {
     await v2flush(5);
     const pane = v2q('#pane');
     const card = v2q('.transcript-card');
-    pane.getBoundingClientRect = () => ({top: 100, bottom: 700, left: 0, right: 800, width: 800, height: 600, x: 0, y: 100});
+    let paneRect = {top: 100, bottom: 700, left: 0, right: 800, width: 800, height: 600, x: 0, y: 100};
+    pane.getBoundingClientRect = () => paneRect;
     if (card) card.getBoundingClientRect = () => ({top: 80, bottom: 720, left: 0, right: 800, width: 800, height: 640, x: 0, y: 80});
     const rows = v2all('#pane .visual-row');
     const rect = (row, top, height) => {
@@ -2515,16 +2550,26 @@ globalThis.__v2scenarios = {
       hidden: box.hidden,
       placement: box.dataset.placement || '',
       top: Number(String(box.style.top || '').replace('px', '')),
-      left: Number(String(box.style.left || '').replace('px', ''))
+      left: Number(String(box.style.left || '').replace('px', '')),
+      width: Number(String(box.style.width || '').replace('px', '')),
+      height: Number(String(box.style.height || '').replace('px', ''))
     });
+    const image = v2q('#framePreviewImg');
+    image.naturalWidth = 1280;
+    image.naturalHeight = 720;
     rect(rows[0], 400, 40);
     v2fire(rows[0], 'mouseenter', {});
+    v2fire(image, 'load', {});
     const above = read();
+    paneRect = {top: 100, bottom: 200, left: 0, right: 800, width: 800, height: 100, x: 0, y: 100};
     rect(rows[1], 110, 40);
     v2fire(rows[1], 'mouseenter', {});
+    v2fire(image, 'load', {});
     const nearTop = read();
+    paneRect = {top: 100, bottom: 700, left: 0, right: 800, width: 800, height: 600, x: 0, y: 100};
     rect(rows[1], 560, 40);
     v2fire(pane, 'scroll', {});
+    v2fire(image, 'load', {});
     const afterScroll = read();
     v2fire(rows[1], 'mouseleave', {});
     const afterLeave = read();
@@ -4730,7 +4775,8 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     const downloading = {
       text: acText('#accountInstallText-douyin'),
       progressHidden: acHidden('#accountInstallProgress-douyin'),
-      barWidth: v2q('#accountInstallBar-douyin') ? v2q('#accountInstallBar-douyin').style.width : ''
+      barValue: v2q('#accountInstallBar-douyin') ? v2q('#accountInstallBar-douyin').value : '',
+      barIndeterminate: v2q('#accountInstallBar-douyin') ? v2q('#accountInstallBar-douyin').getAttribute('value') === null : null
     };
     runTimers();
     await v2flush(80);
@@ -6464,7 +6510,7 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("释放 1.0 MB", r["cleanupToast"])
         self.assertEqual(r["downloadBody"], {"consent_accepted": True})
         self.assertIn("42.5%", r["progressText"])
-        self.assertEqual(r["progressWidth"], "42.5%")
+        self.assertEqual(r["progressValue"], "42.5")
 
     def test_asr_device_defaults_to_auto_and_saves_selected_value(self):
         r = self.run_scenario("v2_asr_device_setting", self.config())
@@ -6853,6 +6899,28 @@ class FrontendV2Test(unittest.TestCase):
         self.assertFalse(r["preview"]["hidden"], "悬停画面行应显示帧预览")
         self.assertEqual(r["preview"]["src"], "/api/videos/v1/frames/f_00001.jpg")
         self.assertTrue(r["afterLeave"])
+
+    def test_frame_preview_cycles_only_frames_inside_current_row_interval(self):
+        data = dict(FIXTURE_DATA)
+        data["ocr"] = [{"start": 5, "end": 20, "text": "多帧区间",
+                        "frame": "f_00002.jpg"}]
+        cfg = self.config(data=data, v2Routes=[
+            {"method": "GET", "url": "/api/videos/v1/frames", "response": {"items": [
+                {"name": f"f_{index:05d}.jpg", "t": timestamp,
+                 "url": f"/api/videos/v1/frames/f_{index:05d}.jpg"}
+                for index, timestamp in enumerate(range(0, 30, 5), 1)
+            ]}},
+        ])
+        r = self.run_scenario("v2_frames_cycle", cfg)
+        self.assertEqual(r["initial"], "/api/videos/v1/frames/f_00002.jpg")
+        self.assertEqual(r["second"], "/api/videos/v1/frames/f_00003.jpg")
+        self.assertEqual(r["third"], "/api/videos/v1/frames/f_00004.jpg")
+        self.assertEqual(r["wrapped"], "/api/videos/v1/frames/f_00002.jpg",
+                         "轮播不得进入当前行 20 秒结束点及之后的帧")
+        self.assertEqual(r["timerMs"], [700])
+        self.assertTrue(r["afterLeave"]["hidden"])
+        self.assertTrue(r["afterLeave"]["unchanged"], "离开悬停后不得继续换帧")
+        self.assertEqual(r["afterLeave"]["timerMs"], [])
 
     def test_visual_rows_omit_preview_without_frames(self):
         r = self.run_scenario("v2_frames_absent", self.config())
@@ -7586,19 +7654,24 @@ class FrontendV2Test(unittest.TestCase):
             {"text": "图1", "asset": "1"},
         ], "Q&A 的 [动图N] 必须映射回原 asset index")
 
-    def test_ocr_frame_preview_stays_above_row_and_repositions_on_scroll(self):
+    def test_ocr_frame_preview_stays_left_visible_and_scales_to_available_space(self):
         r = self.run_scenario("v3_frame_preview_position", self.config())
         self.assertFalse(r["above"]["hidden"])
-        self.assertEqual(r["above"]["placement"], "above")
-        self.assertLessEqual(r["above"]["top"] + 150, 400,
-                             "预览必须位于当前行上方，不能覆盖当前行")
-        self.assertEqual(r["nearTop"]["placement"], "below",
-                         "上方空间不足时应改到当前行下方")
-        self.assertGreaterEqual(r["nearTop"]["top"], 150,
-                                "下方预览不得覆盖当前行")
-        self.assertEqual(r["afterScroll"]["placement"], "above",
-                         "滚动后应重新跟随当前行")
-        self.assertLessEqual(r["afterScroll"]["top"] + 150, 560)
+        self.assertEqual(r["above"]["placement"], "left")
+        self.assertEqual(r["above"]["left"], 8, "预览应像任务封面一样固定在内容区最左侧")
+        self.assertAlmostEqual(r["above"]["width"] / r["above"]["height"], 16 / 9,
+                               msg="预览框必须跟随图片宽高比，避免留白")
+        self.assertFalse(r["nearTop"]["hidden"], "上下空间都不足时仍必须显示预览")
+        self.assertEqual(r["nearTop"]["placement"], "left")
+        self.assertGreaterEqual(r["nearTop"]["top"], 108)
+        self.assertLessEqual(r["nearTop"]["top"] + r["nearTop"]["height"], 192)
+        self.assertLessEqual(r["nearTop"]["height"], 84,
+                             "低高度容器中应等比缩小，而不是隐藏或裁切")
+        self.assertAlmostEqual(r["nearTop"]["width"] / r["nearTop"]["height"], 16 / 9)
+        self.assertEqual(r["afterScroll"]["placement"], "left")
+        self.assertEqual(r["afterScroll"]["left"], 8)
+        self.assertGreaterEqual(r["afterScroll"]["top"], 108)
+        self.assertLessEqual(r["afterScroll"]["top"] + r["afterScroll"]["height"], 692)
         self.assertTrue(r["afterLeave"]["hidden"], "离开当前行必须隐藏预览")
 
     def test_switching_to_live_autoplays_and_blocked_autoplay_is_clickable(self):
@@ -9611,8 +9684,9 @@ class AccountPlatformFrontendTest(FrontendV2Test):
         self.assertIn(500, r["started"]["timers"], "安装进度必须串行轮询")
         self.assertIn("下载", r["downloading"]["text"])
         self.assertFalse(r["downloading"]["progressHidden"])
-        self.assertEqual(r["downloading"]["barWidth"], "50%",
+        self.assertEqual(r["downloading"]["barValue"], "50",
                          "有总字节时必须显示真实下载百分比")
+        self.assertFalse(r["downloading"]["barIndeterminate"])
         self.assertIn("安装", r["installing"]["text"])
         self.assertTrue(r["installing"]["disabled"])
         self.assertEqual(r["done"]["labels"], ["登录"],
@@ -9705,6 +9779,27 @@ class AccountPlatformFrontendTest(FrontendV2Test):
         self.assertFalse(r["noteHidden"])
         self.assertIn("1.0.10", r["meta"])
         self.assertEqual(r["badge"], "已登录")
+
+    def test_external_install_already_supported_hides_switch_button(self):
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._updates(
+                 douyin={"installed": True, "version": "1.0.12",
+                         "latest": "1.0.12", "supported_version": "1.0.12",
+                         "managed_version": None,
+                         "install_in_progress": False})},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": {"installed": True, "logged_in": True,
+                          "cli_version": "1.0.12", "account_id": "open-1",
+                          "compatible": True, "hint": ""}},
+            {"method": "GET", "url": "/api/douyin/official/works",
+             "response": {"items": [], "has_more": False,
+                          "next_max_time": None}},
+        ])
+        r = self.run_scenario("v2_account_external_switch_hint", cfg)
+        self.assertEqual(r["labels"], ["切换账号", "退出"],
+                         "当前已是支持版本时不得再显示切换按钮")
+        self.assertTrue(r["noteHidden"])
 
     def test_install_in_progress_disables_button_and_shows_progress(self):
         cfg = self.config(v2Routes=[

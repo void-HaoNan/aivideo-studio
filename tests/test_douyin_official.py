@@ -973,12 +973,45 @@ class StatusCacheTests(unittest.TestCase):
                           ["cli-status-cache", "auth", "status"]],
                          "两次调用并行执行，先后顺序不固定")
 
+    def test_persistent_status_returns_before_slow_refresh_finishes(self):
+        first_runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        with mock.patch.object(douyin_official, "default_runner", first_runner):
+            self._status("cli-persistent")
+        douyin_official.reset_status_cache()
+        douyin_official.reset_probe_cache()
+
+        calls = []
+        release = threading.Event()
+
+        def slow_runner(argv, timeout):
+            calls.append(argv)
+            release.wait(1.0)
+            if argv[1] == "--version":
+                return {"returncode": 0, "stdout": "douyin-open-cli 1.0.12\n",
+                        "stderr": ""}
+            return _proc(_envelope(AUTH_OK_PAYLOAD))
+
+        with mock.patch.object(douyin_official, "default_runner", slow_runner):
+            started = time.monotonic()
+            cached = self._status("cli-persistent")
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 0.5)
+            self.assertTrue(cached["logged_in"])
+            self.assertTrue(cached["refreshing"])
+            self.assertTrue(cached["from_cache"])
+            release.set()
+            deadline = time.monotonic() + 3
+            while len(calls) < 2 and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertEqual(sorted(call[1:] for call in calls),
+                         [["--version"], ["auth", "status"]])
+
     def test_logout_invalidates_status_cache(self):
         runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)),
                             logout=_proc(_envelope({"logged_out": True})))
         with mock.patch.object(douyin_official, "default_runner", runner):
             self._status("cli-status-logout")
-            douyin_official.logout(path="cli-status-logout")
+            douyin_official.logout(path="cli-status-logout", data_dir=self.temp.name)
             after = self._status("cli-status-logout")
         self.assertFalse(after["from_cache"])
 
@@ -1637,7 +1670,7 @@ class OfficialLogoutEndpointTests(_ApiBase):
             status, payload = self._post("/api/douyin/official/logout")
         self.assertEqual(status, 200)
         self.assertEqual(payload, {"ok": True})
-        called.assert_called_once_with()
+        called.assert_called_once_with(data_dir=main._data_dir())
 
     def test_not_installed_is_503(self):
         with mock.patch.object(

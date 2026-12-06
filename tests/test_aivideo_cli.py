@@ -337,11 +337,23 @@ class ClientTests(ServerCase):
         with open(source, "wb") as file:
             file.write(b"x" * 4096)
         client = cli_client.Client(self.base_url, token="tok")
-        payload = client.upload("/api/uploads", source)
+        original_execute = client._execute
+        outgoing_headers = []
+
+        def inspect_request(request, *args):
+            outgoing_headers.append({key.lower() for key, _value in request.header_items()})
+            return original_execute(request, *args)
+
+        with mock.patch.object(client, "_execute", side_effect=inspect_request):
+            payload = client.upload("/api/uploads", source)
         self.assertTrue(payload["ok"])
+        self.assertNotIn("content-length", outgoing_headers[0],
+                         "上传不得手工预设 Content-Length，应交给 urllib 计算")
         request = self.last_request()
         self.assertEqual(request["query"], {"filename": ["a.bin"]})
         self.assertEqual(len(request["body"]), 4096)
+        self.assertEqual(request["headers"].get("content-length"), "4096",
+                         "urllib 仍应在实际请求中自动写入正确的长度")
 
     def test_verbose_log_never_contains_token(self):
         self.responder = lambda *_args: self.json_response(
