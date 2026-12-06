@@ -293,7 +293,8 @@ class VisionRepairRetryTest(unittest.TestCase):
             result = vision_understanding.run_vision(self.sampled, self.conf)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["status"], "failed")
-        self.assertIn("截断", result["error"])
+        self.assertEqual(result["error"],
+                         vision_understanding.TRUNCATION_USER_MESSAGE)
 
     def test_truncated_json_retries_with_repair_hint(self):
         good = json.dumps({"observations": [
@@ -310,6 +311,80 @@ class VisionRepairRetryTest(unittest.TestCase):
             result = vision_understanding.run_vision(self.sampled, self.conf)
         self.assertEqual(result["status"], "ok")
         self.assertIsNotNone(hints[1])
+
+
+class VisionBatchSplitTest(unittest.TestCase):
+    """确定性截断的自动拆批降级：对半拆分、部分成功保留、用户向文案。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-vision-split-")
+        self.addCleanup(self.temp.cleanup)
+        frames = []
+        for idx in range(1, 5):
+            path = os.path.join(self.temp.name, f"f_{idx:05d}.jpg")
+            with open(path, "wb") as file:
+                file.write(b"jpeg" + bytes([idx]))
+            frames.append((idx, float(idx - 1) * 5, path))
+        self.sampled = (frames, 5.0, 20.0)
+        self.conf = {"api_base": "https://vision.example.com/v1",
+                     "api_key": "test-key", "model": "qwen3.8-omni-flash",
+                     "batch_size": 4, "max_retries": 1, "timeout_sec": 30}
+
+    @staticmethod
+    def _reply(batch):
+        return json.dumps({"observations": [
+            {"frame": os.path.basename(path), "text": "语义 %s" % path,
+             "verbatim": ""} for _, _, path in batch]}, ensure_ascii=False)
+
+    def test_truncated_batch_splits_and_recovers(self):
+        calls = []
+        events = []
+
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            calls.append(len(batch))
+            if len(batch) > 2:
+                raise ValueError(vision_understanding.TRUNCATION_MESSAGE)
+            return self._reply(batch)
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(
+                self.sampled, self.conf, on_status=events.append)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(result["blocks"]), 4)
+        self.assertEqual(calls, [4, 2, 2])
+        self.assertTrue(any(e.get("phase") == "batch_split" for e in events))
+
+    def test_split_partial_failure_keeps_good_half(self):
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            names = {os.path.basename(path) for _, _, path in batch}
+            if len(batch) > 2 or "f_00004.jpg" in names:
+                raise ValueError(vision_understanding.TRUNCATION_MESSAGE)
+            return self._reply(batch)
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(self.sampled, self.conf)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(len(result["blocks"]), 3)
+        self.assertEqual(result["error"],
+                         vision_understanding.TRUNCATION_USER_MESSAGE)
+
+    def test_split_down_to_single_frame(self):
+        calls = []
+
+        def fake_post(conf, batch, stream=None, on_status=None, repair_hint=None):
+            calls.append(len(batch))
+            if len(batch) > 1:
+                raise ValueError(vision_understanding.TRUNCATION_MESSAGE)
+            return self._reply(batch)
+
+        with mock.patch.object(vision_understanding, "_post",
+                               side_effect=fake_post):
+            result = vision_understanding.run_vision(self.sampled, self.conf)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(result["blocks"]), 4)
+        self.assertEqual(calls, [4, 2, 1, 1, 2, 1, 1])
 
 
 if __name__ == "__main__":

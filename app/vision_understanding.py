@@ -26,6 +26,7 @@ REPAIR_HINT = ("上次输出不符合要求（%s）。请只输出一个完整�
 
 TRUNCATION_MESSAGE = ("画面语义模型输出被截断（finish_reason=length）："
                       "请减小 vision.batch_size 或增大 vision.max_tokens")
+TRUNCATION_USER_MESSAGE = "画面语义输出过长，已自动降低批次仍失败，可尝试更换视觉模型"
 
 DEFAULT_MODEL = "qwen3.8-omni-flash"
 VISION_MODEL_WARNING = "该模型可能不支持视觉理解"
@@ -535,22 +536,26 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
     _emit_status(on_status, {"type": "status", "phase": "start",
                              "frames": len(frames), "batches": batches_total,
                              "stream": stream_enabled})
-    for batch_index, offset in enumerate(range(0, len(frames), batch_size), 1):
-        batch = frames[offset:offset + batch_size]
-        batch_names = {os.path.basename(path) for _, _, path in batch}
-        _emit_status(on_status, {"type": "status", "phase": "batch_start",
-                                 "current": batch_index, "total": batches_total,
-                                 "frames": len(batch)})
+    class _BatchCancelled(Exception):
+        pass
+
+    def _run_batch(batch, batch_index):
+        """单批请求与重试；确定性截断时自动对半拆批降级。
+
+        返回 ``(values, last_error)``：values 为 None 表示整批失败；
+        拆批后部分成功时 values 保留成功半批的结果，last_error 非空。
+        """
+        nonlocal streamed_batches, fallback_batches, fallback_reason
         values = None
         last_error = ""
         repair_hint = None
+        truncated = False
         for attempt in range(retries + 1):
             if should_stop and should_stop():
-                result.update(status="cancelled", blocks=[], error=None)
                 _emit_status(on_status, {"type": "status", "phase": "cancelled",
                                          "current": batch_index,
                                          "total": batches_total})
-                return result
+                raise _BatchCancelled()
             attempt_usage = None
             attempt_ok = False
             try:
@@ -583,20 +588,10 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                     failed_usage = getattr(exc, "usage", None)
                     if isinstance(failed_usage, dict) and failed_usage:
                         attempt_usage = failed_usage
-                result["blocks"].sort(key=lambda block: block["start"])
-                result.update(status="skipped", error=str(exc)[:300])
-                _emit_status(on_status, {"type": "status", "phase": "skipped",
-                                         "reason": str(exc)[:300]})
-                return result
+                raise
             except urllib.error.HTTPError as exc:
                 if exc.code in (400, 401, 403):
-                    result["blocks"].sort(key=lambda block: block["start"])
-                    result.update(
-                        status="skipped",
-                        error=f"画面语义请求鉴权/配置失败（HTTP {exc.code}）"[:300])
-                    _emit_status(on_status, {"type": "status", "phase": "skipped",
-                                             "reason": result["error"]})
-                    return result
+                    raise
                 last_error = f"HTTPError: {exc}"[:300]
                 errors.append(last_error)
             except llm_stream.StreamError as exc:
@@ -616,7 +611,8 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                 if isinstance(exc, ValueError):
                     repair_hint = REPAIR_HINT % str(exc)[:120]
                     if str(exc) == TRUNCATION_MESSAGE:
-                        # 确定性截断：同样预算重试必然再次截断，不浪费调用。
+                        # 确定性截断：同样预算重试必然再次截断，转入拆批降级。
+                        truncated = True
                         break
             finally:
                 # 成功与失败都按上游真实 usage 入账；没拿到 usage 的尝试不写。
@@ -630,13 +626,68 @@ def run_vision(sampled, conf, should_stop=None, ocr_blocks=None, on_status=None,
                                          "total": batches_total,
                                          "attempt": attempt + 2,
                                          "error": last_error})
+        if truncated and len(batch) > 1:
+            mid = len(batch) // 2
+            _emit_status(on_status, {"type": "status", "phase": "batch_split",
+                                     "current": batch_index,
+                                     "total": batches_total,
+                                     "frames": len(batch),
+                                     "into": [mid, len(batch) - mid]})
+            left_values, left_error = _run_batch(batch[:mid], batch_index)
+            right_values, right_error = _run_batch(batch[mid:], batch_index)
+            merged = (left_values or []) + (right_values or [])
+            error = left_error or right_error
+            if left_values is None and right_values is None:
+                return None, error or TRUNCATION_USER_MESSAGE
+            return merged, error
+        if truncated:
+            return None, TRUNCATION_USER_MESSAGE
+        if values is not None:
+            return values, ""
+        return None, last_error
+
+    for batch_index, offset in enumerate(range(0, len(frames), batch_size), 1):
+        batch = frames[offset:offset + batch_size]
+        batch_names = {os.path.basename(path) for _, _, path in batch}
+        _emit_status(on_status, {"type": "status", "phase": "batch_start",
+                                 "current": batch_index, "total": batches_total,
+                                 "frames": len(batch)})
+        try:
+            values, last_error = _run_batch(batch, batch_index)
+        except _BatchCancelled:
+            result.update(status="cancelled", blocks=[], error=None)
+            return result
+        except VisionConfigError as exc:
+            result["blocks"].sort(key=lambda block: block["start"])
+            result.update(status="skipped", error=str(exc)[:300])
+            _emit_status(on_status, {"type": "status", "phase": "skipped",
+                                     "reason": str(exc)[:300]})
+            return result
+        except urllib.error.HTTPError as exc:
+            result["blocks"].sort(key=lambda block: block["start"])
+            result.update(
+                status="skipped",
+                error=f"画面语义请求鉴权/配置失败（HTTP {exc.code}）"[:300])
+            _emit_status(on_status, {"type": "status", "phase": "skipped",
+                                     "reason": result["error"]})
+            return result
         if values is None:
             failed += 1
+            if last_error:
+                errors.append(last_error)
             _emit_status(on_status, {"type": "status", "phase": "batch",
                                      "current": batch_index,
                                      "total": batches_total, "ok": False,
                                      "error": last_error})
             continue
+        if last_error:
+            # 拆批后部分成功：保留成功半批的块，整批仍计一次失败。
+            failed += 1
+            errors.append(last_error)
+            _emit_status(on_status, {"type": "status", "phase": "batch",
+                                     "current": batch_index,
+                                     "total": batches_total, "ok": False,
+                                     "partial": True, "error": last_error})
         for value in values:
             if not isinstance(value, dict):
                 continue
