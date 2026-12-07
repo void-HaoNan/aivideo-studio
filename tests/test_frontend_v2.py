@@ -4180,6 +4180,20 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     return { begun, firstPoll, done };
   },
 
+  async v2_douyin_login_immediate_loading() {
+    await v2flush(160);
+    await dyOpenCard();
+    await v2flush(60);
+    return {
+      open: dyProp('#accountLoginDialog', 'open'),
+      loadingHidden: dyProp('#accountQrLoading', 'hidden'),
+      loadingText: dyText('#accountQrLoading'),
+      src: dyProp('#accountQrImage', 'src'),
+      hint: dyText('#accountLoginHint'),
+      begins: dyCount('/api/douyin/official/login/begin')
+    };
+  },
+
   async v2_douyin_login_expired_retry() {
     await v2flush(160);
     await dyOpenCard();
@@ -4503,6 +4517,17 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
         text: acText('#accountMeta-bili'),
         title: v2q('#accountMeta-bili') ? v2q('#accountMeta-bili').title : ''
       }
+    };
+  },
+
+  async v2_account_no_switch_when_supported() {
+    await v2flush(260);
+    await acOpenSettings();
+    const btn = v2q('#accountActions-douyin [data-account-action="cli_install"]');
+    return {
+      installBtn: !!btn,
+      installLabel: btn ? btn.textContent : '',
+      noteHidden: acHidden('#accountInstallNote-douyin')
     };
   },
 
@@ -8472,6 +8497,22 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("已就绪", done["status"])
         self.assertEqual(done["batchLabel"], "导入所选 (0)")
 
+    def test_douyin_login_shows_immediate_loading_feedback(self):
+        """扫码 begin 约耗时 10 秒：必须立即弹窗并显示加载指示，不能让用户干等。"""
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status(logged_in=False)},
+            {"method": "POST", "url": "/api/douyin/official/login/begin",
+             "pending": True},
+        ])
+        r = self.run_scenario("v2_douyin_login_immediate_loading", cfg)
+        self.assertEqual(r["begins"], 1)
+        self.assertIs(r.get("open"), True, "发起扫码后必须立即弹出模态框，不能等二维码返回才弹")
+        self.assertIs(r.get("loadingHidden"), False, "二维码返回前必须显示加载指示")
+        self.assertIn("获取", r.get("loadingText") or "")
+        self.assertFalse(str(r.get("src") or "").startswith("data:image"),
+                         "加载中不得残留旧二维码")
+
     def test_douyin_login_expired_shows_retry_and_reuses_begin(self):
         cfg = self.config(v2Routes=[
             {"method": "GET", "url": "/api/douyin/official/status",
@@ -9149,6 +9190,21 @@ class FrontendV2Test(unittest.TestCase):
         self.assertIn("安装完成", r["done"]["text"])
         self.assertEqual(r["started"]["activeAction"], "cli_install",
                          "重建按钮后必须把焦点还给同一动作，避免键盘用户丢失位置")
+
+    def test_no_version_switch_when_installed_is_supported(self):
+        """外部已装版本即支持版本（无受控副本）时，不得出现版本切换按钮/提示。"""
+        cfg = self.config(v2Routes=[
+            {"method": "GET", "url": "/api/system/cli-updates",
+             "response": self._cli_updates(douyin={
+                 "installed": True, "version": "1.0.12",
+                 "supported_version": "1.0.12", "managed_version": None,
+                 "install_in_progress": False})},
+            {"method": "GET", "url": "/api/douyin/official/status",
+             "response": self._douyin_status()},
+        ])
+        r = self.run_scenario("v2_account_no_switch_when_supported", cfg)
+        self.assertFalse(r["installBtn"], "已是支持版本时不得出现版本切换按钮")
+        self.assertTrue(r["noteHidden"], "已是支持版本时不得出现切换提示")
 
     # ---------------- 任务列表：方案 A 固定行高 + 浮层操作 ----------------
     def test_job_card_fixed_height_keeps_long_titles_and_overlay_actions(self):

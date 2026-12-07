@@ -4918,6 +4918,20 @@ function accountLoginShowRetry(show){
   const button=$("#accountLoginRetry");
   if(button)button.hidden=!show;
 }
+function accountLoginSetLoading(on){
+  const box=$("#accountQrBox");
+  const loading=$("#accountQrLoading");
+  const img=$("#accountQrImage");
+  if(box)box.classList.toggle("loading",!!on);
+  if(loading)loading.hidden=!on;
+  if(img&&on)img.removeAttribute("src");
+  if(on){
+    const hint=$("#accountLoginHint");
+    if(hint)hint.textContent="正在获取登录二维码，请稍候…";
+    const countdown=$("#accountLoginCountdown");
+    if(countdown){countdown.className="account-login-countdown";countdown.textContent="";}
+  }
+}
 function accountLoginOpen(platform){
   const p=ACCOUNT_PLATFORMS[platform];
   if(!p)return;
@@ -4994,6 +5008,7 @@ async function accountLoginSuccess(seq){
   st.seq++;
   st.state="logged_in";
   accountLoginClearTimers();
+  accountLoginSetLoading(false);
   accountLoginSetError("");
   accountLoginShowRetry(false);
   const dialog=$("#accountLoginDialog");
@@ -5026,6 +5041,7 @@ function accountLoginExpired(detail){
   st.seq++;
   st.state="expired";
   accountLoginClearTimers();
+  accountLoginSetLoading(false);
   const qr=$("#accountQrBox");
   if(qr)qr.classList.add("expired");
   accountLoginSetError(String(detail||"").trim()||"二维码已过期，请点击“重新获取二维码”。");
@@ -5043,6 +5059,7 @@ function accountLoginFail(message){
   st.seq++;
   st.state="error";
   accountLoginClearTimers();
+  accountLoginSetLoading(false);
   const text=String(message||"").trim()||"扫码登录失败，请重试。";
   accountLoginSetError(text);
   accountLoginShowRetry(true);
@@ -5068,6 +5085,10 @@ async function accountLoginBegin(platform,opts={}){
   accountLoginShowRetry(false);
   const qr=$("#accountQrBox");
   if(qr)qr.classList.remove("expired");
+  // begin 调用 CLI 约耗时 10 秒：立即弹窗并显示加载指示，二维码返回后再填充，
+  // 不能让用户对着无反馈的界面干等。
+  accountLoginOpen(platform);
+  accountLoginSetLoading(true);
   if(platform==="douyin"){
     const statusEl=$("#douyinStatus");
     if(statusEl){ statusEl.className="douyin-status"; statusEl.textContent="正在获取扫码登录二维码…"; }
@@ -5095,6 +5116,7 @@ async function accountLoginBegin(platform,opts={}){
   }
   st.retryAfter=accountRetrySeconds(r&&r.retry_after_seconds);
   st.expiresAt=accountExpiresAt(r&&r.expires_at);
+  accountLoginSetLoading(false);
   const img=$("#accountQrImage");
   if(img)img.src=dataUrl;
   accountLoginStartCountdown();

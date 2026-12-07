@@ -340,9 +340,15 @@ class PlatformAndSettingsContractTest(unittest.TestCase):
         self.assertIn("hint-icon", HTML)
         self.assertIn("width:100%", CSS)
 
-    def test_video_player_uses_neutral_letterbox_without_cropping(self):
-        self.assertRegex(CSS, r"\.player-wrap\{[^}]*background:var\(--surface-2\)")
+    def test_video_player_uses_global_background_without_cropping(self):
+        # 播放器留白不再使用独立中性底色，改用全局渐变背景，与整面板观感一致。
+        self.assertRegex(CSS, r"\.player-wrap\{[^}]*background:transparent")
         self.assertIn("object-fit:contain", CSS)
+
+    def test_player_volume_thumb_keeps_glossy_glow(self):
+        # 音量滑块拇指的泛光（径向渐变高光）不得被抹平成纯色。
+        self.assertRegex(CSS, r"\.vol-range::-webkit-slider-thumb\{[^}]*radial-gradient")
+        self.assertRegex(CSS, r"\.vol-range::-moz-range-thumb\{[^}]*radial-gradient")
 
 
 class SettingsConditionalContractTest(unittest.TestCase):

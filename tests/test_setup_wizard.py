@@ -1453,6 +1453,24 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertIn("#1d4ed8", sheet)
         self.assertNotIn("#39c5bb", sheet)
 
+    def test_wizard_follows_ui_accent(self):
+        """向导必须跟随 ui_accent（与主面板/插件同一套七色），不能恒为蓝色。"""
+        controller, dialog = self.make({
+            ("GET", SETTINGS_PATH): [(200, dict(SETTINGS, ui_theme="light",
+                                                ui_accent="rose"))]})
+        self.assertEqual(getattr(controller, "accent", None), "rose")
+        sheet = dialog.styleSheet()
+        self.assertIn("#ff6b81", sheet)
+        self.assertIn("#f04a64", sheet)
+
+    def test_wizard_dark_follows_ui_accent(self):
+        controller, dialog = self.make({
+            ("GET", SETTINGS_PATH): [(200, dict(SETTINGS, ui_theme="dark",
+                                                ui_accent="sky"))]})
+        self.assertEqual(getattr(controller, "accent", None), "sky")
+        sheet = dialog.styleSheet()
+        self.assertIn("#a5e0fb", sheet)
+
     def _with_system_palette(self, window, base, text):
         original = self.app.palette()
         palette = self.QtGui.QPalette(original)

@@ -1348,6 +1348,25 @@ assert.equal(popup.consoleUrl(''), 'http://127.0.0.1:8000/');
 """
         run_node(script)
 
+    def test_popup_stays_interactive_from_cache_when_server_slow(self):
+        """处理中服务端响应慢：弹窗必须用缓存设置立即可点击，不能整面板禁用干等。"""
+        script = POPUP_HELPER + r"""
+(async () => {
+  const popup = loadPopup({
+    storage: {consoleSettingsCache: {...DEFAULT_SETTINGS, ui_theme: 'dark', ui_accent: 'rose'}},
+    onMessage: message => {
+      if (message.type === 'GET_SETTINGS') return new Promise(() => {});
+      return undefined;
+    },
+  });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(popup.el('#preset').disabled, false, '缓存设置应立即启用预设选择');
+  assert.equal(popup.el('#asr').disabled, false, '缓存设置应立即启用处理项');
+  assert.equal(popup.el('#process').disabled, false, '服务端慢时弹窗仍须可点击处理');
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        run_node(script)
+
     def test_recovered_lost_first_success_is_presented_as_submitted(self):
         script = POPUP_HELPER + r"""
 (async () => {

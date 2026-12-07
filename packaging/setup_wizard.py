@@ -160,6 +160,36 @@ DARK_THEME = {
     "accent_weak": "#14233b", "accent_ink": "#93c5fd",
 }
 
+# 七套强调色与 web/app.css 的 [data-accent] 令牌一一对应：向导跟随 ui_accent，
+# 与主面板/插件保持同一套配色，不再恒为蓝色。元组顺序：
+# accent / accent_deep / accent_fg / accent_weak / accent_ink。
+_ACCENT_TOKENS = {
+    "light": {
+        "mint": ("#2563eb", "#1d4ed8", "#ffffff", "#eff6ff", "#1e40af"),
+        "orange": ("#ff9f43", "#f08a1d", "#2b1400", "#fff2e3", "#8a4a00"),
+        "sky": ("#6ec6f0", "#47b3e6", "#062231", "#e8f6fd", "#12506b"),
+        "cream": ("#f7d06b", "#e9bd45", "#2a2100", "#fdf6e2", "#6b5300"),
+        "lavender": ("#b39ddb", "#9a7fc9", "#1d1230", "#f2edfb", "#57408f"),
+        "sakura": ("#ff9eb5", "#f57a99", "#2e0b15", "#ffeff3", "#9c2c48"),
+        "rose": ("#ff6b81", "#f04a64", "#2b0710", "#ffecef", "#a1122a"),
+    },
+    "dark": {
+        "mint": ("#3b82f6", "#60a5fa", "#0b1220", "#14233b", "#93c5fd"),
+        "orange": ("#ff9f43", "#f08a1d", "#2b1400", "#40260f", "#ffbe7a"),
+        "sky": ("#6ec6f0", "#47b3e6", "#062231", "#102f42", "#a5e0fb"),
+        "cream": ("#f7d06b", "#e9bd45", "#2a2100", "#3a2f10", "#ffe49a"),
+        "lavender": ("#b39ddb", "#9a7fc9", "#1d1230", "#2b2340", "#d3c4f2"),
+        "sakura": ("#ff9eb5", "#f57a99", "#2e0b15", "#3d1a24", "#ffc0d0"),
+        "rose": ("#ff6b81", "#f04a64", "#2b0710", "#3f1420", "#ff9aaa"),
+    },
+}
+ACCENT_PALETTES = {
+    mode: {name: dict(zip(("accent", "accent_deep", "accent_fg",
+                           "accent_weak", "accent_ink"), tokens))
+           for name, tokens in table.items()}
+    for mode, table in _ACCENT_TOKENS.items()
+}
+
 CLOUD_ROWS = (
     ("api_key_set", "AI 总结（DeepSeek 等）"),
     ("asr_doubao_key_set", "云端语音转写（豆包）"),
@@ -689,6 +719,7 @@ class WizardController:
         self.settings_loaded = False
         self.settings_error = ""
         self.theme = "light"
+        self.accent = "mint"
         self.preferences = {}
         self.cloud_drafts = {}
         self.cloud_models = {group: [] for group in CLOUD_GROUPS}
@@ -1650,6 +1681,7 @@ class WizardController:
         self.settings_error = ""
         theme = str(self.settings.get("ui_theme") or "").strip().lower()
         self.theme = "dark" if theme == "dark" else "light"
+        self.accent = str(self.settings.get("ui_accent") or "mint").strip().lower() or "mint"
         self._reset_cloud_drafts()
         return True
 
@@ -2066,8 +2098,14 @@ class WizardController:
         return bool(self.completed and not self.cancelled)
 
 
-def _theme(name):
-    return dict(DARK_THEME if str(name).lower() == "dark" else LIGHT_THEME)
+def _theme(name, accent="mint"):
+    dark = str(name).lower() == "dark"
+    base = dict(DARK_THEME if dark else LIGHT_THEME)
+    palette = ACCENT_PALETTES["dark" if dark else "light"].get(
+        str(accent or "mint").strip().lower())
+    if palette:
+        base.update(palette)
+    return base
 
 
 def _stylesheet(p):
@@ -2161,7 +2199,7 @@ def _build_dialog(controller, parent=None):
     """构建向导；Qt 在此函数内才加载，供无 Qt 的调用方安全 import。"""
     from PySide6 import QtCore, QtGui, QtWidgets
 
-    p = _theme(controller.theme)
+    p = _theme(controller.theme, getattr(controller, "accent", "mint"))
     dark = str(controller.theme).lower() == "dark"
 
     def ui_font(size, weight=None):

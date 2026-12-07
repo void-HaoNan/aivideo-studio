@@ -317,6 +317,10 @@ a.douyin-item-title:focus-visible{border-radius:4px}
 .account-qr-img{width:min(220px,60vw);height:auto;aspect-ratio:1/1;border-radius:12px;
   background:#fff;object-fit:contain}
 .account-qr.expired .account-qr-img{opacity:.35;filter:grayscale(1)}
+.account-qr-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:var(--s3);width:min(220px,60vw);aspect-ratio:1/1;color:var(--text-2);font-size:var(--fs-small)}
+.account-qr-loading[hidden]{display:none}
+.account-qr.loading .account-qr-img{display:none}
 .account-login-hint{margin-bottom:var(--s2)}
 .account-login-countdown{margin:0 0 var(--s2);font-size:var(--fs-aux);color:var(--text-3)}
 .account-login-countdown.expired{color:var(--err)}
@@ -690,7 +694,7 @@ main{flex:1;min-height:0;display:grid;gap:0;padding:var(--s3);overflow-x:hidden;
 .video-card,.transcript-card{height:auto;min-height:0;min-width:0;overflow:hidden}
 video{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;display:block;background:transparent;border-radius:var(--radius-lg) var(--radius-lg) 0 0;object-fit:contain}
 /* step34 P3：视频未就绪时的占位层，避免黑屏+404 误导用户；最小高度保证播放器始终可见 */
-.player-wrap{position:relative;flex:1;min-height:clamp(180px,26dvh,340px);background:var(--surface-2);display:grid;isolation:isolate;overflow:hidden}
+.player-wrap{position:relative;flex:1;min-height:clamp(180px,26dvh,340px);background:transparent;display:grid;isolation:isolate;overflow:hidden}
 .player-wrap.carousel-active{min-height:clamp(220px,34dvh,400px)}
 /* 播放器留白（黑边/白边）：与其它 UI 同一套玻璃逻辑——半透明底 + 模糊光斑 + 顶部高光 + 内描边。
    ::before 是被 blur 的流动光色（仅 transform 动画，不触发外层面板重新模糊），::after 是静态的磨砂高光层；
@@ -1397,6 +1401,11 @@ body.lightbox-open{overflow:hidden}
 .pc-vol.is-muted{color:rgba(255,255,255,.72)}
 .vol-range{flex:none;width:64px;height:18px;--slider-track-color:rgba(255,255,255,.24);
   --slider-thumb-color:#fff;--slider-progress:100%}
+/* 音量拇指泛光：径向渐变高光 + 内描边 + 投影，恢复玻璃质感（不被通用滑块抹平） */
+.vol-range::-webkit-slider-thumb{background:radial-gradient(circle at 35% 30%,#fff 0 30%,rgba(255,255,255,.55) 60%,rgba(255,255,255,.25) 100%);
+  border:1px solid rgba(255,255,255,.7);box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.vol-range::-moz-range-thumb{background:radial-gradient(circle at 35% 30%,#fff 0 30%,rgba(255,255,255,.55) 60%,rgba(255,255,255,.25) 100%);
+  border:1px solid rgba(255,255,255,.7);box-shadow:0 2px 6px rgba(0,0,0,.35)}
 /* 播放 / 暂停：两个矢量图标交叉过渡（旋转 + 缩放），保持玻璃按钮的动态切换感 */
 .pp-play-ico,.pp-pause-ico{position:absolute;fill:none;stroke:#fff;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;
   transition:opacity .22s var(--ease),transform .26s var(--ease)}

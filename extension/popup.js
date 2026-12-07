@@ -480,6 +480,24 @@ function restoreCachedTheme() {
   } catch (error) { /* 缓存不可用时保持默认主题 */ }
 }
 
+// 处理中服务端响应慢时，弹窗不能整面板禁用干等：先用上次缓存的设置/最近任务
+// 立即恢复可点击状态，再后台拉取新鲜数据覆盖。
+const SETTINGS_CACHE_KEY = "consoleSettingsCache";
+async function restoreCachedSettings() {
+  try {
+    if (settingsLoaded) return;
+    const stored = await chrome.storage.local.get(SETTINGS_CACHE_KEY);
+    const cached = stored && stored[SETTINGS_CACHE_KEY];
+    if (!cached || typeof cached !== "object" || settingsLoaded) return;
+    applyGlobalSettings(cached);
+    applyConsoleTheme(cached.ui_theme, cached.ui_accent);
+    renderRecent(recentItems(cached.recent_tasks));
+    settingsLoaded = true;
+    if (settingsPaired(cached)) clearPairingRequirement();
+    updateSummary();
+  } catch (error) { /* 缓存不可用时退回正常加载流程 */ }
+}
+
 function needsVisionConsent(value) {
   return Boolean(value.vision_enabled) && !$("#visionConsent").checked;
 }
@@ -671,14 +689,16 @@ async function loadGlobalSettings(options) {
     applyConsoleTheme(settings.ui_theme, settings.ui_accent);
     renderRecent(Array.isArray(settings.recent_tasks) ? settings.recent_tasks : []);
     settingsLoaded = true;
+    try { chrome.storage.local.set({[SETTINGS_CACHE_KEY]: settings}).catch(() => {}); }
+    catch (error) { /* 缓存写入失败不影响本次加载 */ }
     if (settingsPaired(settings)) clearPairingRequirement();
     else requirePairing(PAIRING_REQUIRED_TEXT);
     clearLoadingStatus();
   } catch (error) {
     if (generation !== settingsGeneration) return settingsLoaded;
-    settingsLoaded = false;
     const message = friendlyError(error);
-    if (isUnpairedError(error)) requirePairing(message);
+    // 有缓存设置时保持弹窗可点击，仅提示错误；未配对才作废缓存态要求重新配对。
+    if (isUnpairedError(error)) { settingsLoaded = false; requirePairing(message); }
     else setStatus(message, "error");
   } finally {
     if (generation === settingsGeneration) {
@@ -937,7 +957,9 @@ async function init() {
   $("#pairStatus").hidden = true;
   $("#pairing").open = false;
   updateSummary();
-  await Promise.all([loadGlobalSettings(), loadCurrentVideo(), restoreTaskId(), restoreServerUrl()]);
+  const settingsReady = loadGlobalSettings();
+  await restoreCachedSettings();
+  await Promise.all([settingsReady, loadCurrentVideo(), restoreTaskId(), restoreServerUrl()]);
   updateSummary();
 }
 
