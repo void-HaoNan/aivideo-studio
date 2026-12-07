@@ -12,6 +12,7 @@
 """
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -262,6 +263,10 @@ _LAST_USAGE = threading.local()
 # 本次线程内是否真的发出了 HTTP 请求：失败计量据此区分“确实调用后失败”和
 # “未配置密钥/参数错误，根本没发请求”，避免把未发生的调用记成一次。
 _LAST_CALL = threading.local()
+# 最近一次 LLM 调用的 finish_reason（线程内有效）：length 代表输出撞 max_tokens
+# 被截断，重试必须要求压缩输出，而不是原样重试再撞同一上限。
+_LAST_FINISH = threading.local()
+log = logging.getLogger(__name__)
 USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens", "calls")
 
 
@@ -317,6 +322,7 @@ def _call_llm(messages, timeout=180, json_mode=True, config=None):
     # 每次调用先清空线程内的 usage 暂存，避免上一次调用（尤其是被 mock 的调用）
     # 把 token 数错误地记到这一次上。
     _reset_last_call()
+    _LAST_FINISH.value = ""
     base, api_key, model, provider = _resolve_config(config)
     if not api_key:
         raise SummarizeError("未配置 API Key：请在右上角设置中填写，或设置环境变量 DEEPSEEK_API_KEY")
@@ -347,6 +353,11 @@ def _call_llm(messages, timeout=180, json_mode=True, config=None):
             except Exception:
                 pass
         raise SummarizeError(f"大模型调用失败：{type(e).__name__} {detail or str(e)[:200]}")
+    # finish_reason 先于内容解析记录：即使返回格式异常，截断事实也要保留。
+    try:
+        _LAST_FINISH.value = str(data["choices"][0].get("finish_reason") or "")
+    except Exception:
+        _LAST_FINISH.value = ""
     # 先读 usage 再解析内容：上游已扣费但返回格式异常时，失败计量仍能拿到
     # 真实 token 数，而不是记成全 0。
     usage = data.get("usage") if isinstance(data, dict) else None
@@ -443,6 +454,7 @@ def _stream_llm_with_usage(messages, timeout=180, json_mode=True, config=None,
     此时不会产生任何 delta 事件，状态如实标记为 fallback。
     """
     _reset_last_call()
+    _LAST_FINISH.value = ""
     base, api_key, model, provider = _resolve_config(config)
     if not api_key:
         raise SummarizeError("未配置 API Key：请在右上角设置中填写，或设置环境变量 DEEPSEEK_API_KEY")
@@ -456,6 +468,7 @@ def _stream_llm_with_usage(messages, timeout=180, json_mode=True, config=None,
     usage = {}
     status = "streamed"
     fallback_reason = ""
+    finish = ""
     _LAST_CALL.value = True
     for event in llm_stream.iter_chat(
             _chat_url(base), api_key, payload, timeout=timeout,
@@ -484,6 +497,7 @@ def _stream_llm_with_usage(messages, timeout=180, json_mode=True, config=None,
             usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
             status = event.get("status") or "streamed"
             fallback_reason = event.get("fallback_reason") or ""
+            finish = str(event.get("finish_reason") or "")
         elif kind == "error":
             exc = event.get("_error")
             message = event.get("message") or "大模型流式调用失败"
@@ -502,6 +516,7 @@ def _stream_llm_with_usage(messages, timeout=180, json_mode=True, config=None,
     content = done_content if done_content is not None else "".join(parts)
     usage = _normalize_usage(usage, calls=1)
     _reset_last_call()
+    _LAST_FINISH.value = finish
     return (_strip_fence(content), model, provider, usage,
             status == "streamed", "" if status == "streamed" else
             (fallback_reason or "服务端不支持流式输出"))
@@ -1239,6 +1254,51 @@ def _build_prompt(vid, asr_override=None, ocr_override=None, visual_override=Non
     return "\n".join(parts), sources
 
 
+def _close_truncated_json(text):
+    """按栈序补齐被截断的 JSON：闭合未完成的字符串，去掉悬空成员，再按嵌套
+    顺序补回对应的尾括号。截断在数组内的对象里时需要 `}]}` 这类交错闭合，
+    固定 `]×n+}×m` 顺序补不回来。
+    """
+    stack = []
+    in_str = False
+    esc = False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+    tail = text.rstrip()
+    if esc:
+        tail = tail[:-1]
+    if in_str:
+        tail += '"'
+    tail = tail.rstrip()
+    if tail.endswith(","):
+        tail = tail[:-1].rstrip()
+    # 悬空成员：截断在 "key": 或刚闭合的 "key"（前面是 { 或 ,）上时去掉该成员。
+    # 仅当最内层未闭合括号是 { 时末尾字符串才是键；数组（[）里它是已完成的值，
+    # 不得丢掉。
+    tail = re.sub(r',?\s*"(?:[^"\\]|\\.)*"\s*:\s*$', "", tail)
+    dangling = re.search(r'(?:^|[{,])\s*("(?:[^"\\]|\\.)*")\s*$', tail)
+    if dangling and stack and stack[-1] == "{":
+        tail = tail[:dangling.start(1)].rstrip()
+        if tail.endswith(","):
+            tail = tail[:-1].rstrip()
+    closers = "".join("}" if c == "{" else "]" for c in reversed(stack))
+    return tail + closers
+
+
 def _parse_llm_json(content):
     """容错解析：优先最外层对象，再截取最外层 JSON，最后补齐被截断的尾括号。
 
@@ -1258,6 +1318,10 @@ def _parse_llm_json(content):
         chunk = text[start:]
         try:
             return json.loads(chunk)
+        except Exception:
+            pass
+        try:
+            return json.loads(_close_truncated_json(chunk))
         except Exception:
             pass
         for end in range(len(chunk), 0, -1):
@@ -1481,18 +1545,29 @@ def _summarize_impl(vid, save=True, template=None, custom_prompt=None,
     except Exception:
         _remember_failed_call_usage(usage_total)
         raise
+    finish = str(getattr(_LAST_FINISH, "value", "") or "")
     _set_summary_model(model, provider)
     _add_usage(usage_total, call_usage)
     try:
         data = _parse_summary(content)
     except SummarizeError:
         parse_retries += 1
-        # 偶发输出截断/夹带解释文字：重来一次，明确要求完整 JSON
+        # 偶发输出截断/夹带解释文字：重来一次。撞 max_tokens 截断时必须明确
+        # 要求压缩输出，原样重试只会再撞同一上限。
+        truncated = finish == "length"
         _emit_event(on_event, {"type": "status", "phase": "retry", "attempt": 2,
-                               "reason": "上次输出不是完整 JSON"})
+                               "reason": "上次输出超长被截断" if truncated
+                               else "上次输出不是完整 JSON"})
+        if truncated:
+            reminder = ("\n上次输出超长被截断，不是合法 JSON。请大幅压缩输出："
+                        "overview 不超过 300 字，highlights 最多 8 条、chapters 最多 8 个、"
+                        "entities 最多 12 个、takeaways 最多 5 条，每条文字尽量简短；"
+                        "只输出一个完整、合法的 JSON 对象，不要省略引号或括号。")
+        else:
+            reminder = "\n上次输出不是合法 JSON，请只输出一个完整、合法的 JSON 对象，不要省略引号或括号。"
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt + "\n上次输出不是合法 JSON，请只输出一个完整、合法的 JSON 对象，不要省略引号或括号。"},
+            {"role": "user", "content": prompt + reminder},
         ]
         try:
             if stream:
@@ -1504,9 +1579,16 @@ def _summarize_impl(vid, save=True, template=None, custom_prompt=None,
         except Exception:
             _remember_failed_call_usage(usage_total)
             raise
+        finish = str(getattr(_LAST_FINISH, "value", "") or "")
         _set_summary_model(model, provider)
         _add_usage(usage_total, call_usage)
-        data = _parse_summary(content)
+        try:
+            data = _parse_summary(content)
+        except SummarizeError as exc:
+            # 携带原始输出与 finish_reason：失败落库/日志才有诊断证据。
+            exc.raw_output = content
+            exc.finish_reason = finish
+            raise
     timings["reduce_ms"] = round((time.monotonic() - reduce_started) * 1000)
 
     def arr(k):
@@ -1700,8 +1782,13 @@ def summarize_async(vid):
         # 会拒绝），并按可识别的 skipped 返回，绝不把新轮次标成失败
         if epoch is not None and db.result_epoch(vid) != epoch:
             return {"status": "skipped", "error": ""}
+        raw = str(getattr(e, "raw_output", "") or "")[:20000]
+        finish = str(getattr(e, "finish_reason", "") or "")
+        log.warning("总结失败 vid=%s finish_reason=%s：%s", vid, finish or "-", e)
+        evidence = {"finish_reason": finish, "content": raw} if raw else ""
         db.save_summary(vid, {"status": "failed", "error": friendly_error(e),
-                              "model": "", "provider": "", "epoch": epoch})
+                              "model": "", "provider": "", "epoch": epoch,
+                              "raw": evidence})
         return None
     finally:
         lock.release()

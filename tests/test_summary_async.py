@@ -159,6 +159,25 @@ class SummaryAsyncLockTest(unittest.TestCase):
         self.assertIsNone(db.get_summary(self.vid))
         self.assertFalse(llm_summary.summary_lock(self.vid).locked())
 
+    def test_failure_persists_raw_evidence_and_logs_warning(self):
+        """真实失败必须落库原始输出与 finish_reason 并写日志，补上诊断盲区。"""
+        self._segments(1)
+        exc = llm_summary.SummarizeError(
+            "大模型输出不是完整的总结结构（缺少非空 overview）")
+        exc.raw_output = '{"overview":"截断的原始输出'
+        exc.finish_reason = "length"
+        with mock.patch.object(llm_summary, "summarize", side_effect=exc):
+            with self.assertLogs("llm_summary", level="WARNING") as logs:
+                result = llm_summary.summarize_async(self.vid)
+        self.assertIsNone(result)
+        saved = db.get_summary(self.vid)
+        self.assertEqual(saved["status"], "failed")
+        raw = saved.get("raw")
+        self.assertIsInstance(raw, dict)
+        self.assertIn("截断的原始输出", raw.get("content", ""))
+        self.assertEqual(raw.get("finish_reason"), "length")
+        self.assertTrue(any("length" in line for line in logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()

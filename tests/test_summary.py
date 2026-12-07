@@ -1595,6 +1595,89 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(saved["overview"], "旧成功总结", "失败不得覆盖旧成功总结")
         self.assertTrue(saved["error"])
 
+    def test_truncated_json_repaired_in_stack_order(self):
+        """截断在数组内对象里时按栈序补齐，保住外层 overview，不得回退成内层片段。"""
+        truncated = ('{"overview":"完整概要","entities":[{"type":"term","name":"真实实体",'
+                     '"evidence":"原文被截')
+        data = llm_summary._parse_llm_json(truncated)
+        self.assertIsInstance(data, dict)
+        self.assertEqual(data.get("overview"), "完整概要")
+        self.assertEqual([e["name"] for e in data.get("entities") or []], ["真实实体"])
+
+    def test_truncated_json_repairs_trailing_comma_and_dangling_key(self):
+        cases = {
+            "尾逗号": '{"overview":"完整概要","takeaways":["行动项",',
+            "悬空键": '{"overview":"完整概要","highlights":[{"text":"要点","t":0,',
+            "键后冒号": '{"overview":"完整概要","scoring":',
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                data = llm_summary._parse_llm_json(text)
+                self.assertIsInstance(data, dict)
+                self.assertEqual(data.get("overview"), "完整概要")
+
+    def test_truncated_json_keeps_complete_array_string_value(self):
+        """数组里已闭合的字符串是值不是悬空键，补齐时不得丢掉。"""
+        data = llm_summary._parse_llm_json(
+            '{"overview":"完整概要","takeaways":["行动项","第二项"')
+        self.assertEqual(data.get("overview"), "完整概要")
+        self.assertEqual(data.get("takeaways"), ["行动项", "第二项"])
+
+    def test_length_finish_reason_retry_asks_for_compact_output(self):
+        """finish_reason=length 时重试必须要求压缩输出，不能原样重试再撞同一上限。"""
+        self._segments(1)
+        inner = json.dumps({"type": "term", "name": "片段实体", "evidence": "片段实体",
+                            "t": 0, "score": 90}, ensure_ascii=False)
+        bad = "整理如下：\n" + inner + "\n以上。"
+        calls = []
+
+        def fake_llm(messages, timeout=180, json_mode=True):
+            calls.append(messages)
+            llm_summary._LAST_FINISH.value = "length" if len(calls) == 1 else "stop"
+            if len(calls) == 1:
+                return bad, "mock", "test"
+            return self._final_payload(), "mock", "test"
+
+        with mock.patch.object(llm_summary, "_call_llm", side_effect=fake_llm):
+            result = llm_summary.summarize(self.vid)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["scoring"]["parse_retries"], 1)
+        self.assertEqual(result["overview"], "完整概要")
+        retry_prompt = calls[1][1]["content"]
+        self.assertIn("截断", retry_prompt)
+        self.assertIn("压缩", retry_prompt)
+
+    def test_final_parse_failure_carries_raw_and_finish_reason(self):
+        """两次都解析失败时，异常必须携带原始输出与 finish_reason 供落库诊断。"""
+        self._segments(1)
+        inner = json.dumps({"type": "term", "name": "片段实体", "evidence": "片段实体",
+                            "t": 0, "score": 90}, ensure_ascii=False)
+        content = "整理如下：\n" + inner + "\n以上。"
+
+        def fake_llm(messages, timeout=180, json_mode=True):
+            llm_summary._LAST_FINISH.value = "length"
+            return content, "mock", "test"
+
+        with mock.patch.object(llm_summary, "_call_llm", side_effect=fake_llm):
+            with self.assertRaises(llm_summary.SummarizeError) as caught:
+                llm_summary.summarize(self.vid)
+        self.assertEqual(getattr(caught.exception, "finish_reason", ""), "length")
+        self.assertIn("片段实体", getattr(caught.exception, "raw_output", ""))
+
+    def test_call_llm_records_finish_reason(self):
+        """_call_llm 必须从响应里读取 finish_reason 并留在调用线程内供重试判定。"""
+        payload = {"choices": [{"message": {"content": "{}"},
+                                "finish_reason": "length"}],
+                   "usage": {"prompt_tokens": 1, "completion_tokens": 2,
+                             "total_tokens": 3}}
+        resp = io.BytesIO(json.dumps(payload).encode("utf-8"))
+        with mock.patch.object(llm_summary, "_resolve_config",
+                               return_value=("http://127.0.0.1:9", "k", "m", "p")), \
+                mock.patch.object(llm_summary.http_redirect, "open_same_origin",
+                                  return_value=resp):
+            llm_summary._call_llm([{"role": "user", "content": "json"}])
+        self.assertEqual(getattr(llm_summary._LAST_FINISH, "value", ""), "length")
+
     def test_empty_map_result_degrades_to_uniform_sample(self):
         """Map 全返回空对象时不计成功，触发均匀采样降级而不是让 Reduce 面对空内容。"""
         self._segments(200, prefix="长文本" + "内容" * 55)
