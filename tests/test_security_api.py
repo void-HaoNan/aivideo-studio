@@ -1387,5 +1387,13 @@ class TaskRemovalCleanupTest(_SecurityDbTest):
         translate.assert_called_once_with(vid)
 
 
+class AppShellCacheContractTest(unittest.TestCase):
+    def test_app_shell_forces_revalidation(self):
+        """index/app.js/app.css 必须 no-cache：浏览器每次按 etag 校验，代码改动即时
+        生效；缺 Cache-Control 会被启发式缓存旧 JS，让已修复的界面问题复发。"""
+        for response in (main.index(), main.app_js(), main.app_css()):
+            self.assertEqual(response.headers.get("cache-control"), "no-cache")
+
+
 if __name__ == "__main__":
     unittest.main()
