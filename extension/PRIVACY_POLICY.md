@@ -1,7 +1,7 @@
 # 视频信息提取台插件 隐私政策
 
 **扩展名称**：视频信息提取台插件（AIVideoStudio Helper）
-**版本**：2.0.3
+**版本**：2.0.4
 **适用商店**：Chrome Web Store、Microsoft Edge Add-ons
 **更新日期**：2026-12-07
 

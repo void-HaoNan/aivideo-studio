@@ -59,7 +59,7 @@ import cli_versions
 import providers
 import vision_understanding
 
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 SERVICE_ID = "video-asr"
 # 启动后的版本检查延迟：先让首屏与数据库就绪，再在后台访问两个版本接口。
 # 生产环境默认关闭交互式 API 文档；桌面壳/开发环境可显式打开。
