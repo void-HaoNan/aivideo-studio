@@ -1,6 +1,6 @@
 # 第三方软件与许可声明
 
-**项目**：视频信息提取台（AIVideoStudio）2.0.5 Windows 桌面版
+**项目**：视频信息提取台（AIVideoStudio）2.0.6 Windows 桌面版
 **覆盖范围**：随安装包分发的组件、二进制、模型与外部工具。实际组件版本和许可文件摘要见安装目录 `THIRD_PARTY_BUNDLE/MANIFEST.json`。用户自行安装的 Python、curl、Node.js、Microsoft Edge 不属于本安装包。
 
 > **这不是法律意见。** 本文依据各组件自带的 `LICENSE`、`METADATA`、`NOTICE`、SBOM 与模型元数据整理。许可证解释和具体分发义务应由发布者结合实际分发形态确认。
