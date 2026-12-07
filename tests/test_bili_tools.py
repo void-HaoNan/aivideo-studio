@@ -237,7 +237,7 @@ class FakeSpawner:
 
 
 class FakeStopper:
-    """可见终端清理替身：记录调用次数，供过期/登出清理断言。"""
+    """登录子进程清理替身：记录调用次数，供过期/登出清理断言。"""
 
     def __init__(self):
         self.calls = 0
@@ -794,7 +794,7 @@ class LogoutTests(unittest.TestCase):
             bili_tools.logout(runner=begin_runner, path="bit-logout"),
             {"ok": True})
         self.assertEqual(stopper.calls, 1,
-                         "退出登录必须关闭可见终端窗口")
+                         "退出登录必须清理后台登录进程")
 
 
 class LoginBeginTests(unittest.TestCase):
@@ -818,7 +818,7 @@ class LoginBeginTests(unittest.TestCase):
         self.assertEqual(data, {"state": "logged_in"})
         self.assertEqual(spawner.calls, [])
 
-    def test_pending_uses_visible_terminal_and_embeds_qr(self):
+    def test_pending_embeds_qr_for_in_app_preview(self):
         spawner = FakeSpawner(qr_path=self.qr_path)
         data = bili_tools.login_begin(
             runner=self._runner(), path="bit-begin", qr_file=self.qr_path,
@@ -831,7 +831,7 @@ class LoginBeginTests(unittest.TestCase):
         self.assertEqual(spawner.calls,
                          [["bit-begin", "auth", "login", "--method", "qr"]])
         self.assertEqual(spawner.process.stdin.writes, [],
-                         "可见终端方案不再向 stdin 写回车")
+                         "后台登录不向 stdin 写回车")
 
     def test_second_begin_reuses_live_session(self):
         spawner = FakeSpawner(qr_path=self.qr_path)
@@ -847,7 +847,7 @@ class LoginBeginTests(unittest.TestCase):
         self.assertEqual(first["qr_data_url"], second["qr_data_url"])
         self.assertEqual(len(spawner.calls), 1)
 
-    def test_missing_qr_still_pending_in_visible_terminal(self):
+    def test_missing_qr_still_pending_without_preview(self):
         _write_qr(self.qr_path)
         spawner = FakeSpawner(qr_path=None)
         data = bili_tools.login_begin(
@@ -855,8 +855,10 @@ class LoginBeginTests(unittest.TestCase):
             spawner=spawner, qr_wait_seconds=0.2)
         self.assertEqual(data["state"], "pending")
         self.assertIsNone(data["qr_data_url"],
-                          "未生成 PNG 时由可见终端展示二维码")
-        self.assertIn("终端", data["detail"])
+                          "未生成 PNG 时没有可展示的二维码预览")
+        self.assertNotIn("终端窗口", data["detail"],
+                         "后台隐藏登录不得谎称二维码在终端窗口")
+        self.assertIn("预览", data["detail"])
         self.assertEqual(len(spawner.calls), 1)
 
     def test_qr_created_while_waiting_is_embedded(self):
@@ -918,8 +920,9 @@ class HiddenSpawnerTests(unittest.TestCase):
                          bili_tools.CREATE_NO_WINDOW,
                          "后台隐藏进程必须带 CREATE_NO_WINDOW，不再弹终端")
         self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
-        self.assertEqual(kwargs.get("stdout"), subprocess.PIPE)
-        self.assertEqual(kwargs.get("stderr"), subprocess.PIPE)
+        self.assertEqual(kwargs.get("stdout"), subprocess.DEVNULL,
+                         "不消费的输出必须丢弃，挂 PIPE 不读会阻塞登录")
+        self.assertEqual(kwargs.get("stderr"), subprocess.DEVNULL)
 
     def test_spawner_preserves_executable_path_with_spaces(self):
         with mock.patch.object(bili_tools.subprocess, "Popen") as popen:
@@ -962,7 +965,7 @@ class LoginCompleteTests(unittest.TestCase):
         self.assertEqual(data["state"], "logged_in")
         self.assertEqual(data["detail"], "登录成功")
         self.assertEqual(self.stopper.calls, 1,
-                         "登录成功后必须清理可见终端窗口")
+                         "登录成功后必须清理后台登录进程")
 
     def test_pending_returns_retry_interval(self):
         runner = FakeRunner(auth=_proc(_envelope(AUTH_MISSING_PAYLOAD)))
@@ -983,13 +986,13 @@ class LoginCompleteTests(unittest.TestCase):
         self.assertIn("过期", data["detail"])
         self.assertEqual(self.stopper.calls, 1)
 
-    def test_exited_login_window_keeps_pending(self):
+    def test_exited_login_process_keeps_pending(self):
         runner = FakeRunner(auth=_proc(_envelope(AUTH_MISSING_PAYLOAD)))
         process = self._begin(runner)
         process.returncode = 1
         data = bili_tools.login_complete(runner=runner, path="bit-complete")
         self.assertEqual(data["state"], "pending",
-                         "可见终端由 start 拉起，外层进程退出不代表登录失败")
+                         "登录状态以 auth status 为准，子进程退出不直接判失败")
 
     def test_no_session_is_expired(self):
         runner = FakeRunner(auth=_proc(_envelope(AUTH_MISSING_PAYLOAD)))
@@ -1819,7 +1822,7 @@ class RealEnvelopeRegressionTests(unittest.TestCase):
             "view_at": 1796061201,
         }]
         runner = FakeRunner(business=_proc(payload))
-        result = bili_tools.history(2, runner=runner)
+        result = bili_tools.history(2, runner=runner, path="bit")
         self.assertEqual(len(result["items"]), 1)
         item = result["items"][0]
         self.assertEqual(item["bvid"], "BV1vP1yz7EEG")
@@ -1834,7 +1837,7 @@ class RealEnvelopeRegressionTests(unittest.TestCase):
              "url": "bilibili://video/117496631921636",
              "author_name": "P1nkDog", "duration": 734}]}
         runner = FakeRunner(business=_proc(payload))
-        result = bili_tools.fav_contents("1", 1, 1, runner=runner)
+        result = bili_tools.fav_contents("1", 1, 1, runner=runner, path="bit")
         self.assertEqual(result["items"][0]["url"],
                          "https://www.bilibili.com/video/BV1XdHT6eEg6")
         self.assertEqual(result["items"][0]["author"], "P1nkDog")
@@ -1858,7 +1861,7 @@ class OwnVideosTopLevelEnvelopeTests(unittest.TestCase):
             "page": {"count": 6, "pn": 1, "ps": 2},
         }
         runner = FakeRunner(business=_proc(payload))
-        result = bili_tools.own_videos(page_size=2, runner=runner)
+        result = bili_tools.own_videos(page_size=2, runner=runner, path="bit")
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual(result["total"], 6)
         self.assertTrue(result["has_more"])

@@ -536,8 +536,11 @@ class QaStreamTest(_DbTest):
             yield {"type": "error", "code": "cancelled", "message": "用户取消",
                    "partial": "", "usage": {}, "_error": exc}
 
-        with mock.patch.object(llm_summary.llm_stream, "iter_chat",
-                               side_effect=cancelled):
+        config = ("http://127.0.0.1:9", "test-key", "test-model", "openai")
+        with mock.patch.object(llm_summary, "_resolve_config",
+                               return_value=config), \
+                mock.patch.object(llm_summary.llm_stream, "iter_chat",
+                                  side_effect=cancelled):
             emitted = list(llm_summary.ask_video_stream(self.vid, "问题"))
         self.assertTrue(emitted[-1]["cancelled"])
         self.assertEqual(db.list_qa_messages(self.vid), [])

@@ -551,8 +551,15 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     split_enabled = bool(conf.get("split_long_segments", True))
     max_chars = conf.get("max_segment_chars", 80)
     max_duration = conf.get("max_segment_duration", 15.0)
+    # GPU→CPU 重试会从头重新转写整段音频：已经回调落库的前缀绝不能再次
+    # 推送，否则 segments 表按 (video_id, idx) 留下重复字幕。重试时跳过
+    # 已推送的前缀、idx 顺延；返回值仍携带完整时间轴供分离/总结使用。
+    emitted = []
+
     def _consume(seg_iter):
-        segments = []
+        segments = list(emitted)
+        skip = len(emitted)
+        seen = 0
         # 关键：保持生成器懒消费，每产出一段立刻回调，而不是等全部完成
         iterator = iter(seg_iter)
         while True:
@@ -568,9 +575,13 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             parts = (refine_segments([seg], max_chars, max_duration)
                      if split_enabled else [seg])
             for part in parts:
+                if seen < skip:
+                    seen += 1
+                    continue
                 segments.append(part)
                 if on_segment:
                     _emit_segment(on_segment, part, len(segments) - 1, "local")
+                emitted.append(part)
         return segments
 
     try:

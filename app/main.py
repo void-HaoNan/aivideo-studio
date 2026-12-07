@@ -981,7 +981,7 @@ def douyin_official_works(source: str = "own", count: str = "10",
 def douyin_official_login_begin():
     """扫码登录第一步：已登录返回 logged_in，待扫码返回二维码 data URL。"""
     try:
-        result = douyin_official.login_begin()
+        result = douyin_official.login_begin(data_dir=_data_dir())
         if result.get("state") == "logged_in":
             _douyin_works_cache_clear()
             cli_runtime.invalidate("douyin")
@@ -1003,7 +1003,7 @@ def douyin_official_login_complete():
     """扫码登录状态查询；加锁保证同一时刻只查一次。"""
     try:
         with _douyin_login_lock:
-            result = douyin_official.login_complete()
+            result = douyin_official.login_complete(data_dir=_data_dir())
         if result.get("state") == "logged_in":
             _douyin_works_cache_clear()
             cli_runtime.invalidate("douyin")
@@ -3646,11 +3646,12 @@ class ExtensionPairReq(BaseModel):
 def generate_extension_token():
     """生成一次性配对码，并在本响应里只返回这一次。
 
-    新码同时作废旧配对（清 Origin）；配对成功后由服务端独立签发 Bearer，
-    配对码只消费一次，不能继续充当长期凭据。
+    新码同时作废旧配对（清 Origin 与旧 Bearer）。配对码本身不是凭据：
+    它只能在配对入口消费一次，由服务端独立签发 Bearer；生成到配对之间
+    不存在任何可用的长期令牌。
     """
     token = secrets.token_urlsafe(32)
-    db.save_settings({"extension_pair_code": token, "extension_token": token,
+    db.save_settings({"extension_pair_code": token, "extension_token": "",
                       "extension_origin": ""})
     return {"token": token}
 

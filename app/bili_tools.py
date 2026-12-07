@@ -882,12 +882,13 @@ def status(runner=None, path=None, data_dir=None):
 
 # ------------------------------------------------------------------ 扫码登录会话
 # bit 明确拒绝 ``--method qr --json``（“JSON/自动确认模式下不支持二维码扫码
-# 登录”），交互菜单又必须挂在 TTY 上，stdin 回车方案不可行。定案：启动一个
-# 可见终端窗口跑 ``bit auth login --method qr``（与抖音抓取用可见 Edge 同一
-# 产品哲学），后端只轮询 ``bit auth status --json`` 的 is_login 判定登录；
-# ``%APPDATA%\bit\qrcode.png`` 出现时也读成 data URL 供模态框展示。
-# 可见窗口由 ``start`` 拉起，与外层进程无父子关系；会话以截止时间、
-# ``auth status`` 与关闭窗口的 stopper 管理，登出/过期/成功都会清理。
+# 登录”）。定案：后台隐藏启动 ``bit auth login --method qr``（不弹终端窗口），
+# 后端只轮询 ``bit auth status --json`` 的 is_login 判定登录；
+# ``%APPDATA%\bit\qrcode.png`` 出现时读成 data URL，由界面模态框展示二维码。
+# 登录子进程的输出直接丢弃（DEVNULL）：后端不消费它，挂 PIPE 又不读会在
+# 管道缓冲区写满后把 bit 阻塞住，扫码登录永远等不到结果。
+# 会话以截止时间、``auth status`` 与结束子进程的 stopper 管理，
+# 登出/过期/成功都会清理。
 _STATE_LOCK = threading.RLock()
 _COMPLETE_LOCK = threading.Lock()
 _LOGIN_SESSION = None
@@ -908,8 +909,12 @@ class _LoginSession(object):
 
 
 def default_spawner(argv):
-    """后台隐藏启动 bit 登录：不弹终端窗口，二维码由本软件界面展示。"""
-    kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    """后台隐藏启动 bit 登录：不弹终端窗口，二维码由本软件界面展示。
+
+    stdout/stderr 用 DEVNULL 而不是 PIPE：后端不消费登录输出，挂 PIPE
+    又不读会在缓冲区写满后阻塞 bit，让扫码登录挂死。
+    """
+    kwargs = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                   stdin=subprocess.DEVNULL)
     if sys.platform == "win32":
         kwargs["creationflags"] = CREATE_NO_WINDOW
@@ -1035,20 +1040,23 @@ def _auth_status(runner, exe):
 
 
 def _pending_payload(session):
-    """待扫码快照；PNG 可读时附 data URL，读不到就交给可见终端展示。"""
+    """待扫码快照；PNG 可读时附 data URL，由界面模态框展示二维码。"""
     payload = {
         "state": "pending",
         "qr_data_url": None,
         "qr_image_path": session.qr_path,
         "expires_at": _iso_utc(session.deadline),
         "retry_after_seconds": LOGIN_RETRY_SECONDS,
-        "detail": "等待扫码确认（二维码在打开的终端窗口，或见预览）",
+        "detail": "等待扫码确认（二维码见弹窗预览）",
     }
     if _qr_changed(session.qr_path, session.qr_stamp):
         try:
             payload["qr_data_url"] = _qr_data_url(session.qr_path)
         except CliCallError:
             payload["qr_data_url"] = None
+    if payload["qr_data_url"] is None:
+        payload["detail"] = ("等待扫码确认（二维码预览尚未生成，请稍候；"
+                             "长时间未出现请重新获取二维码）")
     return payload
 
 
@@ -1056,9 +1064,9 @@ def login_begin(runner=None, path=None, qr_file=None, spawner=None,
                 now=None, qr_wait_seconds=None, stopper=None):
     """启动 bit 扫码登录，返回 ``logged_in`` 或 ``pending``。
 
-    可见终端跑 ``bit auth login --method qr``；``start`` 拉起的窗口与后端
-    进程无父子关系，所以这里只登记会话（截止时间 + 二维码路径 + 清理器），
-    不再等待/依赖子进程存活。
+    后台隐藏跑 ``bit auth login --method qr``，不弹终端窗口；二维码由
+    ``%APPDATA%\\bit\\qrcode.png`` 读成 data URL 供界面模态框展示。会话登记
+    子进程句柄、截止时间与清理器，登录状态以 ``auth status`` 轮询为准。
     """
     global _LOGIN_SESSION
     _ensure_compatible(path, runner)
@@ -1098,8 +1106,8 @@ def login_begin(runner=None, path=None, qr_file=None, spawner=None,
                                 qr_file, baseline, stopper)
         _LOGIN_SESSION = session
 
-    # 窗口先出现、二维码 PNG 可能稍后才写；等一小段（默认 3 秒），出现就
-    # 读成 data URL，没出现也按 pending 返回，由可见终端继续展示。
+    # 子进程先启动、二维码 PNG 可能稍后才写；等一小段（默认 3 秒），出现就
+    # 读成 data URL，没出现也按 pending 返回，由界面提示稍候或重新获取。
     end = time.monotonic() + wait_seconds
     while time.monotonic() < end:
         if _qr_changed(qr_file, baseline):
@@ -1115,7 +1123,7 @@ def login_complete(runner=None, path=None, qr_file=None, now=None):
     """查询一次扫码结果，返回 logged_in/pending/expired/error 四态之一。
 
     串行锁保证同一时刻只有一个查询；状态以 ``bit auth status --json`` 的
-    ``is_login`` 为准，会话超时则清理可见终端并返回 expired。
+    ``is_login`` 为准，会话超时则清理登录子进程并返回 expired。
     """
     _ensure_compatible(path, runner)
     exe = cli_path() if path is None else path
@@ -1155,7 +1163,7 @@ def login_complete(runner=None, path=None, qr_file=None, now=None):
 
 
 def logout(runner=None, path=None):
-    """退出 B站登录态；先关闭可见登录窗口，再调 bit auth logout。
+    """退出 B站登录态；先清理后台登录子进程，再调 bit auth logout。
 
     结构假设：``bit auth logout`` 需要 ``-y`` 免交互；bit 未安装时无法读取
     帮助确认，安装后需校准。已退出（AUTH_REQUIRED）按幂等成功处理。

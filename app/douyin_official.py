@@ -507,14 +507,18 @@ def _qr_data_url(raw_path):
         mime, base64.b64encode(content).decode("ascii"))
 
 
-def login_begin(runner=None, path=None):
-    """启动扫码登录；已登录直接返回，待扫码时返回二维码 data URL 与轮询参数。"""
+def login_begin(runner=None, path=None, data_dir=None):
+    """启动扫码登录；已登录直接返回，待扫码时返回二维码 data URL 与轮询参数。
+
+    ``data_dir`` 用于登录成功时一并作废持久化状态快照，否则下次冷启动
+    仍会读回旧的未登录快照。
+    """
     _ensure_compatible(path, runner)
     envelope = run_cli(["auth", "login", "--begin"], runner=runner, path=path)
     data = _payload_data(envelope)
     status = _status_text(data)
     if status in LOGGED_IN_STATUSES:
-        reset_status_cache()
+        reset_status_cache(data_dir)
         return {"state": "logged_in"}
     if status in PENDING_STATUSES:
         raw_path = data.get("qr_image_path") or data.get("qr_path") or ""
@@ -535,8 +539,12 @@ def login_begin(runner=None, path=None):
         "：%s" % detail if detail else ""))
 
 
-def login_complete(runner=None, path=None):
-    """串行查询一次扫码结果，返回 logged_in/pending/expired/error 四态之一。"""
+def login_complete(runner=None, path=None, data_dir=None):
+    """串行查询一次扫码结果，返回 logged_in/pending/expired/error 四态之一。
+
+    ``data_dir`` 用于登录成功时一并作废持久化状态快照，否则下次冷启动
+    仍会读回旧的未登录快照。
+    """
     _ensure_compatible(path, runner)
     try:
         envelope = run_cli(["auth", "login", "--complete"],
@@ -548,7 +556,7 @@ def login_complete(runner=None, path=None):
     detail = _error_message(envelope) or _safe_text(
         data.get("message") or data.get("err_msg"))
     if status in LOGGED_IN_STATUSES:
-        reset_status_cache()
+        reset_status_cache(data_dir)
         return {"state": "logged_in", "detail": detail or "登录成功"}
     if status in PENDING_STATUSES:
         return {

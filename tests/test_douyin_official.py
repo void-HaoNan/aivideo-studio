@@ -1185,6 +1185,64 @@ class LoginCompleteTests(unittest.TestCase):
             douyin_official.login_complete(path="")
 
 
+class LoginSnapshotInvalidationTests(unittest.TestCase):
+    """登录成功必须作废持久化状态快照，否则冷启动仍读回旧的未登录结果。"""
+
+    def setUp(self):
+        douyin_official.reset_status_cache()
+        douyin_official.reset_probe_cache()
+        self.addCleanup(douyin_official.reset_status_cache)
+        self.addCleanup(douyin_official.reset_probe_cache)
+        self.temp = tempfile.TemporaryDirectory(prefix="douyin-login-snapshot-")
+        self.addCleanup(self.temp.cleanup)
+
+    def _snapshot_path(self):
+        return os.path.join(self.temp.name, "cache",
+                            "douyin-official-status.json")
+
+    def _write_stale_snapshot(self):
+        path = self._snapshot_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump({"installed": True, "checking": False,
+                       "logged_in": False, "cli_version": "1.0.12",
+                       "account_id": None, "display_account": None,
+                       "nickname": None, "compatible": True,
+                       "update_available": False,
+                       "hint": douyin_official.LOGIN_HINT}, file)
+
+    def test_login_complete_success_removes_stale_snapshot(self):
+        self._write_stale_snapshot()
+        runner, _ = _login_runner(_login_proc("success", logged_in=True))
+        result = douyin_official.login_complete(
+            runner=runner, path="cli", data_dir=self.temp.name)
+        self.assertEqual(result["state"], "logged_in")
+        self.assertFalse(os.path.exists(self._snapshot_path()),
+                         "登录成功后持久化的未登录快照必须被删除")
+
+    def test_login_begin_already_logged_in_removes_stale_snapshot(self):
+        self._write_stale_snapshot()
+        runner, _ = _login_runner(_login_proc("success", logged_in=True))
+        result = douyin_official.login_begin(
+            runner=runner, path="cli", data_dir=self.temp.name)
+        self.assertEqual(result, {"state": "logged_in"})
+        self.assertFalse(os.path.exists(self._snapshot_path()))
+
+    def test_status_after_login_is_fresh_not_stale_snapshot(self):
+        self._write_stale_snapshot()
+        runner, _ = _login_runner(_login_proc("success", logged_in=True))
+        douyin_official.login_complete(
+            runner=runner, path="cli-login-fresh", data_dir=self.temp.name)
+        fresh_runner = FakeRunner(auth=_proc(_envelope(AUTH_OK_PAYLOAD)))
+        with mock.patch.object(douyin_official, "default_runner", fresh_runner):
+            data = douyin_official.status(path="cli-login-fresh",
+                                          data_dir=self.temp.name)
+        self.assertTrue(data["logged_in"])
+        self.assertFalse(data["from_cache"],
+                         "登录后不得再把旧的未登录快照当作有效状态返回")
+        self.assertNotIn("stale", data)
+
+
 # ------------------------------------------------------------------ HTTP 端点
 def _scope(method="GET", path="/api/x", headers=None, query_string=b""):
     return {
@@ -1565,7 +1623,7 @@ class OfficialLoginEndpointTests(_ApiBase):
                 "/api/douyin/official/login/begin")
         self.assertEqual(status, 200)
         self.assertEqual(payload, expected)
-        called.assert_called_once_with()
+        called.assert_called_once_with(data_dir=main._data_dir())
 
     def test_begin_returns_logged_in(self):
         with mock.patch.object(douyin_official, "login_begin",
@@ -1629,7 +1687,7 @@ class OfficialLoginEndpointTests(_ApiBase):
         state = {"active": 0, "max_active": 0, "calls": 0}
         guard = threading.Lock()
 
-        def slow_complete():
+        def slow_complete(data_dir=None):
             with guard:
                 state["active"] += 1
                 state["calls"] += 1

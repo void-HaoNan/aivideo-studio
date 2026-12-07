@@ -452,6 +452,15 @@ class ExtensionPairingTest(_SecurityDbTest):
         self.assertEqual(caught.exception.status_code, 403)
         self.assertEqual(db.get_setting("extension_origin"), self.origin)
 
+    def test_pair_code_is_never_a_bearer_before_pairing(self):
+        code = main.generate_extension_token()["token"]
+        self.assertEqual(db.get_setting("extension_token"), "",
+                         "配对码不得同时存成 Bearer 令牌")
+        self.assertFalse(self._paired(self.origin, code))
+        self.assertFalse(main._paired_bearer(
+            Headers({"authorization": f"Bearer {code}"})),
+            "未配对的配对码不能读取任何受保护接口")
+
     def test_regenerating_before_use_invalidates_unused_code(self):
         first = main.generate_extension_token()["token"]
         second = main.generate_extension_token()["token"]
