@@ -696,31 +696,8 @@ video{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;display
 /* step34 P3：视频未就绪时的占位层，避免黑屏+404 误导用户；最小高度保证播放器始终可见 */
 .player-wrap{position:relative;flex:1;min-height:clamp(180px,26dvh,340px);background:transparent;display:grid;isolation:isolate;overflow:hidden}
 .player-wrap.carousel-active{min-height:clamp(220px,34dvh,400px)}
-/* 播放器留白（黑边/白边）：与其它 UI 同一套玻璃逻辑——半透明底 + 模糊光斑 + 顶部高光 + 内描边。
-   ::before 是被 blur 的流动光色（仅 transform 动画，不触发外层面板重新模糊），::after 是静态的磨砂高光层；
-   <video> 为透明底且 object-fit:contain，留白处自然透出这两层。 */
-.player-wrap::before{
-  content:"";position:absolute;inset:-35%;z-index:-1;pointer-events:none;
-  background:
-    radial-gradient(42% 46% at 24% 30%, var(--flow-a), transparent 70%),
-    radial-gradient(40% 44% at 78% 72%, var(--flow-c), transparent 70%),
-    radial-gradient(50% 50% at 58% 12%, var(--flow-b), transparent 72%);
-  filter:blur(var(--blur-panel)) saturate(var(--sat));
-  opacity:.75;animation:letterbox-drift 32s ease-in-out infinite alternate;
-}
-.player-wrap::after{
-  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:var(--radius-lg) var(--radius-lg) 0 0;
-  background:linear-gradient(165deg, var(--glass-hi-soft), transparent 46%),
-             radial-gradient(120% 70% at 50% 104%, var(--glass-hi-soft), transparent 60%);
-  box-shadow:inset 0 1px 0 var(--glass-hi),inset 0 0 0 1px var(--glass-line-2);
-}
-@keyframes letterbox-drift{
-  from{transform:translate3d(-5%,-4%,0) scale(1.08) rotate(-3deg)}
-  to{transform:translate3d(5%,4%,0) scale(1.16) rotate(4deg)}
-}
-@media (prefers-reduced-motion:reduce){
-  .player-wrap::before{animation:none}
-}
+/* 播放器留白（黑边/白边）：不再使用独立底色/流动光斑/磨砂层。<video> 透明底 +
+   object-fit:contain，留白直接透出中心列玻璃底板后的全局渐变背景，与整面板观感一致。 */
 .player-ph{position:absolute;inset:0;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:var(--s3);background:var(--glass-card-2);color:var(--text-2);
   box-shadow:inset 0 1px 0 var(--glass-hi),inset 0 0 0 1px var(--glass-line-2);

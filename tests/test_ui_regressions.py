@@ -344,6 +344,9 @@ class PlatformAndSettingsContractTest(unittest.TestCase):
         # 播放器留白不再使用独立中性底色，改用全局渐变背景，与整面板观感一致。
         self.assertRegex(CSS, r"\.player-wrap\{[^}]*background:transparent")
         self.assertIn("object-fit:contain", CSS)
+        # 播放器不得再有独立的流动光斑/磨砂背景层，否则仍遮住全局背景、观感不一致。
+        self.assertNotIn(".player-wrap::before", CSS)
+        self.assertNotIn(".player-wrap::after", CSS)
 
     def test_player_volume_thumb_keeps_glossy_glow(self):
         # 音量滑块拇指的泛光（径向渐变高光）不得被抹平成纯色。
