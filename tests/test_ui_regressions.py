@@ -348,6 +348,13 @@ class PlatformAndSettingsContractTest(unittest.TestCase):
         self.assertNotIn(".player-wrap::before", CSS)
         self.assertNotIn(".player-wrap::after", CSS)
 
+    def test_global_gradient_not_hidden_by_opaque_body(self):
+        # 全局渐变在 body::before/::after（负 z-index），会画在 body 自身背景之下；
+        # body 若带不透明底色就会盖住渐变，面板 backdrop-filter 只能模糊到纯色。
+        # 底色只放在 html 作 canvas，body 透明，全局壁纸才能透出来。
+        self.assertNotRegex(CSS, r"html,body\{[^}]*background:var\(--bg\)")
+        self.assertRegex(CSS, r"html\{[^}]*background:var\(--bg\)")
+
     def test_player_volume_thumb_keeps_glossy_glow(self):
         # 音量滑块拇指的泛光（径向渐变高光）不得被抹平成纯色。
         self.assertRegex(CSS, r"\.vol-range::-webkit-slider-thumb\{[^}]*radial-gradient")
@@ -1720,8 +1727,9 @@ class CenterColumnDockingAndDescriptionLayoutTest(unittest.TestCase):
 
 class RootBackgroundContractTest(unittest.TestCase):
     def test_root_background_uses_theme_token(self):
-        self.assertRegex(CSS, r"html,body\{[^}]*background:var\(--bg\)")
-        self.assertNotRegex(CSS, r"html,body\{[^}]*background:#000")
+        # 底色放在 html（canvas）并跟随主题令牌；body 透明以透出全局渐变。
+        self.assertRegex(CSS, r"html\{[^}]*background:var\(--bg\)")
+        self.assertNotRegex(CSS, r"html\{[^}]*background:#000")
 
     def test_light_theme_declares_light_color_scheme(self):
         self.assertRegex(CSS, r'\[data-theme="light"\]\{[^}]*color-scheme:light')

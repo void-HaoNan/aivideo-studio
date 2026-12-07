@@ -77,7 +77,10 @@
 /* ============ 2. 基础 + 真毛玻璃背景 ============ */
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{height:100%;background:var(--bg)}
+html,body{height:100%}
+/* 底色只放 html 作 canvas；body 必须透明——全局渐变在 body::before/::after（负 z-index），
+   会画在 body 自身背景之下，body 带不透明底色就会盖住壁纸，面板只能模糊到纯色。 */
+html{background:var(--bg)}
 body{margin:0;font:var(--fs-body)/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
      color:var(--text);overflow:hidden;display:flex;flex-direction:column}
 /* 流动光色：--flow-a/b/c 的回退值定义在 :root；支持 color-mix 时以强调色为基色派生邻近色相（冷 / 暖） */
