@@ -33,7 +33,7 @@ class ExtensionContractTest(unittest.TestCase):
         with open(os.path.join(EXT, "manifest.json"), encoding="utf-8") as file:
             manifest = json.load(file)
         self.assertEqual(manifest["manifest_version"], 3)
-        self.assertEqual(manifest["version"], "2.0.4")
+        self.assertEqual(manifest["version"], "2.0.5")
         self.assertEqual(manifest["minimum_chrome_version"], "116")
         self.assertIn("service_worker", manifest["background"])
         self.assertEqual(manifest["action"]["default_popup"], "popup.html")
