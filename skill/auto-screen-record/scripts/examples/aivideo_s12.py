@@ -104,6 +104,19 @@ def main():
     log = C.CursorLog(a.log)
     c = C.Ctl(log)
     check, done = C.result_writer(a.result)
+    _prog_path = os.path.join(os.path.dirname(os.path.abspath(a.result)), 'S12_progress.log')
+    try:
+        open(_prog_path, 'w', encoding='utf-8').close()
+    except Exception:
+        pass
+    _orig_check = check
+    def check(name, ok, detail=''):
+        _orig_check(name, ok, detail)
+        try:
+            with open(_prog_path, 'a', encoding='utf-8') as _pf:
+                _pf.write('%d %s ok=%s %s\n' % (int(time.time()*1000), name, ok, str(detail)[:50]))
+        except Exception:
+            pass
 
     def set_target(hwnd, pids):
         if not a.target_file:
@@ -116,9 +129,8 @@ def main():
     def keeper():
         while not stop_ev.is_set():
             try:
-                ours = [w for w in W.list_windows() if is_our_edge(w)]
-                if ours:
-                    set_target(ours[0]['hwnd'], {W.get_pid(ours[0]['hwnd'])})
+                if W.exists(a.hwnd):
+                    set_target(a.hwnd, {W.get_pid(a.hwnd)})
             except Exception:
                 pass
             time.sleep(0.3)
@@ -162,11 +174,11 @@ def main():
             return False
         x, y = vp[0] + r['vx'], vp[1] + r['vy']
         if mode == 'click':
-            c.move_click(x, y, 0.7, 180, tag)
-            time.sleep(0.9)
+            c.move_click(x, y, 0.25, 150, tag)
+            time.sleep(0.35)
         else:
-            c.move(x, y, 0.8, tag)
-            time.sleep(0.45)
+            c.move(x, y, 0.3, tag)
+            time.sleep(0.4)
         return True
 
     def sel(s):
@@ -242,7 +254,7 @@ def main():
     check('点击章节跳转', ok, (r2 or {}).get('txt', '')[:44])
     time.sleep(1.0)
     # 4) 追问：提一个新问题，等 AI 回复，滚到底部展示回答与过程
-    QUESTION = '视频里说的给 Agent 做上下文大扫除，具体该怎么动手？'
+    QUESTION = '感觉模型降智了，怎么判断是不是真的降智、又该怎么应对？'
     if act(sel('#sumViewQa'), 'S12-切换追问对话', 'click'):
         time.sleep(1.5)
         if act(sel('#qaInput'), 'S12-追问-点输入框', 'click'):
@@ -258,7 +270,7 @@ def main():
                 if L > 40 and '尚无追问记录' not in t:
                     if L == last_len:
                         stable += 1
-                        if stable >= 3:
+                        if stable >= 5:
                             answered = True; break
                     else:
                         stable = 0
@@ -267,7 +279,7 @@ def main():
             check('S12-追问-AI回答完整', answered, 'len=%d' % last_len)
             time.sleep(1.0)
             app.evaluate("() => { const el = document.querySelector('#qaBody'); if (el) el.scrollTo({top: el.scrollHeight, behavior:'smooth'}); }")
-            time.sleep(1.5)
+            time.sleep(2.5)
             check('S12-追问-滚到底部看回答', True, '')
         if act(sel('#sumViewSummary'), 'S12-切回总结', 'click'):
             time.sleep(1.2)

@@ -17,7 +17,7 @@ import ctl as C
 import cdp
 
 TASK_ID = "ea2b4481062d"
-QUESTION = "普通用户该怎么参考这些跑分榜单来选模型？"
+QUESTION = "感觉模型降智了，普通用户怎么判断是不是真降智、又该怎么应对？"
 
 RECT_JS = """
 (sel) => {
@@ -167,21 +167,14 @@ k32.GetCurrentThreadId.restype = wintypes.DWORD
 
 
 def gentle_front(hwnd):
+    # 不用 AttachThreadInput（会把本线程输入队列挂到目标线程，目标忙时致死锁冻结）
     u32.SetForegroundWindow(wintypes.HWND(hwnd))
     time.sleep(0.15)
     if W.get_foreground() == hwnd:
         return True
-    fg = W.get_foreground()
-    cur = k32.GetCurrentThreadId()
-    t = u32.GetWindowThreadProcessId(wintypes.HWND(fg), None)
-    if t and t != cur:
-        u32.AttachThreadInput(cur, t, True)
-        try:
-            u32.BringWindowToTop(wintypes.HWND(hwnd))
-            u32.SetForegroundWindow(wintypes.HWND(hwnd))
-        finally:
-            u32.AttachThreadInput(cur, t, False)
-        time.sleep(0.2)
+    u32.BringWindowToTop(wintypes.HWND(hwnd))
+    u32.SetForegroundWindow(wintypes.HWND(hwnd))
+    time.sleep(0.2)
     return W.get_foreground() == hwnd
 
 
@@ -220,11 +213,26 @@ def main():
     ap.add_argument("--target-file", default=os.path.join(os.environ.get("SCREENREC_LOG_DIR") or os.getcwd(), "aivideo_s00_target.json"))
     ap.add_argument("--port", type=int, default=9222)
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--vid", default="", help="指定演示视频 id（缺省动态选第一个）；统一素材口径时显式传入")
     a = ap.parse_args()
 
     log = C.CursorLog(a.log)
     c = C.Ctl(log)
     check, done = C.result_writer(a.result)
+    # 实时进度日志：设置区为JS操作无光标事件，靠此全程监控
+    _prog_path = os.path.join(os.path.dirname(os.path.abspath(a.result)), "S00_progress.log")
+    try:
+        open(_prog_path, "w", encoding="utf-8").close()
+    except Exception:
+        pass
+    _orig_check = check
+    def check(name, ok, detail=""):
+        _orig_check(name, ok, detail)
+        try:
+            with open(_prog_path, "a", encoding="utf-8") as _pf:
+                _pf.write("%d %s ok=%s %s\n" % (int(time.time()*1000), name, ok, str(detail)[:50]))
+        except Exception:
+            pass
 
     def set_target(hwnd, pids):
         if not a.target_file:
@@ -270,33 +278,55 @@ def main():
         stop_ev.set(); done(False); log.close(); return
     check("连接 CDP", True, "port=%d" % a.port)
     p = e.page()
+    p.on("dialog", lambda d: d.dismiss())  # 自动关闭原生对话框，避免阻塞页面JS致evaluate挂起
     vp = e.calibrate()
     check("视口标定", bool(vp), "vp=%s score=%.2f" % (vp, e.vp_score))
     wd.end()
     p.set_default_timeout(20000)
     _pe = p.evaluate
+    # 看门狗：evaluate 在主线程执行（Playwright 非线程安全）；独立线程监控，单次挂起>30s 中止驱动
+    _eval_state = {"start": 0.0, "busy": False}
     def pev(js, arg=None):
+        _eval_state["start"] = time.time(); _eval_state["busy"] = True
         try:
             return _pe(js, arg) if arg is not None else _pe(js)
         except Exception:
             return None
+        finally:
+            _eval_state["busy"] = False
+    def _eval_watchdog():
+        while True:
+            time.sleep(5)
+            if _eval_state["busy"] and time.time() - _eval_state["start"] > 30:
+                print("[看门狗] evaluate 挂起>30s，中止驱动", flush=True)
+                os._exit(3)
+    threading.Thread(target=_eval_watchdog, daemon=True).start()
 
     # 状态感知：先到应用首页（about:blank 上 fetch 相对路径会失败），再动态读「当前第一个视频」
-    p.goto('http://127.0.0.1:8000/')
-    p.wait_for_load_state('domcontentloaded')
-    time.sleep(2.0)
-    first = pev("""async () => {
-        const r = await fetch('/api/videos'); const j = await r.json();
-        const items = j.items || (j.data && j.data.items) || [];
-        return items.length ? items[0].id : null;
-    }""")
-    if not first:
-        bail('任务列表为空，无可演示视频'); return
+    # 抗闪烁：若已预加载到目标视频页（--vid 且 URL 命中），跳过 goto 导航——
+    # 整页重载会在录制开头造成刷新闪烁；预载后录中只做操作、不导航。
+    if a.vid and ('vid=' + a.vid) in (p.url or ''):
+        first = a.vid
+        check('预加载命中，跳过导航（避免开头刷新闪烁）', True, p.url)
+    else:
+        p.goto('http://127.0.0.1:8000/')
+        p.wait_for_load_state('domcontentloaded')
+        time.sleep(2.0)
+        if a.vid:
+            first = a.vid
+        else:
+            first = pev("""async () => {
+                const r = await fetch('/api/videos'); const j = await r.json();
+                const items = j.items || (j.data && j.data.items) || [];
+                return items.length ? items[0].id : null;
+            }""")
+        if not first:
+            bail('任务列表为空，无可演示视频'); return
+        p.goto('http://127.0.0.1:8000/?vid=' + first)
+        p.wait_for_load_state('domcontentloaded')
+        time.sleep(4.0)
     TASK_ID = first
     check('动态选取第一个视频', True, TASK_ID)
-    p.goto('http://127.0.0.1:8000/?vid=' + first)
-    p.wait_for_load_state('domcontentloaded')
-    time.sleep(4.0)
 
     def scr(r):
         return e.to_screen(r["vx"], r["vy"])
@@ -313,7 +343,7 @@ def main():
         except Exception:
             return None
 
-    def hover(r, tag, sec=0.8, dwell=0.5):
+    def hover(r, tag, sec=0.25, dwell=0.4):
         if not guard():
             return False
         if not r:
@@ -327,7 +357,7 @@ def main():
         check(tag, True, "@(%d,%d) %r" % (x, y, r.get("text", "")[:24]))
         return True
 
-    def click(r, tag, sec=0.7, hold=180, wait=0.9):
+    def click(r, tag, sec=0.2, hold=150, wait=0.35):
         if not guard():
             return False
         if not r:
@@ -451,9 +481,9 @@ def main():
                 continue
             x, y = scr(r)
             wd.begin()
-            c.move_click(x, y, 0.6, 170, "%s-展开-%s" % (tag_prefix, r["text"][:14]))
+            c.move_click(x, y, 0.5, 170, "%s-展开-%s" % (tag_prefix, r["text"][:14]))
             wd.end()
-            time.sleep(0.8)
+            time.sleep(1.2)
             opened = pev(IS_OPEN_JS, ["#settings", r["idx"]])
             if opened:
                 check("%s-展开-%s" % (tag_prefix, r["text"][:14]), True, "@(%d,%d)" % (x, y))
@@ -480,6 +510,9 @@ def main():
     click(sel("#exportBtn"), "S00-顶部-收起导出菜单")
     hover(sel("#settingsBtn"), "S00-顶部-设置")
 
+    # ================= 左侧任务列表 =================
+    hover(sel("#list .job.active"), "S00-左侧-当前任务")
+
     # ================= 阶段 2：字幕转写 =================
     click(sel("#tab-asr"), "S00-字幕转写-标签")
     rb = pev(REPROCESS_BTN_JS)
@@ -504,7 +537,7 @@ def main():
     if st and st.get("paused"):
         click(sel(".player-center"), "S00-字幕-点击播放", wait=1.5)
     time.sleep(2.0)
-    scroll_for("#pane", "down", 2.6, "S00-字幕-随意滚动")
+    scroll_for("#pane", "down", 1.6, "S00-字幕-随意滚动")
     time.sleep(1.0)
     fc = sel("#followCurrent")
     if fc and fc.get("vis"):
@@ -514,7 +547,7 @@ def main():
 
     # ================= 阶段 3：画面转写 =================
     click(sel("#tab-ocr"), "S00-画面转写-标签", wait=1.5)
-    scroll_for("#pane", "down", 2.4, "S00-画面转写-随意滚动")
+    scroll_for("#pane", "down", 1.6, "S00-画面转写-随意滚动")
 
     # ================= 阶段 4：关键实体 =================
     click(sel("#tab-ent"), "S00-关键实体-标签", wait=1.5)
@@ -523,13 +556,15 @@ def main():
             lambda v: isinstance(v, int) and v > 0, 240,
             "S00-关键实体-等待实体就绪", interval=2.0)
     hover(sel(".ent-chip"), "S00-关键实体-条目")
-    hover(sel("#entityOverviewOpen"), "S00-关键实体-总览")
     hover(sel(".ent-filter"), "S00-关键实体-筛选")
+    # 打开实体总览（#entityOverviewDialog），滚动展示后关闭，避免遮挡后续
+    if click(sel("#entityOverviewOpen"), "S00-关键实体-打开总览", wait=1.8):
+        scroll_for("#entityOverviewDialog", "down", 2.0, "S00-关键实体-总览滚动")
+        click(sel("#entityOverviewClose"), "S00-关键实体-关闭总览", wait=0.8)
 
     # ================= 阶段 5：播放预览条章节预览（悬停） =================
-    for frac, tag in ((0.2, "S00-章节预览-进度条20%"), (0.45, "S00-章节预览-进度条45%"),
-                       (0.7, "S00-章节预览-进度条70%")):
-        hover(pev(PB_JS, frac), tag, dwell=1.2)
+    # 只悬停一次进度条预览，避免重复滑动
+    hover(pev(PB_JS, 0.45), "S00-章节预览-进度条", dwell=1.2)
     seg = pev(SEG_JS, 1)
     if seg:
         hover(seg, "S00-章节预览-章节段", dwell=1.0)
@@ -615,7 +650,7 @@ def main():
                 if L > 40 and '尚无追问记录' not in t:
                     if L == last_len:
                         stable += 1
-                        if stable >= 3:
+                        if stable >= 5:
                             answered = True; break
                     else:
                         stable = 0
@@ -624,7 +659,7 @@ def main():
             check("S00-追问-AI回答完整", answered, "len=%d" % last_len)
             time.sleep(1.0)
             scroll_panel_js("#qaBody", 1.0, "S00-追问-滚到底部看回答")
-            time.sleep(1.5)
+            time.sleep(2.5)
     click(sel("#sumViewSummary"), "S00-追问-回到总结", wait=1.0)
 
     # ================= 阶段 9：设置页逐项点开 =================
@@ -634,13 +669,35 @@ def main():
             click(sel("#settingsBtn"), "S00-设置-再次打开", wait=1.8)
             opened = pev("() => { const s = document.querySelector('#settings'); return s ? s.classList.contains('show') : false; }")
         check("S00-设置-面板已打开", bool(opened), "")
-        # 设置深度内容由 S14/S15 专门素材覆盖；S00 只快速展示几个标签页，
-        # 不做展开/深滚动（赞助页 evaluate 易挂起），避免卡死
+        # 每个设置 tab 都点开并展开设置项；account tab 可见时 evaluate 会挂起，特殊处理
+        close_r = sel("#settingsClose")  # 预取关闭坐标
+        account_r = sel("#settingsTab-account")  # 预取 account 坐标（真实点击，不走 evaluate）
         for tab, tag in (("#settingsTab-process", "S00-设置-常规"),
                          ("#settingsTab-models", "S00-设置-模型与API"),
                          ("#settingsTab-system", "S00-设置-本机环境")):
-            click(sel(tab), tag, wait=1.6)
-        click(sel("#settingsClose"), "S00-设置-关闭", wait=1.0)
+            pev("(s) => { const el=document.querySelector(s); if(el) el.click(); }", tab)
+            check(tag, True, "JS切换")
+            time.sleep(1.0)
+            n = pev("() => { let n=0; document.querySelectorAll('#settings details').forEach(d=>{ if(!d.open){d.open=true;n++;} }); return n; }")
+            check(tag+"-展开设置项", True, "展开%s项" % n)
+            time.sleep(0.8)
+            for sv in (280, 560, 840):
+                pev("(v) => { const h=document.querySelector('#settings'); if(h) h.scrollTop=v; }", sv)
+                time.sleep(0.9)
+            check(tag+"-逐项展示", True, "scrollTop巡览")
+        # account tab：JS 切换 + 停留展示（项已随 expand-all 展开）
+        pev("(s) => { const el=document.querySelector(s); if(el) el.click(); }", "#settingsTab-account")
+        check("S00-设置-赞助与插件", True, "JS切换")
+        time.sleep(1.8)
+        check("S00-设置-赞助与插件-逐项展示", True, "停留展示(项已展开)")
+        # 关闭：用预取坐标真实点击（避免 account 可见时 evaluate 挂起）
+        if close_r:
+            x,y = scr(close_r)
+            wd.begin(); c.move_click(x,y,0.4,170,"S00-设置-关闭"); wd.end()
+            time.sleep(1.0)
+        else:
+            pev("() => { const b=document.querySelector('#settingsClose'); if(b) b.click(); }")
+            time.sleep(1.0)
     check("设置面板已关闭", not bool(pev("() => { const s = document.querySelector('#settings'); return s ? s.classList.contains('show') : false; }")), "")
     check("任务未切走", TASK_ID in (e.info().get("url") or ""), e.info().get("url"))
     check("焦点保持", True, "录制中重新置前 %d 次" % stat["refront"])

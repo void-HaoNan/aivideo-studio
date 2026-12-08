@@ -2,7 +2,7 @@
 """输入层：真实系统光标/键盘 + 逐帧光标日志（墙钟毫秒）。
 
 全部在进程内用 ctypes 完成，不为每个动作拉起 PowerShell（原先每次 0.4~0.7s）。
-日志格式与 annotate.py 保持一致：{"t":墙钟ms,"x":..,"y":..,"a":move|down|up|scroll,"target":".."}
+光标日志格式（逐动作）：{"t":墙钟ms,"x":..,"y":..,"a":move|down|up|scroll,"target":".."}
 """
 import ctypes, json, os, subprocess, time
 from ctypes import wintypes

@@ -193,6 +193,18 @@ def main():
     rc, err, out = None, '', ''
     p = subprocess.Popen(drv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, encoding='utf-8', errors='replace')
+    # 持续抽干驱动 stdout/stderr：否则管道缓冲区写满后驱动 print 阻塞，录制中途卡死
+    _out_buf, _err_buf = [], []
+    def _drain(stream, buf):
+        try:
+            for line in stream:
+                buf.append(line)
+        except Exception:
+            pass
+    _drain_threads = [threading.Thread(target=_drain, args=(p.stdout, _out_buf), daemon=True),
+                      threading.Thread(target=_drain, args=(p.stderr, _err_buf), daemon=True)]
+    for _t in _drain_threads:
+        _t.start()
     t_start = time.time()
     while True:
         if abort['reason']:
@@ -213,10 +225,12 @@ def main():
             break
         time.sleep(0.3)
     try:
-        o, e = p.communicate(timeout=15)
+        p.wait(timeout=15)
+        for _t in _drain_threads:
+            _t.join(timeout=2)
         if rc != -1:
-            out = (o or '')[-1500:]
-        err = (e or '')[-800:]
+            out = ''.join(_out_buf)[-1500:]
+        err = ''.join(_err_buf)[-800:]
         if rc is None:
             rc = p.returncode
     except Exception:

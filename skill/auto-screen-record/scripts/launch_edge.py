@@ -111,6 +111,8 @@ def main():
     ap.add_argument('--hwnd-file', default='')
     ap.add_argument('--load-extension', default='',
                     help='以未打包扩展方式加载的目录（可选）')
+    ap.add_argument('--disable-gpu', action='store_true',
+                    help='强制软件渲染：gdigrab 抓 GPU 加速画面会闪帧，软件渲染可稳定抓取')
     a = ap.parse_args()
     profile = a.profile
     if not profile:
@@ -129,6 +131,8 @@ def main():
             '--window-size=1920,1080', '--remote-debugging-port=%d' % a.port]
     if a.load_extension:
         args.append('--load-extension=' + os.path.abspath(a.load_extension))
+    if a.disable_gpu:
+        args.append('--disable-gpu')
     args.append(a.url)
     subprocess.Popen([exe] + args)
     time.sleep(7)
