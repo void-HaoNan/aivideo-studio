@@ -171,6 +171,32 @@ class LocalTranscribeTest(unittest.TestCase):
                          "faster-whisper 分别截断热词与前文，叠加后可超过 448 Token")
         self.assertIsNone(result["meta"]["hotwords"])
 
+    def test_local_decode_suppresses_repetition_by_default(self):
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu"}, "models")
+        self.assertGreater(holder["kwargs"]["repetition_penalty"], 1.0,
+                           "默认必须带重复惩罚，抑制识别重复")
+        self.assertGreaterEqual(holder["kwargs"]["no_repeat_ngram_size"], 2,
+                                "默认必须禁止重复 n-gram，抑制循环复读")
+
+    def test_repetition_controls_are_configurable(self):
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu",
+                             "repetition_penalty": 1.3, "no_repeat_ngram_size": 4},
+                "models")
+        self.assertEqual(holder["kwargs"]["repetition_penalty"], 1.3)
+        self.assertEqual(holder["kwargs"]["no_repeat_ngram_size"], 4)
+
     def test_non_16k_audio_falls_back_to_file_path(self):
         other = os.path.join(self.temp.name, "audio.8k.wav")
         _write_wav(other, rate=8000)
@@ -324,6 +350,28 @@ class RefineSegmentsTest(unittest.TestCase):
             [{"start": 0.0, "end": 25.0, "text": text}], max_chars=10)
         self.assertEqual("".join(item["text"] for item in refined), text)
         self.assertTrue(all(len(item["text"]) <= 10 for item in refined))
+
+    def test_decimal_and_version_numbers_not_split_across_segments(self):
+        # 真实输出里「77.0分」「Terminal Bench 4.0」「V4.1」被英文句点拆成两段。
+        text = "拿了77.0分这些模型都压住了Terminal Bench 4.0考的是全流程DeepSeek V4.1技术报告写过" * 3
+        refined = asr_backends.refine_segments(
+            [{"start": 0.0, "end": 60.0, "text": text}], max_chars=80)
+        self.assertEqual("".join(item["text"] for item in refined), text)
+        for before, after in zip(refined, refined[1:]):
+            self.assertFalse(
+                before["text"].endswith(".") and after["text"][:1].isdigit(),
+                "小数/版本号的点不得被当作句末拆开：%r | %r" % (before["text"], after["text"]))
+
+    def test_split_balances_parts_without_tiny_leftover(self):
+        # 167 字无标点：旧逻辑贪心切成 80+80+7，留下极小尾巴；均衡拆分应近似等长。
+        text = "字" * 167
+        refined = asr_backends.refine_segments(
+            [{"start": 0.0, "end": 30.0, "text": text}], max_chars=80)
+        self.assertEqual("".join(item["text"] for item in refined), text)
+        lens = [len(item["text"]) for item in refined]
+        self.assertTrue(all(length <= 80 for length in lens))
+        self.assertGreaterEqual(min(lens), 40, "不得产生极小尾巴片段")
+        self.assertLessEqual(max(lens) - min(lens), 20, "各段长度应均衡")
 
     def test_split_switch_can_be_disabled(self):
         temp = tempfile.TemporaryDirectory(prefix="video-asr-split-")

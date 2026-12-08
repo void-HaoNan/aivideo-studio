@@ -312,16 +312,53 @@ def decode_audio_pcm16_float32(audio_path):
     return data if data.size else None
 
 
-_SENTENCE_RE = re.compile(r"[^。！？；.!?;]*[。！？；.!?;]?")
+def _sentence_units(text):
+    """按句末标点切句，但保护小数/版本号：前后皆数字的点（77.0 / V4.1）不作
+    句末；英文句点仅在后面是空白或结尾时才断句。避免把数字拆到相邻两段。"""
+    units, buf = [], []
+    n = len(text)
+    for i, ch in enumerate(text):
+        buf.append(ch)
+        if ch in "。！？；!?;":
+            units.append("".join(buf))
+            buf = []
+        elif ch == ".":
+            prev = text[i - 1] if i > 0 else ""
+            nxt = text[i + 1] if i + 1 < n else ""
+            if prev.isdigit() and nxt.isdigit():
+                continue
+            if nxt == "" or nxt.isspace():
+                units.append("".join(buf))
+                buf = []
+    if buf:
+        units.append("".join(buf))
+    return [unit for unit in units if unit]
 
 
 def _hard_split_text(text, max_chars):
-    """单个句子仍超长时，优先在逗号/空格处断开，否则按字符硬切。"""
+    """单个句子仍超长时均衡切分：先按预算算出份数与均衡目标长度，再优先在
+    逗号/空格处断开，否则按目标长度硬切。避免贪心切出「满预算+极小尾巴」，
+    且硬切点不得落在小数/版本号中间。"""
+    total = len(text)
+    if total <= max_chars:
+        return [text]
+    num_parts = (total + max_chars - 1) // max_chars
+    target = (total + num_parts - 1) // num_parts
     parts, rest = [], text
-    while len(rest) > max_chars:
-        window = rest[:max_chars]
+    while len(rest) > target:
+        window = rest[:target]
         cut = max((window.rfind(ch) for ch in "，,、；;：: \t"), default=-1)
-        cut = max_chars if cut < max_chars // 2 else cut + 1
+        cut = target if cut < target // 2 else cut + 1
+        # 切点若落在小数/版本号中间，右移越过该数字，保持数字完整。
+        guard = 0
+        while cut < len(rest) and guard < 8:
+            left = rest[cut - 1] if cut > 0 else ""
+            right = rest[cut]
+            if (left == "." and right.isdigit()) or (right == "." and left.isdigit()):
+                cut += 1
+                guard += 1
+            else:
+                break
         parts.append(rest[:cut])
         rest = rest[cut:]
     if rest:
@@ -330,7 +367,14 @@ def _hard_split_text(text, max_chars):
 
 
 def _split_text_by_chars(text, max_chars):
-    units = [unit for unit in _SENTENCE_RE.findall(text) if unit]
+    units = _sentence_units(text)
+    total = sum(len(unit) for unit in units)
+    if total <= max_chars:
+        return [text]
+    # 均衡目标：按份数把总长摊平，使各段近似等长，而不是贪心填满预算后
+    # 留下极小尾巴（拆分不规则的主要来源）。句子单元仍优先整段保留。
+    num_parts = (total + max_chars - 1) // max_chars
+    target = (total + num_parts - 1) // num_parts
     parts, current = [], ""
     for unit in units:
         if len(unit) > max_chars:
@@ -338,12 +382,11 @@ def _split_text_by_chars(text, max_chars):
                 parts.append(current)
                 current = ""
             parts.extend(_hard_split_text(unit, max_chars))
-        elif len(current) + len(unit) <= max_chars:
-            current += unit
-        else:
-            if current:
-                parts.append(current)
+        elif current and len(current) + len(unit) > target:
+            parts.append(current)
             current = unit
+        else:
+            current += unit
     if current:
         parts.append(current)
     return parts or [text]
@@ -532,12 +575,28 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         # faster-whisper 分别给热词和前文最多 223 Token，但控制 Token 会让总提示
         # 超过 448，最终出现 maximum decoding length <= 0；二者只能保留一个。
         hotwords = ""
+    # 抑制识别重复：重复惩罚 + 禁止重复 n-gram。Whisper 在长/噪声音频段容易
+    # 循环复读，condition_on_previous_text=False 只防跨段传播，段内循环靠这两项。
+    try:
+        repetition_penalty = float(conf.get("repetition_penalty", 1.1))
+    except (TypeError, ValueError):
+        repetition_penalty = 1.1
+    if repetition_penalty < 1.0:
+        repetition_penalty = 1.0
+    try:
+        no_repeat_ngram_size = int(conf.get("no_repeat_ngram_size", 3))
+    except (TypeError, ValueError):
+        no_repeat_ngram_size = 3
+    if no_repeat_ngram_size < 0:
+        no_repeat_ngram_size = 0
     kwargs = dict(
         language=conf.get("language") or None,
         beam_size=conf.get("beam_size", 5),
         vad_filter=bool(conf.get("vad", True)),
         condition_on_previous_text=condition_on_previous,
         word_timestamps=bool(conf.get("word_timestamps", False)),
+        repetition_penalty=repetition_penalty,
+        no_repeat_ngram_size=no_repeat_ngram_size,
     )
     if kwargs["vad_filter"]:
         kwargs["vad_parameters"] = dict(min_silence_duration_ms=conf.get("min_silence_ms", 500))

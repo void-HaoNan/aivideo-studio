@@ -9,6 +9,8 @@
    "beam_size": 5,
    "vad": true,
    "condition_on_previous_text": false,
+   "repetition_penalty": 1.1,
+   "no_repeat_ngram_size": 3,
    "min_silence_ms": 500,
    "term_file": "terms.txt"
   },
