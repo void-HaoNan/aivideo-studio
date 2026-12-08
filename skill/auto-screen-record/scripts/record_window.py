@@ -70,6 +70,7 @@ def main():
     ap.add_argument('--arg', default='')
     ap.add_argument('--fps', default='30')
     ap.add_argument('--draw-mouse', default='1', help='gdigrab 画光标 1/0；多屏/高DPI 光标闪烁可设0（光标不入镜）或改 ddagrab')
+    ap.add_argument('--capture', default='gdigrab', choices=['gdigrab','ddagrab'], help='采集后端：ddagrab=DXGI桌面复制(低CPU/无光标闪烁,需ffmpeg6+)；gdigrab=GDI(兼容旧)')
     ap.add_argument('--timeout', type=int, default=900)
     ap.add_argument('--pre', type=float, default=1.0)
     ap.add_argument('--post', type=float, default=2.0)
@@ -136,10 +137,18 @@ def main():
         print('ABORT: 目标窗口不在前台或不可用，请先手动把它放到前台再录（录制器不会替你操作窗口）')
         raise SystemExit(2)
 
-    cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'gdigrab', '-framerate', a.fps,
-           '-offset_x', str(x), '-offset_y', str(y), '-video_size', '%dx%d' % (w, h),
-           '-i', 'desktop', '-draw_mouse', a.draw_mouse, '-c:v', 'libx264', '-preset', 'veryfast',
-           '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', a.out]
+    if a.capture == 'ddagrab':
+        # DXGI 桌面复制：GPU 纹理零拷贝、无 gdigrab 的 SetCursorPos 光标闪烁；draw_mouse 由 ddagrab 支持
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi',
+               '-i', 'ddagrab=framerate=%s:video_size=%dx%d:offset_x=%d:offset_y=%d' % (a.fps, w, h, x, y),
+               '-vf', 'hwdownload,format=bgra',
+               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
+               '-pix_fmt', 'yuv420p', '-movflags', '+faststart', a.out]
+    else:
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'gdigrab', '-framerate', a.fps,
+               '-offset_x', str(x), '-offset_y', str(y), '-video_size', '%dx%d' % (w, h),
+               '-i', 'desktop', '-draw_mouse', a.draw_mouse, '-c:v', 'libx264', '-preset', 'veryfast',
+               '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', a.out]
     t0 = int(time.time() * 1000)
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 

@@ -92,3 +92,31 @@ if __name__=="__main__": main()
 - **免导航**：预载目标页，驱动检测已在则跳过 goto（免开头整页刷新闪烁）。
 - **节奏**：操作 move≈0.25s/点击后 wait≈0.35s；展示 dwell 1–2s；巡览一遍过不重复。
 - **桌面/安装器/托盘**：用 uia 找按钮；托盘图标可能在隐藏溢出区；托盘段全屏画框、不用 --auto-front。
+
+## 五、双路径选择（先判目标类型）
+- **Web 应用（浏览器可开）→ Web 路径**：`record_web.py`（Playwright 内置录屏+光标 overlay+locator 驱动）。
+  天然无视口污染、无 gdigrab 光标闪烁、自动等待。驱动用 Playwright page，提供 `run(page, args)`。
+- **桌面软件/安装器/托盘 → 桌面路径**：`record_window.py --capture ddagrab`（DXGI 低CPU无光标闪烁）+ ctl 真实输入 + uia 定位。
+  旧系统无 ffmpeg6 时回退 `--capture gdigrab`。
+
+## 六、Web 驱动模板（run(page, args)）
+```python
+# -*- coding: utf-8 -*-
+import time
+def run(page, args):
+    page.wait_for_load_state("domcontentloaded")
+    # 选择器来自 Discover 实测；getByRole/getByText 优先，自动等待
+    page.get_by_role("button", name="导入").hover(); time.sleep(0.8)
+    page.get_by_role("button", name="导入").click(); time.sleep(0.5)
+    # 等真实状态：等元素/内容就绪，不硬 sleep
+    page.get_by_text("某结果").wait_for(state="visible", timeout=15000)
+    time.sleep(1.5)  # 展示停留
+    # 光标由 record_web 注入的 overlay 自动跟随 page.mouse
+```
+运行：`record_web.py --url <URL> --out <视频目录> --driver <web驱动.py> [--profile <独立Profile>]`。
+产出 .webm（context 关闭收尾），ffmpeg 转 mp4：`ffmpeg -i in.webm -c:v libx264 -crf 18 -pix_fmt yuv420p out.mp4`。
+
+## 七、桌面路径采集后端
+- `--capture ddagrab`：DXGI 桌面复制，GPU 纹理零拷贝、无 gdigrab SetCursorPos 光标闪烁；命令自动加 `hwdownload,format=bgra`。需 ffmpeg6+。
+- `--capture gdigrab`：GDI 兼容回退；多屏光标闪烁可 `--draw-mouse 0`。
+- 单窗口抗遮挡捕获（WGC）需 windows-capture 库，未装时以 ddagrab 全屏+目标置前替代。
