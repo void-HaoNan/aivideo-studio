@@ -118,6 +118,7 @@ def run(page, args):
 
 ## 七、桌面路径采集后端
 - `--capture wgc`（**单窗口首选**）：WGC 按 hwnd 抓目标窗口，被遮挡/移动也能抓、无需置前铺满、无非目标入镜污染；自动跳过前台预检与污染监控。需 `pip install windows-capture`。
-  帧率随显示器刷新率波动，capture_wgc 全帧写入 + ffmpeg `-use_wallclock_as_timestamps 1` 按墙钟对齐时长（**勿按固定 -r 拉伸、勿按时间节流丢帧**）。最小化窗口无法捕获。
+  帧率随显示器刷新率波动，capture_wgc 全帧写入 + ffmpeg `-use_wallclock_as_timestamps 1` 按墙钟对齐时长（**勿按固定 -r 拉伸、勿按时间节流丢帧**）。**最小化窗口无法捕获**（预检会拦）。
+  光标：`--draw-mouse`（默认1）抓真实光标入镜，与 ddagrab 一致；cursor_tracks 供剪辑推导跟随镜头/缩放，**不是再画一个光标**。若剪辑端要自绘光标 overlay，须 `--draw-mouse 0` 防双光标重影。驱动失败/超时也会发 q 及时停采。
 - `--capture ddagrab`：DXGI 桌面复制（全屏），GPU 纹理零拷贝、无 gdigrab SetCursorPos 光标闪烁；命令自动加 `hwdownload,format=bgra`。需 ffmpeg6+、目标置前铺满。
 - `--capture gdigrab`：GDI 兼容回退；多屏光标闪烁可 `--draw-mouse 0`。
