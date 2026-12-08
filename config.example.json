@@ -11,6 +11,8 @@
    "condition_on_previous_text": false,
    "repetition_penalty": 1.1,
    "no_repeat_ngram_size": 3,
+   "word_timestamps": true,
+   "segment_pause_gap": 0.6,
    "min_silence_ms": 500,
    "term_file": "terms.txt"
   },

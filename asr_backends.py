@@ -454,6 +454,69 @@ def refine_segments(segments, max_chars=80, max_duration=15.0):
     return refined
 
 
+def segment_by_words(words, max_chars=80, max_duration=15.0, pause_gap=0.6):
+    """按词时间戳 + 自然停顿精确断句。
+
+    断句依据：句末标点（。！？；!?;，不含英文句点以保护小数）→ 词间停顿
+    ≥ pause_gap → 字符/时长预算。时间戳取词的真实 start/end，不再按字符比例
+    估算；按词边界切分使小数/版本号天然完整。words: [{"word","start","end"}]。
+    """
+    try:
+        max_chars = int(max_chars)
+    except (TypeError, ValueError):
+        max_chars = 80
+    if max_chars < 1:
+        max_chars = 80
+    try:
+        max_duration = float(max_duration)
+    except (TypeError, ValueError):
+        max_duration = 15.0
+    if max_duration <= 0:
+        max_duration = 15.0
+    try:
+        pause_gap = float(pause_gap)
+    except (TypeError, ValueError):
+        pause_gap = 0.6
+    parts, cur, cur_text = [], [], ""
+    cur_start = None
+    prev_end = None
+
+    def flush():
+        nonlocal cur, cur_text, cur_start
+        text = cur_text.strip()
+        if cur and text:
+            parts.append({"start": round(cur_start, 3),
+                          "end": round(cur[-1]["end"], 3), "text": text})
+        cur, cur_text, cur_start = [], "", None
+
+    for w in words or []:
+        word = w.get("word") or ""
+        if not word:
+            continue
+        try:
+            ws = float(w.get("start") or 0.0)
+            we = float(w.get("end") or ws)
+        except (TypeError, ValueError):
+            continue
+        if we < ws:
+            we = ws
+        if cur and prev_end is not None and ws - prev_end >= pause_gap:
+            flush()
+        if cur and (len(cur_text) + len(word) > max_chars
+                    or we - cur_start > max_duration):
+            flush()
+        if cur_start is None:
+            cur_start = ws
+        cur.append({"word": word, "start": ws, "end": we})
+        cur_text += word
+        prev_end = we
+        stripped = cur_text.strip()
+        if stripped and stripped[-1] in "。！？；!?;":
+            flush()
+    flush()
+    return parts
+
+
 _MODEL_CACHE = {}          # (model, device, compute, dir) -> WhisperModel
 _MODEL_LOCK = threading.Lock()
 
@@ -589,12 +652,19 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         no_repeat_ngram_size = 3
     if no_repeat_ngram_size < 0:
         no_repeat_ngram_size = 0
+    split_enabled = bool(conf.get("split_long_segments", True))
+    max_chars = conf.get("max_segment_chars", 80)
+    max_duration = conf.get("max_segment_duration", 15.0)
+    pause_gap = conf.get("segment_pause_gap", 0.6)
+    # 精确断句需要词时间戳：开启拆分时默认启用 word_timestamps，按词的真实
+    # 时刻+停顿断句，取代按字符比例估算时间戳。可经配置显式关闭。
+    word_timestamps = bool(conf.get("word_timestamps", split_enabled))
     kwargs = dict(
         language=conf.get("language") or None,
         beam_size=conf.get("beam_size", 5),
         vad_filter=bool(conf.get("vad", True)),
         condition_on_previous_text=condition_on_previous,
-        word_timestamps=bool(conf.get("word_timestamps", False)),
+        word_timestamps=word_timestamps,
         repetition_penalty=repetition_penalty,
         no_repeat_ngram_size=no_repeat_ngram_size,
     )
@@ -607,9 +677,6 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     # 其它格式仍回退传文件路径，由 faster-whisper 自行解码。
     audio_array = decode_audio_pcm16_float32(audio_path)
     model_input = audio_array if audio_array is not None else audio_path
-    split_enabled = bool(conf.get("split_long_segments", True))
-    max_chars = conf.get("max_segment_chars", 80)
-    max_duration = conf.get("max_segment_duration", 15.0)
     # GPU→CPU 重试会从头重新转写整段音频：已经回调落库的前缀绝不能再次
     # 推送，否则 segments 表按 (video_id, idx) 留下重复字幕。重试时跳过
     # 已推送的前缀、idx 顺延；返回值仍携带完整时间轴供分离/总结使用。
@@ -631,8 +698,18 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
                 break
             seg = {"start": round(s.start, 3), "end": round(s.end, 3),
                    "text": s.text.strip()}
-            parts = (refine_segments([seg], max_chars, max_duration)
-                     if split_enabled else [seg])
+            words = getattr(s, "words", None)
+            if split_enabled and words:
+                # 词时间戳精确断句：真实时刻+停顿/句末/预算，小数天然完整。
+                wlist = [{"word": w.word, "start": w.start, "end": w.end}
+                         for w in words]
+                parts = segment_by_words(wlist, max_chars, max_duration, pause_gap)
+                if not parts:
+                    parts = [seg]
+            elif split_enabled:
+                parts = refine_segments([seg], max_chars, max_duration)
+            else:
+                parts = [seg]
             for part in parts:
                 if seen < skip:
                     seen += 1
@@ -683,7 +760,8 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             "vad": kwargs["vad_filter"],
             "audio_input": "array" if audio_array is not None else "path",
             "av_bypassed": audio_array is not None,
-            "split_long_segments": split_enabled}
+            "split_long_segments": split_enabled,
+            "word_timestamps": word_timestamps}
     if fallback_from:
         meta["device_fallback_from"] = fallback_from
         meta["device_fallback_reason"] = fallback_reason

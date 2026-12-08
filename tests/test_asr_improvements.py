@@ -197,6 +197,25 @@ class LocalTranscribeTest(unittest.TestCase):
         self.assertEqual(holder["kwargs"]["repetition_penalty"], 1.3)
         self.assertEqual(holder["kwargs"]["no_repeat_ngram_size"], 4)
 
+    def test_word_timestamps_enable_precise_segmentation(self):
+        seg = _FakeSegment(0.0, 10.0, "你好世界")
+        seg.words = [types.SimpleNamespace(word="你好", start=0.0, end=1.0),
+                     types.SimpleNamespace(word="世界", start=3.0, end=4.0)]
+        holder = {}
+        fake, _ = _fake_module([seg], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu"}, "models")
+        self.assertTrue(holder["kwargs"]["word_timestamps"],
+                        "开启拆分时默认启用词时间戳")
+        self.assertTrue(result["meta"]["word_timestamps"])
+        self.assertEqual([s["text"] for s in result["segments"]], ["你好", "世界"],
+                         "词间停顿 2 秒应断成两段")
+        self.assertEqual(result["segments"][1]["start"], 3.0,
+                         "时间戳取词的真实时刻，而非字符比例估算")
+
     def test_non_16k_audio_falls_back_to_file_path(self):
         other = os.path.join(self.temp.name, "audio.8k.wav")
         _write_wav(other, rate=8000)
@@ -323,6 +342,52 @@ class HfEndpointTest(unittest.TestCase):
                              clear=True):
             self._run({"model": "hf-c", "device": "cpu"})
             self.assertEqual(os.environ.get("HF_ENDPOINT"), "https://env.example.com")
+
+
+class WordSegmentTest(unittest.TestCase):
+    def test_pause_breaks_with_accurate_timestamps(self):
+        words = [{"word": "你好", "start": 0.0, "end": 1.0},
+                 {"word": "世界", "start": 2.5, "end": 3.5}]
+        parts = asr_backends.segment_by_words(words, max_chars=80, pause_gap=0.6)
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(parts[0], {"start": 0.0, "end": 1.0, "text": "你好"})
+        self.assertEqual(parts[1], {"start": 2.5, "end": 3.5, "text": "世界"})
+
+    def test_char_budget_breaks(self):
+        words = [{"word": "甲" * 10, "start": float(i), "end": float(i + 1)}
+                 for i in range(6)]
+        parts = asr_backends.segment_by_words(words, max_chars=25, pause_gap=5.0)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p["text"]) <= 25 for p in parts))
+        self.assertEqual("".join(p["text"] for p in parts), "甲" * 60)
+
+    def test_sentence_punctuation_breaks(self):
+        words = [{"word": "第一句话比较长。", "start": 0.0, "end": 2.0},
+                 {"word": "第二句话也比较长！", "start": 2.0, "end": 4.0},
+                 {"word": "第三句同样很长？", "start": 4.0, "end": 6.0}]
+        parts = asr_backends.segment_by_words(words, max_chars=80, pause_gap=5.0)
+        self.assertEqual([p["text"] for p in parts],
+                         ["第一句话比较长。", "第二句话也比较长！", "第三句同样很长？"])
+        self.assertEqual(parts[0]["end"], 2.0)
+        self.assertEqual(parts[1]["start"], 2.0)
+
+    def test_decimal_word_stays_intact(self):
+        words = [{"word": "拿了", "start": 0.0, "end": 0.5},
+                 {"word": "77.0", "start": 0.5, "end": 1.0},
+                 {"word": "分", "start": 1.0, "end": 1.5}]
+        parts = asr_backends.segment_by_words(words, max_chars=80, pause_gap=5.0)
+        self.assertEqual("".join(p["text"] for p in parts), "拿了77.0分")
+        for before, after in zip(parts, parts[1:]):
+            self.assertFalse(before["text"].endswith(".") and after["text"][:1].isdigit())
+
+    def test_timestamps_use_real_word_times_not_char_ratio(self):
+        # 第一词很长但说得快，第二词短但说得慢：时间戳必须取词的真实时刻。
+        words = [{"word": "甲" * 30, "start": 0.0, "end": 1.0},
+                 {"word": "乙", "start": 1.0, "end": 9.0}]
+        parts = asr_backends.segment_by_words(words, max_chars=80, pause_gap=5.0)
+        self.assertEqual(len(parts), 1)
+        self.assertEqual(parts[0]["start"], 0.0)
+        self.assertEqual(parts[0]["end"], 9.0)
 
 
 class RefineSegmentsTest(unittest.TestCase):
