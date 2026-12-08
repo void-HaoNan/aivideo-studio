@@ -20,3 +20,12 @@
 13. **about:blank 上读状态失败**：干净 Edge 刚起是 about:blank，fetch 相对路径失败。→ 先导航到应用首页再读状态。
 14. **Playwright 非线程安全**：多线程并发调 evaluate 会全部失败。→ evaluate 在主线程；看门狗独立线程只监控。
 15. **托盘/安装器是原生窗口**：用 uia.py 找按钮；托盘图标可能在隐藏溢出区（点「显示隐藏的图标」）；托盘段用全屏画框且不用 --auto-front。
+
+## 调研补充（外部最佳实践）
+16. **gdigrab 光标闪烁**（FFmpeg trac #11598）：gdigrab 抓帧时强制 SetCursorPos 重定位光标，多屏/高DPI 下光标闪烁+焦点丢失。
+    → 可 `--draw-mouse 0` 避免（但光标不入镜）；或改 **ddagrab**（FFmpeg6+，DXGI 桌面复制，不做 GPU→CPU 搬运，配 h264_nvenc 近 0% CPU）。
+17. **三段式 Discover→Rehearse→Record**：先探测可交互元素与真实选择器→dry-run 排练校验→才正式录。绝不跳过排练直接录，这是首次即校准质量的关键。
+18. **稳健选择器**（Playwright 最佳实践）：role/可见文本/稳定id/data-testid 优先，脆弱 CSS/nth-child 兜底；选择器来自 Discover 实测，不猜。
+19. **等真实状态不硬等**：自动等待元素可见/可用、接口就绪、流式内容长度稳定；不用固定 sleep 赌时序（硬等待是 flaky 主因）。
+20. **GPU 加速窗口黑屏/闪烁**：gdigrab 抓硬件加速窗口可能黑屏；关浏览器硬件加速或用 ddagrab。
+21. **演示节奏**：操作快、展示停 1–2s；巡览一遍过；长异步处理预缓存避免等待入镜。

@@ -2,15 +2,16 @@
 
 ## 管线
 ```
-state_probe(读环境状态) → 读软件状态(CLI/API/CDP) → launch_edge(干净Profile)
-   → 预载目标页(免导航) → record_window(真实输入+光标日志+目标跟踪) → 交付原片+光标日志
+Discover(探测元素/选择器/真实状态) → Rehearse(dry-run排练校验) → Record
+   state_probe → 读软件状态 → launch_edge(干净Profile) → 预载目标页(免导航)
+   → record_window(真实输入+光标日志+目标跟踪) → 交付原片+光标日志
 ```
 剪辑/推拉镜头/逐帧标注/去死时间/VFR规整 → 交给剪辑软件 agent，不在本 skill。
 
 ## 分层
 - **通用核心（scripts/，App 无关）**：win(只读Win32)、winctl(受限窗口操作)、ctl(输入+光标日志)、
   uia(UIA)、cdp(浏览器CDP)、record_window、launch_edge/explorer、state_probe。
-- **App 适配层（示例）**：读该软件状态的 CLI/API 封装 + 具体演示驱动（examples/aivideo_s00…s16）。
+- **App 适配层（现写）**：读该软件状态的 CLI/API 封装 + 具体演示驱动，由 agent 按 driver-guide.md 现写，不随 skill 附带。
   换一个软件 = 换适配层，核心不动。
 
 ## 关键数据流：墙钟 ↔ 光标

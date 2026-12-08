@@ -69,6 +69,7 @@ def main():
     ap.add_argument('--log-dir', default='', help='光标日志/自检结果目录；默认 SCREENREC_LOG_DIR 或输出同级目录')
     ap.add_argument('--arg', default='')
     ap.add_argument('--fps', default='30')
+    ap.add_argument('--draw-mouse', default='1', help='gdigrab 画光标 1/0；多屏/高DPI 光标闪烁可设0（光标不入镜）或改 ddagrab')
     ap.add_argument('--timeout', type=int, default=900)
     ap.add_argument('--pre', type=float, default=1.0)
     ap.add_argument('--post', type=float, default=2.0)
@@ -86,7 +87,7 @@ def main():
     _k32 = _ct.WinDLL('kernel32', use_last_error=True)
     _k32.CreateMutexW.restype = _wt.HANDLE
     _k32.CreateMutexW.argtypes = [_ct.c_void_p, _wt.BOOL, _wt.LPCWSTR]
-    _name = 'Global\\AIVideoStudioRec_' + _hl.md5(os.path.abspath(a.out).lower().encode('utf-8')).hexdigest()
+    _name = 'Global\\AutoScreenRec_' + _hl.md5(os.path.abspath(a.out).lower().encode('utf-8')).hexdigest()
     _MUTEX = _k32.CreateMutexW(None, False, _name)
     if _ct.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
         print('ABORT: 已有录制器在写同一个输出文件：%s' % a.out)
@@ -137,7 +138,7 @@ def main():
 
     cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'gdigrab', '-framerate', a.fps,
            '-offset_x', str(x), '-offset_y', str(y), '-video_size', '%dx%d' % (w, h),
-           '-i', 'desktop', '-draw_mouse', '1', '-c:v', 'libx264', '-preset', 'veryfast',
+           '-i', 'desktop', '-draw_mouse', a.draw_mouse, '-c:v', 'libx264', '-preset', 'veryfast',
            '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', a.out]
     t0 = int(time.time() * 1000)
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
