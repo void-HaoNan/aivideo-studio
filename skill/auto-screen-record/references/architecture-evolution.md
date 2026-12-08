@@ -5,11 +5,11 @@
 
 ## 环节 1：屏幕采集
 - **功能**：把目标画面变成视频帧。
-- **现状**：ffmpeg gdigrab（GDI BitBlt 全屏）。痛点：抓帧强制 SetCursorPos→光标闪烁；GPU 窗口黑屏；GPU→CPU 搬运耗 CPU；全屏抓→非目标窗口入镜污染。
+- **现状（已落地双后端）**：`record_window --capture wgc`（WGC 单窗口，capture_wgc.py，windows-capture 库）为桌面首选；`--capture ddagrab`（DXGI 全屏）次选；gdigrab 仅兼容回退。原 gdigrab 痛点：抓帧强制 SetCursorPos→光标闪烁；GPU 窗口黑屏；GPU→CPU 搬运耗 CPU；全屏抓→非目标窗口入镜污染。
 - **成熟替代**：
   - **Windows.Graphics.Capture (WGC)**：可按**窗口**捕获，被遮挡/移动也能抓→**从根上消除"非目标入镜"污染**，无需目标置前铺满。现代首选。
   - **DXGI Desktop Duplication（ffmpeg ddagrab / Python dxcam）**：全屏低延迟、GPU 纹理零拷贝，配 h264_nvenc 近 0% CPU。
-- **建议**：Web/单窗口→WGC 窗口捕获；全屏→ddagrab/dxcam。弃 gdigrab。
+- **建议（已实现）**：Web/单窗口→WGC 窗口捕获（`--capture wgc`，帧用 `-use_wallclock_as_timestamps 1` 对齐时长）；全屏→ddagrab。弃 gdigrab。WGC 最小化窗口抓不到。
 
 ## 环节 2：输入模拟
 - **功能**：驱动目标执行点击/输入/滚动。

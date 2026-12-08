@@ -70,7 +70,7 @@ def main():
     ap.add_argument('--arg', default='')
     ap.add_argument('--fps', default='30')
     ap.add_argument('--draw-mouse', default='1', help='gdigrab 画光标 1/0；多屏/高DPI 光标闪烁可设0（光标不入镜）或改 ddagrab')
-    ap.add_argument('--capture', default='gdigrab', choices=['gdigrab','ddagrab'], help='采集后端：ddagrab=DXGI桌面复制(低CPU/无光标闪烁,需ffmpeg6+)；gdigrab=GDI(兼容旧)')
+    ap.add_argument('--capture', default='gdigrab', choices=['gdigrab','ddagrab','wgc'], help='采集后端：wgc=单窗口捕获(被遮挡也能抓,无需置前,需windows-capture)；ddagrab=DXGI桌面复制(低CPU/无光标闪烁)；gdigrab=GDI(兼容旧,有光标闪烁bug)')
     ap.add_argument('--timeout', type=int, default=900)
     ap.add_argument('--pre', type=float, default=1.0)
     ap.add_argument('--post', type=float, default=2.0)
@@ -128,16 +128,26 @@ def main():
             print('ABORT: 自动最大化/置前后目标窗口仍不可用：%s' % detail)
             raise SystemExit(2)
 
-    # 只检查、不操作：目标窗口必须已经在前台且在录制区内
-    st, fg = fg_state(a.hwnd, rect, pids0)
+    # 只检查、不操作：gdigrab/ddagrab 需目标在前台且在录制区；wgc 单窗口捕获可被遮挡，只需窗口存活
     alive, why = target_ok(a.hwnd, rect, pids0)
-    print('pre-check foreground:', st, 'fg=%d target=%d pid=%d alive=%s %s'
-          % (fg, a.hwnd, pid0, alive, why))
-    if st != 'OK' or not alive:
-        print('ABORT: 目标窗口不在前台或不可用，请先手动把它放到前台再录（录制器不会替你操作窗口）')
-        raise SystemExit(2)
+    if a.capture == 'wgc':
+        print('pre-check(wgc): alive=%s %s（单窗口捕获，无需置前铺满）' % (alive, why))
+        if not W.exists(a.hwnd) or W.is_iconic(a.hwnd):
+            print('ABORT: 目标窗口不存在或已最小化（WGC 无法捕获最小化窗口）')
+            raise SystemExit(2)
+    else:
+        st, fg = fg_state(a.hwnd, rect, pids0)
+        print('pre-check foreground:', st, 'fg=%d target=%d pid=%d alive=%s %s'
+              % (fg, a.hwnd, pid0, alive, why))
+        if st != 'OK' or not alive:
+            print('ABORT: 目标窗口不在前台或不可用，请先手动把它放到前台再录（录制器不会替你操作窗口）')
+            raise SystemExit(2)
 
-    if a.capture == 'ddagrab':
+    if a.capture == 'wgc':
+        # WGC 单窗口捕获：按 hwnd 抓目标窗口（被遮挡/移动也能抓），无需置前铺满、无非目标入镜污染
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'capture_wgc.py'),
+               '--hwnd', str(a.hwnd), '--out', a.out, '--fps', a.fps, '--cursor', a.draw_mouse]
+    elif a.capture == 'ddagrab':
         # DXGI 桌面复制：GPU 纹理零拷贝、无 gdigrab 的 SetCursorPos 光标闪烁；draw_mouse 由 ddagrab 支持
         cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi',
                '-i', 'ddagrab=framerate=%s:video_size=%dx%d:offset_x=%d:offset_y=%d' % (a.fps, w, h, x, y),
@@ -187,8 +197,10 @@ def main():
                     cur_lost = [now, None]
             time.sleep(0.2)
 
-    th = threading.Thread(target=watch, daemon=True)
-    th.start()
+    th = None
+    if a.capture != 'wgc':  # wgc 单窗口捕获无遮挡污染，无需前台/污染监控
+        th = threading.Thread(target=watch, daemon=True)
+        th.start()
     time.sleep(a.pre)
 
     if a.driver:
@@ -248,7 +260,8 @@ def main():
 
     time.sleep(a.post)
     stop.set()
-    th.join(timeout=3)
+    if th:
+        th.join(timeout=3)
     now = int(time.time() * 1000)
     if cur_bad is not None:
         cur_bad[1] = now; bad.append(cur_bad)

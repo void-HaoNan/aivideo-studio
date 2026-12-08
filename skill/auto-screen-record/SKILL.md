@@ -10,7 +10,7 @@ description: >-
 
 # 全自动操控 + 录屏（通用技能）
 
-对**任意项目**自动执行演示操作并录制干净原片。**双路径**：Web 应用走 Playwright 一体化（record_web），桌面软件走 DXGI 采集（record_window --capture ddagrab）+UIA。本 skill 只提供**通用录制核心 + 驱动编写方法论**；
+对**任意项目**自动执行演示操作并录制干净原片。**双路径**：Web 应用走 Playwright 一体化（record_web），桌面软件走 WGC 单窗口采集（record_window --capture wgc，抗遮挡/无需置前/无非目标入镜）+UIA，无 windows-capture 时回退 DXGI(ddagrab)。本 skill 只提供**通用录制核心 + 驱动编写方法论**；
 **具体项目的演示驱动由当时的 agent 现写**，不随 skill 附带。目标：现写的驱动**首次正式录制就达到校准质量**，不反复试错。
 
 **职责边界**：本 skill 只操控＋录制＋收集素材。剪辑/推拉镜头/标注/去死时间/规整交给剪辑 agent。
@@ -41,7 +41,7 @@ description: >-
 6. **Rehearse 排练**：dry-run 跑驱动，逐步校验选择器命中/状态到达；修正到全绿。
 7. **Record（先判目标类型选路径）**：
    - **Web 应用**→`record_web.py --url <URL> --out <目录> --driver <web驱动>`（Playwright 内置录屏+光标 overlay，驱动提供 run(page,args)）。无视口污染/光标闪烁。
-   - **桌面/安装器/托盘**→`record_window.py --capture ddagrab --rect … --out … --driver <驱动> --hwnd <目标> --auto-front`（DXGI 低CPU；旧 ffmpeg 回退 gdigrab；托盘段露任务栏不用 --auto-front）。后台线程持续抽干驱动 stdout/stderr。
+   - **桌面/安装器/托盘**→`record_window.py --capture wgc --rect … --out … --driver <驱动> --hwnd <目标>`（WGC 单窗口抗遮挡、无需置前铺满、无非目标入镜，需 windows-capture；无则 `--capture ddagrab --auto-front`，旧 ffmpeg 再回退 gdigrab；托盘段露任务栏不用 --auto-front）。后台线程持续抽干驱动 stdout/stderr。
 8. **等内容完整**：AI 流式回答等长度稳定再判完成，停留 1–2s 展示。
 9. **录后质检**：见 references/quality-checklist.md。画面无污染、内容完整、开头无刷新闪烁。剪辑交给剪辑 agent。
 

@@ -96,8 +96,8 @@ if __name__=="__main__": main()
 ## 五、双路径选择（先判目标类型）
 - **Web 应用（浏览器可开）→ Web 路径**：`record_web.py`（Playwright 内置录屏+光标 overlay+locator 驱动）。
   天然无视口污染、无 gdigrab 光标闪烁、自动等待。驱动用 Playwright page，提供 `run(page, args)`。
-- **桌面软件/安装器/托盘 → 桌面路径**：`record_window.py --capture ddagrab`（DXGI 低CPU无光标闪烁）+ ctl 真实输入 + uia 定位。
-  旧系统无 ffmpeg6 时回退 `--capture gdigrab`。
+- **桌面软件/安装器/托盘 → 桌面路径**：`record_window.py --capture wgc`（WGC 单窗口捕获：被遮挡/移动也能抓、无需置前铺满、无非目标入镜污染）+ ctl 真实输入 + uia 定位。
+  需 windows-capture 库；无则回退 `--capture ddagrab`（DXGI 全屏低CPU无光标闪烁，需目标置前铺满），旧系统无 ffmpeg6 再回退 `--capture gdigrab`。
 
 ## 六、Web 驱动模板（run(page, args)）
 ```python
@@ -117,6 +117,7 @@ def run(page, args):
 产出 .webm（context 关闭收尾），ffmpeg 转 mp4：`ffmpeg -i in.webm -c:v libx264 -crf 18 -pix_fmt yuv420p out.mp4`。
 
 ## 七、桌面路径采集后端
-- `--capture ddagrab`：DXGI 桌面复制，GPU 纹理零拷贝、无 gdigrab SetCursorPos 光标闪烁；命令自动加 `hwdownload,format=bgra`。需 ffmpeg6+。
+- `--capture wgc`（**单窗口首选**）：WGC 按 hwnd 抓目标窗口，被遮挡/移动也能抓、无需置前铺满、无非目标入镜污染；自动跳过前台预检与污染监控。需 `pip install windows-capture`。
+  帧率随显示器刷新率波动，capture_wgc 全帧写入 + ffmpeg `-use_wallclock_as_timestamps 1` 按墙钟对齐时长（**勿按固定 -r 拉伸、勿按时间节流丢帧**）。最小化窗口无法捕获。
+- `--capture ddagrab`：DXGI 桌面复制（全屏），GPU 纹理零拷贝、无 gdigrab SetCursorPos 光标闪烁；命令自动加 `hwdownload,format=bgra`。需 ffmpeg6+、目标置前铺满。
 - `--capture gdigrab`：GDI 兼容回退；多屏光标闪烁可 `--draw-mouse 0`。
-- 单窗口抗遮挡捕获（WGC）需 windows-capture 库，未装时以 ddagrab 全屏+目标置前替代。
