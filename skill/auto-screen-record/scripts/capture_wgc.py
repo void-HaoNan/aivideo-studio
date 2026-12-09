@@ -6,7 +6,7 @@
 回调只更新最新帧，独立发送线程按目标 fps 恒定写帧（静止时补上一帧），保证连续 CFR、时长≈墙钟。
 用法: python capture_wgc.py --hwnd <句柄> --out <输出.mp4> [--fps 30]；stdin 写 q 停止。
 """
-import argparse, subprocess, sys, threading, time
+import argparse, os, subprocess, sys, threading, time
 from windows_capture import WindowsCapture, Frame, InternalCaptureControl
 
 def main():
@@ -21,6 +21,7 @@ def main():
     lock = threading.Lock()
     latest = {"buf": None, "w": 0, "h": 0}
     ctl = {"c": None}
+    ffd = {"p": None}
     capture = WindowsCapture(cursor_capture=a.cursor == "1", draw_border=False, window_hwnd=a.hwnd)
 
     @capture.event
@@ -55,6 +56,7 @@ def main():
         ff = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra",
             "-s", "%dx%d" % (w, h), "-r", a.fps, "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "18", "-pix_fmt", "yuv420p", "-r", a.fps, "-movflags", "+faststart", a.out], stdin=subprocess.PIPE)
+        ffd["p"] = ff
         expect = w * h * 4
         next_t = time.time()
         try:
@@ -73,7 +75,7 @@ def main():
             print("sender err", repr(ex), flush=True)
         finally:
             try:
-                ff.stdin.close(); ff.wait(timeout=30)
+                ff.stdin.close(); ff.wait(timeout=6)
             except Exception:
                 try: ff.kill()
                 except Exception: pass
@@ -87,18 +89,22 @@ def main():
                     stop.set(); break
         except Exception:
             stop.set()
+        # 关 ffmpeg stdin：给 EOF 让其收尾，同时解除发送线程可能卡在的写管道阻塞
+        try:
+            fp = ffd["p"]
+            if fp is not None and fp.stdin:
+                fp.stdin.close()
+        except Exception:
+            pass
 
     threading.Thread(target=watch_stdin, daemon=True).start()
     st = threading.Thread(target=sender, daemon=False)
     st.start()
     print("wgc start hwnd", a.hwnd, flush=True)
     capture.start()  # 后台捕获线程
-    st.join()        # 等发送线程收尾（ffmpeg flush）
-    try:
-        if ctl["c"] is not None:
-            ctl["c"].stop()
-    except Exception:
-        pass
+    st.join()  # 等发送线程收尾（无超时，避免截断长录制）
+    # ffmpeg 已在发送线程 finally 收尾；直接强制退出。勿调 ctl.stop()——静止窗口无新帧时它会阻塞
+    os._exit(0)
 
 if __name__ == "__main__":
     main()

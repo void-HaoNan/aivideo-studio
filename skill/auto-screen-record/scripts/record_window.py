@@ -274,7 +274,7 @@ def main():
     except Exception:
         pass
     try:
-        ff.wait(timeout=30)
+        ff.wait(timeout=8)
     except Exception:
         ff.kill()
 
