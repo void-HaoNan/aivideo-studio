@@ -9,7 +9,7 @@
 - **成熟替代**：
   - **Windows.Graphics.Capture (WGC)**：可按**窗口**捕获，被遮挡/移动也能抓→**从根上消除"非目标入镜"污染**，无需目标置前铺满。现代首选。
   - **DXGI Desktop Duplication（ffmpeg ddagrab / Python dxcam）**：全屏低延迟、GPU 纹理零拷贝，配 h264_nvenc 近 0% CPU。
-- **建议（已实现）**：Web/单窗口→WGC 窗口捕获（`--capture wgc`，帧用 `-use_wallclock_as_timestamps 1` 对齐时长）；全屏→ddagrab。弃 gdigrab。WGC 最小化窗口抓不到。
+- **建议（已实现）**：Web/单窗口→WGC 窗口捕获（`--capture wgc`，持帧恒速发送对齐时长、静止段补帧）；全屏→ddagrab。弃 gdigrab。WGC 最小化窗口抓不到。
 
 ## 环节 2：输入模拟
 - **功能**：驱动目标执行点击/输入/滚动。
