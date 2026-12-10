@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-08T15:09:30.667298+00:00",
+  "generated_at": "2026-12-10T11:20:03.919692+00:00",
   "tool": "packaging/collect_notices.py",
   "python": "3.12.10",
   "platform": "Windows-11-10.0.26300-SP0",
   "cpu_only": false,
-  "package_count": 62,
-  "license_file_count": 113,
+  "package_count": 63,
+  "license_file_count": 114,
   "missing_license": [
     {
       "name": "ctranslate2",
@@ -1338,6 +1338,21 @@
           "dest": "uvicorn-0.54.0/licenses/LICENSE.md",
           "bytes": 1526,
           "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "windows-capture",
+      "version": "2.0.1",
+      "license": "MIT",
+      "package_dir": "windows-capture-2.0.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "windows-capture-2.0.1/licenses/LICENCE",
+          "bytes": 1091,
+          "sha256": "e11eff681f6f0eb76dbea5787b100d646e4eb5d711e50cb5c9032595f6ca6a68"
         }
       ],
       "missing": false

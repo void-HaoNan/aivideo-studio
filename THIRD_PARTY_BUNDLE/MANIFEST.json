@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-08T15:09:26.746561+00:00",
-  "package_count": 62,
+  "generated_at": "2026-12-10T11:19:59.557869+00:00",
+  "package_count": 63,
   "missing_license": [
     {
       "name": "ctranslate2",
@@ -1249,6 +1249,21 @@
           "dest": "uvicorn-0.54.0/licenses/LICENSE.md",
           "bytes": 1526,
           "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
+        }
+      ],
+      "missing": false
+    },
+    {
+      "name": "windows-capture",
+      "version": "2.0.1",
+      "license": "MIT",
+      "package_dir": "windows-capture-2.0.1",
+      "files": [
+        {
+          "source": "python-environment",
+          "dest": "windows-capture-2.0.1/licenses/LICENCE",
+          "bytes": 1091,
+          "sha256": "e11eff681f6f0eb76dbea5787b100d646e4eb5d711e50cb5c9032595f6ca6a68"
         }
       ],
       "missing": false
