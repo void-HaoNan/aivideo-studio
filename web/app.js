@@ -1042,7 +1042,8 @@ const SETTINGS_DRAFT_FIELDS=[
   "#setProvider","#setModel","#setBase","#setKey",
   "#setAsrBackend","#setAsrDevice","#setAsrLanguage","#setAsrKey","#setVisionProvider","#setVisionBase","#setVisionModel",
   "#setVisionKey","#setOcrDedup","#setOcrScene","#setTranslateLang","#setAutoTranslate","#setAutoSubs",
-  "#setSubsFontSize","#setSubsFontSizeFullscreen","#setSubsBgOpacity"
+  "#setSubsFontSize","#setSubsFontSizeFullscreen","#setSubsBgOpacity",
+  "#setAutoUpdate"
 ];
 let settingsDirty=false, settingsBaseline="";
 function settingsDraftSignature(){
@@ -1141,6 +1142,7 @@ function setSettingsOpen(open,restoreFocus=true){
     if(!envLoaded)loadEnvironment();
     if(!storageLoaded)loadStorage();
     if(!diaLoaded)loadDiarizationStatus();
+    loadAppUpdate(false);
     if(!biliStatus)loadBiliStatus();
     if(!cliUpdatesLoaded)loadCliUpdates();
   }else{
@@ -1789,6 +1791,7 @@ async function loadSettings(){
     $("#setSearchKey").value="";
     $("#setAutoSummary").checked=s.auto_summarize_enabled!==false;
     $("#setSpeakerAutoName").checked=!!s.speaker_auto_name_enabled;
+    $("#setAutoUpdate").checked=!!s.auto_update_enabled;
     const budget=Number(s.token_budget_per_task);
     $("#setTokenBudget").value=Number.isFinite(budget)&&budget>0?Math.round(budget):0;
     $("#setDownloadQuality").value=normalizeDownloadQuality(s.download_quality);
@@ -1875,6 +1878,7 @@ $("#setSave").onclick=async()=>{
     search_provider:"deepseek",
     auto_summarize_enabled:$("#setAutoSummary").checked,
     speaker_auto_name_enabled:$("#setSpeakerAutoName").checked,
+    auto_update_enabled:$("#setAutoUpdate").checked,
     translate_target_language:$("#setTranslateLang").value,
     translate_default_on:$("#setAutoTranslate").checked,
     subs_default_on:$("#setAutoSubs").checked,
@@ -2045,10 +2049,23 @@ $("#reprocessAsr").addEventListener("change",()=>{
 });
 /* ---- 删除任务：原生确认对话框，打开不删除，确认后才执行 ---- */
 let deleteTarget="";
+let deleteAllTarget=false;
 function openDeleteDialog(id,name){
   deleteTarget=id;
+  deleteAllTarget=false;
+  $("#deleteTitle").textContent="删除任务";
   $("#deleteMessage").textContent=
     `确定删除任务「${name}」及其全部字幕转写、画面文字与总结结果？此操作不可撤销。`;
+  const btn=$("#deleteConfirm"); btn.disabled=false;
+  const dialog=$("#deleteDialog");
+  if(!dialog.open)dialog.showModal();
+}
+function openDeleteAllDialog(){
+  deleteTarget="";
+  deleteAllTarget=true;
+  $("#deleteTitle").textContent="删除所有任务";
+  $("#deleteMessage").textContent=
+    "确定删除全部任务及其字幕转写、画面文字、总结与磁盘产物？此操作不可撤销。";
   const btn=$("#deleteConfirm"); btn.disabled=false;
   const dialog=$("#deleteDialog");
   if(!dialog.open)dialog.showModal();
@@ -2087,32 +2104,41 @@ function clearDeletedTaskView(reason){
 }
 async function submitDelete(){
   const id=deleteTarget;
-  if(!id)return;
+  const all=deleteAllTarget;
+  if(!all&&!id)return;
   const btn=$("#deleteConfirm");
   btn.disabled=true;
   try{
-    const delResult=await api(`/api/videos/${id}`,{method:'DELETE'});
-    // 任务已删成功；仅当磁盘产物清理失败时提示（P1：不能因磁盘失败就报整体失败）
-    if(delResult && delResult.disk_error) toast('任务已删除，但磁盘文件清理失败，可手动删除 work/'+id+' 目录','warn');
+    if(all){
+      const r=await api("/api/videos",{method:'DELETE'});
+      toast(`已删除 ${Number(r&&r.deleted)||0} 个任务`,"ok");
+    }else{
+      const delResult=await api(`/api/videos/${id}`,{method:'DELETE'});
+      // 任务已删成功；仅当磁盘产物清理失败时提示（P1：不能因磁盘失败就报整体失败）
+      if(delResult && delResult.disk_error) toast('任务已删除，但磁盘文件清理失败，可手动删除 work/'+id+' 目录','warn');
+    }
   }catch(e){
     // 失败先关对话框：toast 永远在模态层之下，开着 dialog 用户看不到提示
-    $("#deleteDialog").close(); deleteTarget="";
+    $("#deleteDialog").close(); deleteTarget=""; deleteAllTarget=false;
     btn.disabled=false;
     toast('操作失败：'+e.message,'warn');
     await loadList();
     return;
   }
   deleteTarget="";
+  deleteAllTarget=false;
   btn.disabled=false;
   $("#deleteDialog").close();
-  if(current===id) clearDeletedTaskView('任务已删除');
+  if(all){ if(data&&current)clearDeletedTaskView('任务已删除'); }
+  else if(current===id) clearDeletedTaskView('任务已删除');
   await loadList();
 }
-$("#deleteCancel").onclick=()=>{$("#deleteDialog").close();deleteTarget="";};
+$("#deleteCancel").onclick=()=>{$("#deleteDialog").close();deleteTarget="";deleteAllTarget=false;};
 $("#deleteDialog").addEventListener("close",()=>{
-  deleteTarget=""; $("#deleteConfirm").disabled=false;
+  deleteTarget=""; deleteAllTarget=false; $("#deleteConfirm").disabled=false;
 });
 $("#deleteConfirm").onclick=submitDelete;
+$("#deleteAllBtn").onclick=deleteAllTasks;
 async function jobAction(act,id){
   const job=$(`.job[data-id="${id}"]`);
   const name=job?job.querySelector('.t').textContent:id;
@@ -2137,9 +2163,17 @@ async function jobAction(act,id){
     }else if(act==='del'){
       openDeleteDialog(id,name);
       return;
+    }else if(act==='reveal'){
+      await api(`/api/videos/${id}/reveal`,{method:'POST'});
+      toast('已打开所在文件夹','ok');
+      return;
     }
     await loadList();
   }catch(e){ toast('操作失败：'+e.message,'warn'); await loadList(); }
+}
+
+function deleteAllTasks(){
+  openDeleteAllDialog();
 }
 
 /* ---- 列表 ---- */
@@ -2239,6 +2273,7 @@ async function loadList(){
     (!taskQuery||(v.title||v.source||"").toLowerCase().includes(taskQuery)));
   const box=$("#list");
   $("#taskCount").textContent=d.items.length===total?`${total} 条`:`${d.items.length}/${total} 条`;
+  const delAll=$("#deleteAllBtn"); if(delAll)delAll.hidden=allItems.length===0;
   // 轮询开关必须在空列表提前返回之前收口，否则筛到空列表后定时器永不停止。
   // 用未筛选的完整列表判断：筛选只影响渲染，不能停掉后台任务轮询。
   const busy=allItems.some(x=>ACTIVE.includes(x.status));
@@ -2281,6 +2316,9 @@ async function loadList(){
           ${canPause||isPaused?'':'disabled'}>
           <svg class="ico"><use href="#${isPaused?'i-play':'i-pause'}"/></svg></button>
         ${sourceLink}
+        <button class="job-act" data-act="reveal" data-id="${v.id}"
+          title="打开所在文件夹" aria-label="打开所在文件夹">
+          <svg class="ico"><use href="#i-folder"/></svg></button>
         <button class="job-act danger" data-act="del" data-id="${v.id}"
           title="删除任务及结果" aria-label="删除任务">
           <svg class="ico"><use href="#i-trash"/></svg></button>
@@ -7012,6 +7050,10 @@ function exportSelected(format){
   if(!url)return;
   window.location.href=url;
 }
+function exportVideo(){
+  if(!current)return;
+  window.location.href=`/api/videos/${current}/export-video`;
+}
 function exportMenuKeydown(e){
   if(!exportMenuOpen)return;
   const items=exportMenuItems(); if(!items.length)return;
@@ -7029,7 +7071,8 @@ function exportMenuClick(e){
   const item=e.target&&e.target.closest?e.target.closest('[role="menuitem"]'):null;
   if(!item)return;
   e.preventDefault();
-  exportSelected(exportFormatOf(item));
+  if(item.dataset.act==="video")exportVideo();
+  else exportSelected(exportFormatOf(item));
   closeExportMenu(true);
 }
 /* ---- 通用流式读取：兼容 SSE 与 NDJSON ---- */
@@ -7748,6 +7791,92 @@ async function downloadDiarizationModels(){
     toast("下载失败："+e.message,"warn");
     if(btn)btn.disabled=false;
   }
+}
+
+/* ---- 应用自更新：检查更新 / 一键更新 / 下载进度 / 静默安装 ---- */
+let appUpdateTimer=null, appUpdateInfo=null;
+function renderAppUpdateProgress(prog){
+  const bar=$("#appUpdateProgress"), text=$("#appUpdateProgressText");
+  const total=Number(prog&&prog.total_bytes)||0;
+  const downloaded=Number(prog&&prog.downloaded_bytes)||0;
+  const percent=total?Math.max(0,Math.min(100,downloaded/total*100)):0;
+  if(bar){
+    if(prog&&prog.state==="downloading"&&!total)bar.removeAttribute("value");
+    else bar.setAttribute("value",String(percent));
+  }
+  if(text){
+    const labels={downloading:"下载中",ready:"下载完成，可安装",installing:"正在安装…",done:"安装完成",error:"失败"};
+    const label=labels[prog&&prog.state]||"";
+    text.textContent=label?`${label}${total?` · ${fmtBytes(downloaded)} / ${fmtBytes(total)}`:""}${prog&&prog.error?` · ${prog.error}`:""}`:"";
+    if(bar)bar.setAttribute("aria-valuetext",text.textContent);
+  }
+}
+function renderAppUpdate(status){
+  appUpdateInfo=status||{};
+  const cur=$("#appVersionCurrent"); if(cur)cur.textContent="v"+(status.current||"");
+  const box=$("#appUpdateBox"), statusEl=$("#appUpdateStatus"), notes=$("#appUpdateNotes");
+  const prog=status.progress||{};
+  const busy=prog.state==="downloading"||prog.state==="installing";
+  if(status.update_available){
+    if(statusEl)statusEl.textContent=`发现新版本 v${status.latest}（当前 v${status.current}）。`;
+    if(box)box.hidden=false;
+    if(notes){ notes.hidden=!status.notes_url; notes.href=status.notes_url||"#"; }
+  }else{
+    if(box)box.hidden=true;
+    if(statusEl)statusEl.textContent=status.error?`检查失败：${status.error}`
+      :(status.latest?`已是最新版本 v${status.current}。`:"点击「检查更新」查询最新版本。");
+  }
+  renderAppUpdateProgress(prog);
+  const btn=$("#appUpdateDownload");
+  if(btn){
+    btn.disabled=busy||!status.frozen;
+    btn.textContent=prog.state==="ready"?"立即安装":prog.state==="installing"?"正在安装…":"一键更新";
+    btn.title=status.frozen?"":"源码运行模式不支持安装包自更新，请 git pull 升级";
+  }
+}
+async function loadAppUpdate(force){
+  try{
+    const status=await api(force?"/api/system/app-update/check":"/api/system/app-update",
+      force?{method:"POST"}:undefined);
+    renderAppUpdate(status);
+    if(status.progress&&status.progress.state==="downloading")pollAppUpdateProgress();
+  }catch(e){
+    const el=$("#appUpdateStatus"); if(el)el.textContent="检查更新失败："+e.message;
+  }
+}
+function pollAppUpdateProgress(){
+  if(appUpdateTimer){clearInterval(appUpdateTimer);appUpdateTimer=null;}
+  let tries=0;
+  appUpdateTimer=setInterval(async()=>{
+    if(appShutdown||++tries>600){clearInterval(appUpdateTimer);appUpdateTimer=null;return;}
+    try{
+      const status=await api("/api/system/app-update");
+      renderAppUpdate(status);
+      const st=status.progress&&status.progress.state;
+      if(st==="ready"||st==="error"||st==="done"||st==="idle"){
+        clearInterval(appUpdateTimer);appUpdateTimer=null;
+      }
+    }catch(e){}
+  },1000);
+}
+async function installAppUpdate(){
+  const ok=await accountConfirmOpen("立即更新",
+    "将关闭应用并运行安装器静默升级，完成后自动重启。请确认已保存工作。","立即更新");
+  if(!ok){const btn=$("#appUpdateDownload");if(btn)btn.disabled=false;return;}
+  try{
+    await api("/api/system/app-update/install",{method:"POST"});
+    const text=$("#appUpdateProgressText");if(text)text.textContent="正在安装，应用即将关闭…";
+  }catch(e){toast("安装失败："+e.message,"warn");}
+}
+async function downloadAppUpdate(){
+  const btn=$("#appUpdateDownload");if(btn)btn.disabled=true;
+  try{
+    const prog=appUpdateInfo&&appUpdateInfo.progress;
+    if(prog&&prog.state==="ready"){await installAppUpdate();return;}
+    await api("/api/system/app-update/download",{method:"POST"});
+    const text=$("#appUpdateProgressText");if(text)text.textContent="正在下载更新…";
+    pollAppUpdateProgress();
+  }catch(e){toast("更新失败："+e.message,"warn");if(btn)btn.disabled=false;}
 }
 
 /* ---- 热词表可视化编辑 ---- */
@@ -9313,6 +9442,8 @@ $("#setupConfirmCopyright").addEventListener("change",syncSetupConfirmButton);
 $("#setupConfirmSubmit").onclick=confirmSetupWizard;
 $("#setupConfirmDialog").addEventListener("cancel",e=>e.preventDefault());
 $("#diaDownload").onclick=downloadDiarizationModels;
+$("#appUpdateCheck").onclick=()=>loadAppUpdate(true);
+$("#appUpdateDownload").onclick=downloadAppUpdate;
 $("#termsEditor").addEventListener("toggle",()=>{
   if($("#termsEditor").open&&!termsLoaded)loadTerms();
 });

@@ -6212,7 +6212,7 @@ class FrontendV2Test(unittest.TestCase):
         self.assertTrue(r["initial"]["buttonDisabled"], "未选任务时导出按钮应禁用")
         self.assertEqual(r["initial"]["expanded"], "false")
         self.assertTrue(r["initial"]["menuHidden"], "未选任务时导出菜单应收起")
-        self.assertEqual(r["initial"]["items"], 4, "导出菜单应提供四种格式")
+        self.assertEqual(r["initial"]["items"], 5, "导出菜单应提供视频导出与四种格式")
         self.assertFalse(r["initial"]["legacyFormat"], "顶部不应再保留导出格式下拉框")
         self.assertFalse(r["initial"]["templateBar"], "模板/补充要求栏应删除")
         self.assertFalse(r["selected"]["buttonDisabled"])
@@ -9235,10 +9235,10 @@ class FrontendV2Test(unittest.TestCase):
         self.assertEqual(running["liveTitle"], running["liveText"],
                          "实时状态单行省略后需在 title 中保留全文")
         self.assertTrue(done["actsInsideMain"])
-        self.assertEqual(done["actCount"], 3,
-                         "本地已完成任务应只有重处理/暂停/删除")
-        self.assertEqual(running["actionTags"], ["pause", "link", "del"],
-                         "进行中任务应保留暂停、原链接、删除")
+        self.assertEqual(done["actCount"], 4,
+                         "本地已完成任务应有重处理/暂停/打开文件夹/删除")
+        self.assertEqual(running["actionTags"], ["pause", "link", "reveal", "del"],
+                         "进行中任务应保留暂停、原链接、打开文件夹、删除")
         css = r["css"]
         self.assertEqual(css["job"]["height"], "96px")
         self.assertEqual(css["job"]["box-sizing"], "border-box")

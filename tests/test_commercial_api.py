@@ -503,7 +503,7 @@ class ExportQaBatchTest(_ApiBase):
             "md": ("text/markdown", "# "),
             "srt": ("application/x-subrip", "00:00:01,000 --> 00:00:02,500"),
             "vtt": ("text/vtt", "WEBVTT"),
-            "txt": ("text/plain", "[01:05]"),
+            "txt": ("text/plain", "# "),
         }
         for fmt, (media_type, marker) in expectations.items():
             with self.subTest(fmt=fmt):
@@ -524,6 +524,50 @@ class ExportQaBatchTest(_ApiBase):
         with self.assertRaises(main.HTTPException) as caught:
             main.export_video("0" * 12, "md")
         self.assertEqual(caught.exception.status_code, 404)
+
+    def test_export_video_file_downloads_original_video(self):
+        vid = self._export_video()
+        video = os.path.join(self.temp.name, "clip.mp4")
+        with open(video, "wb") as f:
+            f.write(b"\x00" * 16)
+        with mock.patch.object(main, "_allowed_stream_path", return_value=video):
+            response = main.export_video_file(vid)
+        self.assertEqual(response.path, video)
+        self.assertIn("attachment", response.headers["content-disposition"])
+        self.assertIn(".mp4", response.headers["content-disposition"])
+
+    def test_export_video_file_missing_video_404(self):
+        vid = self._video()
+        with mock.patch.object(main, "_allowed_stream_path", return_value=None):
+            with self.assertRaises(main.HTTPException) as caught:
+                main.export_video_file(vid)
+        self.assertEqual(caught.exception.status_code, 404)
+
+    def test_reveal_opens_video_folder(self):
+        vid = self._export_video()
+        video = os.path.join(self.temp.name, "clip.mp4")
+        with open(video, "wb") as f:
+            f.write(b"x")
+        db.update(vid, video_path=video)
+        opened = []
+
+        def fake_startfile(path):
+            opened.append(path)
+
+        with mock.patch.object(main.os, "startfile", fake_startfile):
+            result = main.reveal_in_folder(vid)
+        self.assertTrue(result["ok"])
+        self.assertEqual(opened, [self.temp.name])
+
+    def test_delete_all_removes_all_videos(self):
+        a = self._video(title="甲", source="local://commercial-a")
+        b = self._video(title="乙", source="local://commercial-b")
+        with mock.patch.object(main, "_safe_remove_workdir", return_value=(True, "")):
+            result = main.remove_all()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["deleted"], 2)
+        self.assertIsNone(db.get(a))
+        self.assertIsNone(db.get(b))
 
     def test_qa_endpoints_roundtrip_and_clear(self):
         vid = self._video()
@@ -660,7 +704,7 @@ class ExportQaBatchTest(_ApiBase):
         self.assertEqual(get(f"/api/videos/{vid}/frames")[0], 200)
         status, body = get(f"/api/videos/{vid}/export", b"fmt=txt")
         self.assertEqual(status, 200)
-        self.assertIn(b"[00:01]", body)
+        self.assertIn(b"#", body, "txt 导出必须与 md 相同内容（Markdown），不再是逐字稿")
         with mock.patch.object(main, "create", return_value={
                 "id": "c" * 12, "platform": "local", "title": "x", "tags": []}):
             self.assertEqual(send("POST", "/api/videos/batch", {

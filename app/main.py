@@ -10,6 +10,7 @@ import queue
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -52,6 +53,7 @@ import worker
 import llm_summary
 import metadata
 import asr_config
+import app_update
 import bili_tools
 import cli_install
 import cli_runtime
@@ -174,6 +176,7 @@ BOOL_SETTING_KEYS = {
     "auto_summarize_enabled", "speaker_auto_name_enabled",
     "ocr_dedup_phash", "ocr_scene_detect",
     "translate_default_on", "subs_default_on",
+    "auto_update_enabled",
 }
 # 合规声明只能由安装向导专用端点写入；通用 PUT /api/settings 必须拒绝，
 # 否则等于绕过首次启动的隐私/版权确认。
@@ -705,6 +708,47 @@ class SettingsReq(BaseModel):
     values: dict
 
 
+# ------------------------------------------------------------------ 自动更新调度
+AUTO_UPDATE_INTERVAL_SECONDS = 6 * 3600
+
+
+def _auto_update_due(settings, frozen, active):
+    """自动更新触发条件：显式开启 + 安装版（冻结态）+ 当前无活动任务。"""
+    return bool(settings.get("auto_update_enabled")) and bool(frozen) and int(active) == 0
+
+
+def _auto_update_loop():
+    """后台周期检查；开启自动更新且空闲时自动下载并静默升级（随后停机）。
+
+    默认关闭（opt-in）；有任务在跑时推迟到空闲，绝不中断用户处理。
+    """
+    log = logging.getLogger("aivideo.update")
+    time.sleep(60)                      # 避开启动高峰再首检
+    while not _shutdown_scheduled:
+        try:
+            settings = db.get_settings()
+            if _auto_update_due(settings, runtime_paths.is_frozen(), worker.active_count()):
+                info = app_update.check_update(APP_VERSION, force=True)
+                if info.get("update_available") and worker.active_count() == 0:
+                    log.info("自动更新：发现 v%s，开始下载", info.get("latest"))
+                    app_update.start_download(info, base=_data_dir())
+                    for _ in range(1800):
+                        if app_update.progress()["state"] in ("ready", "error"):
+                            break
+                        time.sleep(1)
+                    if (app_update.progress()["state"] == "ready"
+                            and worker.active_count() == 0):
+                        app_update.apply_update(base=_data_dir())
+                        system_shutdown(ShutdownReq(reason="auto-update"))
+                        return
+        except Exception:               # noqa: BLE001 - 自动更新失败不影响主服务
+            log.warning("自动更新检查失败（已忽略）", exc_info=True)
+        for _ in range(AUTO_UPDATE_INTERVAL_SECONDS):
+            if _shutdown_scheduled:
+                return
+            time.sleep(1)
+
+
 def _startup():
     db.init()
     # 升级刷新：重装/升级不重跑首次向导，用户目录的插件副本会滞留旧版本；
@@ -751,6 +795,8 @@ def _startup():
             (db.now(), _OCR_RESTART_REASON, _VISION_RESTART_REASON)
         )
     worker.start()
+    threading.Thread(target=_auto_update_loop, name="app-auto-update",
+                     daemon=True).start()
 
 
 @app.get("/healthz")
@@ -817,6 +863,65 @@ def _cli_updates_with_install(payload):
 def system_cli_updates():
     """两个外部 CLI 的本机版本、最新版与兼容/升级提示（只读缓存）。"""
     return _cli_updates_with_install(cli_versions.current(_data_dir()))
+
+
+# ------------------------------------------------------------------ 应用自更新
+def _app_update_status(check=False):
+    info = app_update.check_update(APP_VERSION, force=check)
+    settings = db.get_settings()
+    return {
+        "current": APP_VERSION,
+        "frozen": runtime_paths.is_frozen(),
+        "auto_update_enabled": bool(settings.get("auto_update_enabled", False)),
+        "latest": info.get("latest", ""),
+        "update_available": bool(info.get("update_available")),
+        "asset_name": info.get("asset_name", ""),
+        "asset_size": info.get("asset_size", 0),
+        "notes_url": info.get("notes_url", ""),
+        "published_at": info.get("published_at", ""),
+        "error": info.get("error", ""),
+        "progress": app_update.progress(),
+    }
+
+
+@app.get("/api/system/app-update")
+def system_app_update():
+    """应用更新状态：当前/最新版本、是否可更新、下载进度、自动更新开关。"""
+    return _app_update_status()
+
+
+@app.post("/api/system/app-update/check")
+def system_app_update_check():
+    """强制重新检查更新（绕过缓存）。"""
+    return _app_update_status(check=True)
+
+
+@app.post("/api/system/app-update/download")
+def system_app_update_download():
+    """开始下载最新安装包；仅安装版（冻结态）且有可用更新时允许。"""
+    if not runtime_paths.is_frozen():
+        raise HTTPException(400, "源码运行模式不支持安装包自更新，请 git pull 升级")
+    info = app_update.check_update(APP_VERSION)
+    if not info.get("update_available") or not info.get("asset_url"):
+        raise HTTPException(409, "当前没有可用的新版本安装包")
+    try:
+        app_update.start_download(info, base=_data_dir())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    return _app_update_status()
+
+
+@app.post("/api/system/app-update/install")
+def system_app_update_install():
+    """运行已下载的安装器静默升级，随后优雅停机（安装器会重启应用）。"""
+    if not runtime_paths.is_frozen():
+        raise HTTPException(400, "源码运行模式不支持安装包自更新")
+    try:
+        app_update.apply_update(base=_data_dir())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    system_shutdown(ShutdownReq(reason="update"))
+    return {"ok": True, "installing": True}
 
 
 @app.get("/api/system/environment")
@@ -2356,11 +2461,14 @@ def _safe_remove_workdir(vid):
 
 @app.delete("/api/videos/{vid}")
 def remove(vid: str):
-    v = db.get(vid)
-    if not v:
+    if not db.get(vid):
         raise HTTPException(404, "任务不存在")
-    # 先删数据库记录（用户可见的主流程，必达），再 best-effort 清缓存与磁盘
-    # 避免缓存/磁盘清理失败导致任务删不掉（step34 P1）
+    disk_removed, disk_error = _delete_video(vid)
+    return {"ok": True, "disk_removed": disk_removed, "disk_error": disk_error}
+
+
+def _delete_video(vid):
+    """删除单个任务的数据库记录、缓存与磁盘产物；返回 (disk_removed, disk_error)。"""
     with db.conn() as c:
         c.execute("DELETE FROM videos WHERE id=?", (vid,))
         for t in db.TASK_TABLES:
@@ -2371,7 +2479,20 @@ def remove(vid: str):
     events.forget(vid)
     control.forget(vid)
     _forget_summary_lock(vid)
-    return {"ok": True, "disk_removed": disk_removed, "disk_error": disk_error}
+    return disk_removed, disk_error
+
+
+@app.delete("/api/videos")
+def remove_all():
+    """一键删除所有任务及其结果；返回实际删除数量。"""
+    ids = [row["id"] for row in db.list_videos(100000)]
+    for vid in ids:
+        try:
+            _delete_video(vid)
+        except Exception:          # noqa: BLE001 - 单个失败不阻断批量删除
+            logging.getLogger("aivideo.tasks").warning(
+                "批量删除跳过 %s", vid, exc_info=True)
+    return {"ok": True, "deleted": len(ids)}
 
 
 def _summary_entities(vid):
@@ -3198,16 +3319,16 @@ EXPORT_FORMATS = {
 
 
 def _export_content(vid, video, timeline, fmt):
-    if fmt == "md":
+    # TXT 与 MD 内容一致：都是「YAML + AI 总结 + 字幕/画面时间轴」的完整 Markdown，
+    # 只是扩展名/媒体类型不同；纯逐字稿已不再作为 txt 导出。
+    if fmt in ("md", "txt"):
         summary = db.get_summary(vid) or {}
         return exporter.export_markdown(video, timeline, summary)
     segments = timeline.get("segments") or []
     speakers = timeline.get("speakers") or []
     if fmt == "srt":
         return exporter.export_srt(segments, speakers)
-    if fmt == "vtt":
-        return exporter.export_vtt(segments, speakers)
-    return exporter.export_txt(segments, speakers)
+    return exporter.export_vtt(segments, speakers)
 
 
 @app.get("/api/videos/{vid}/export")
@@ -3229,6 +3350,54 @@ def export_video(vid: str, fmt: str = "md"):
     media_type = EXPORT_FORMATS[fmt][0]
     return Response(content, media_type=media_type,
                     headers={"Content-Disposition": disposition})
+
+
+@app.get("/api/videos/{vid}/export-video")
+def export_video_file(vid: str):
+    """视频导出：下载任务的原视频文件（附件下载）。"""
+    v = db.get(vid)
+    if not v:
+        raise HTTPException(404, "任务不存在")
+    path = _allowed_stream_path(vid, v, v.get("video_path") or "")
+    if not path:
+        raise HTTPException(404, "视频文件不存在")
+    title = metadata.clean_title(v.get("title") or "") or "视频"
+    ext = os.path.splitext(path)[1].lstrip(".") or "mp4"
+    filename = exporter.safe_filename(title, ext)
+    return FileResponse(path, media_type=_media_type(path), filename=filename)
+
+
+@app.post("/api/videos/{vid}/reveal")
+def reveal_in_folder(vid: str):
+    """在文件管理器中打开该任务视频所在文件夹（或 work/<vid> 产物目录）。"""
+    v = db.get(vid)
+    if not v:
+        raise HTTPException(404, "任务不存在")
+    target = None
+    candidates = [v.get("video_path") or ""]
+    if v.get("platform") == "local":
+        candidates.append(v.get("source") or "")
+    for candidate in candidates:
+        if not candidate:
+            continue
+        real = _realpath(candidate)
+        if real and os.path.isfile(real):
+            target = os.path.dirname(real)
+            break
+    if not target:
+        workdir = _realpath(os.path.join(_work_root(), vid))
+        if workdir and os.path.isdir(workdir):
+            target = workdir
+    if not target:
+        raise HTTPException(404, "找不到视频所在文件夹")
+    try:
+        if os.name == "nt":
+            os.startfile(target)      # noqa: S606 - 打开本机文件夹，目标已校验
+        else:
+            subprocess.Popen(["xdg-open", target])
+    except OSError as exc:
+        raise HTTPException(500, f"打开文件夹失败：{exc}") from exc
+    return {"ok": True, "path": target}
 
 
 # ------------------------------------------------------------------ Video Q&A

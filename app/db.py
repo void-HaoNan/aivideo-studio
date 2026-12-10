@@ -1826,6 +1826,9 @@ DEFAULT_SETTINGS = {
     "subs_font_size": 15,
     "subs_font_size_fullscreen": 25,
     "subs_bg_opacity": 62,
+    # 应用自动更新：开启后启动时检查 GitHub Releases 新版，空闲时自动下载并升级；
+    # 默认关闭（ opt-in），避免未经同意自动安装。
+    "auto_update_enabled": False,
 }
 
 # 已废止的设置键（开关行为固定进后台，老库迁移时清除，get_settings 不再返回）

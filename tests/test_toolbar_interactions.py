@@ -150,7 +150,7 @@ class ToolbarInteractionTest(unittest.TestCase):
     def test_export_menu_role_menu_keyboard_and_outside_click(self):
         r = self.run_scenario("toolbar_menu_keyboard")
         self.assertTrue(r["exists"], "缺少顶部导出菜单")
-        self.assertEqual(r["count"], 4, "导出菜单应提供四种格式")
+        self.assertEqual(r["count"], 5, "导出菜单应提供视频导出与四种格式")
         self.assertFalse(r["opened"]["hidden"])
         self.assertEqual(r["opened"]["expanded"], "true")
         self.assertTrue(r["opened"]["focusFirst"], "打开菜单后焦点应进入第一项")

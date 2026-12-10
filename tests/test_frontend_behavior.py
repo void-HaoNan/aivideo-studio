@@ -3274,7 +3274,7 @@ class FrontendBehaviorTest(unittest.TestCase):
         self.assertTrue(r["initial"]["buttonDisabled"], "未选任务时导出按钮应禁用")
         self.assertEqual(r["initial"]["expanded"], "false")
         self.assertTrue(r["initial"]["menuHidden"], "未选任务时导出菜单应收起")
-        self.assertEqual(r["initial"]["items"], 4, "导出菜单应提供四种格式")
+        self.assertEqual(r["initial"]["items"], 5, "导出菜单应提供视频导出与四种格式")
         self.assertTrue(r["initial"]["inHeader"], "导出按钮与菜单应位于顶部导入按钮之后")
         self.assertFalse(r["initial"]["legacyFormat"], "顶部不应再保留导出格式下拉框")
         self.assertFalse(r["legacyTemplateBar"], "模板/补充要求栏应删除")
@@ -4219,7 +4219,7 @@ class FrontendBehaviorTest(unittest.TestCase):
                          "任务行状态必须用 title 提供完整文本")
         self.assertNotIn("\n", local["status"]["text"])
         self.assertIn("⏱", local["elapsed"], "任务行应保留总耗时")
-        self.assertEqual(local["acts"], ["reprocess", "pause", "del"],
+        self.assertEqual(local["acts"], ["reprocess", "pause", "reveal", "del"],
                          "处理项由设置与重新处理负责，任务行不再保留 OCR 局部开关")
         self.assertTrue(local["statusBeforeActs"], "状态行应位于操作按钮之前")
         cloud = r["cloud"]["status"]

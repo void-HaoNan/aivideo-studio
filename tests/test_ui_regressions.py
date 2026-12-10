@@ -355,6 +355,52 @@ class PlatformAndSettingsContractTest(unittest.TestCase):
         self.assertNotRegex(CSS, r"html,body\{[^}]*background:var\(--bg\)")
         self.assertRegex(CSS, r"html\{[^}]*background:var\(--bg\)")
 
+    def test_app_update_settings_controls_present(self):
+        for element_id in ("appUpdateCheck", "appUpdateDownload", "setAutoUpdate",
+                           "appUpdateStatus", "appVersionCurrent", "appUpdateProgress",
+                           "appUpdateBox", "appUpdateNotes"):
+            self.assertIn(f'id="{element_id}"', HTML)
+        self.assertIn('name="auto_update_enabled"', HTML)
+        self.assertIn("auto_update_enabled", JS)
+        self.assertIn("/api/system/app-update", JS)
+        self.assertIn("function downloadAppUpdate", JS)
+        self.assertIn("function loadAppUpdate", JS)
+
+    def test_task_list_reveal_delete_all_and_export_video(self):
+        self.assertIn('id="deleteAllBtn"', HTML)
+        self.assertIn('data-act="reveal"', JS)
+        self.assertIn('id="i-folder"', HTML)
+        # 一键删除悬停样式与任务删除一致：图标变红 + 背景透明，边框不变色。
+        self.assertRegex(CSS, r"\.icon-btn\.danger:hover\{[^}]*color:var\(--err\)")
+        self.assertRegex(CSS, r"\.icon-btn\.danger:hover\{[^}]*background:transparent")
+        danger_rule = re.search(r"\.icon-btn\.danger:hover\{[^}]*\}", CSS).group(0)
+        self.assertNotIn("border-color:var(--err)", danger_rule,
+                         "悬停不得让边框变红")
+        self.assertIn("border-color:var(--glass-line-strong)", danger_rule)
+        self.assertIn('data-act="video"', HTML)
+        self.assertIn('/export-video', JS)
+        self.assertIn('function deleteAllTasks', JS)
+        self.assertIn('function exportVideo', JS)
+        self.assertIn('视频导出(.mp4)', HTML)
+        self.assertNotIn('与 Markdown 相同内容', HTML)
+        self.assertIn('总结导出', HTML)
+        self.assertIn('字幕导出', HTML)
+        self.assertLess(HTML.index('data-fmt="md"'), HTML.index('data-fmt="txt"'),
+                        "MD 与 TXT 应排在一起")
+        self.assertLess(HTML.index('data-fmt="txt"'), HTML.index('data-fmt="srt"'),
+                        "总结导出组应排在字幕导出组之前")
+        self.assertLess(HTML.index('data-fmt="srt"'), HTML.index('data-fmt="vtt"'))
+
+    def test_export_menu_no_default_highlight_on_click(self):
+        # 点击打开时 setExportMenuOpen 会聚焦第一项；裸 :focus 会把第一项高亮成
+        # 已选中。高亮只能由 :hover 或 :focus-visible（键盘导航）触发。
+        rule = re.search(
+            r'\.export-menu \[role="menuitem"\]:hover,[^{]*\{', CSS)
+        self.assertIsNotNone(rule)
+        self.assertNotIn(":focus,", rule.group(0),
+                         "菜单项高亮不得使用裸 :focus（会导致点击打开默认高亮第一项）")
+        self.assertIn(":focus-visible", rule.group(0))
+
     def test_player_volume_thumb_keeps_glossy_glow(self):
         # 音量滑块拇指的泛光（径向渐变高光）不得被抹平成纯色。
         self.assertRegex(CSS, r"\.vol-range::-webkit-slider-thumb\{[^}]*radial-gradient")
@@ -889,12 +935,14 @@ class TopExportAndStreamingContractTest(unittest.TestCase):
         self.assertIsNotNone(menu, "缺少导出菜单容器")
         self.assertIn('role="menu"', header)
         items = re.findall(r'<(?:button|a)[^>]*role="menuitem"[^>]*>', menu.group(1))
-        self.assertEqual(len(items), 4, "导出菜单应提供四种格式")
+        self.assertEqual(len(items), 5, "导出菜单应提供视频导出与四种格式")
+        self.assertTrue(any('data-act="video"' in item for item in items),
+                        "缺少视频导出菜单项")
         formats = []
         for item in items:
             matched = re.search(r'data-(?:export-)?fmt="([^"]+)"', item)
-            self.assertIsNotNone(matched, "菜单项缺少格式标记：%s" % item)
-            formats.append(matched.group(1))
+            if matched:
+                formats.append(matched.group(1))
         self.assertEqual(set(formats), {"md", "srt", "vtt", "txt"})
         self.assertNotIn("#exportFmt", JS, "脚本仍引用已删除的导出格式下拉框")
         self.assertNotIn("playlistBtn", JS, "脚本仍绑定已删除的分 P 按钮")

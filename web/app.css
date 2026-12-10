@@ -393,6 +393,7 @@ header .icon-btn{width:var(--ctrl-h);height:var(--ctrl-h);border-radius:var(--ct
           box-shadow:inset 0 1px 0 var(--glass-hi-soft);transition:color .15s,border-color .15s,background .15s}
 header .icon-btn .ico{width:17px;height:17px}
 .icon-btn:hover{color:var(--accent-ink);border-color:var(--accent);background:var(--accent-weak)}
+.icon-btn.danger:hover{color:var(--err);background:transparent;border-color:var(--glass-line-strong)}
 .top-actions{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .top-actions>.btn,.top-actions>.export-control{flex:none}
 /* 导出菜单：绝对定位于按钮下方，不依赖 Popover API；右对齐避免横向溢出 */
@@ -406,8 +407,10 @@ header .icon-btn .ico{width:17px;height:17px}
 .export-menu [role="menuitem"]{display:block;width:100%;min-width:0;padding:7px 10px;border:0;border-radius:7px;
   background:transparent;color:var(--text);font:inherit;font-size:var(--fs-small);text-align:left;
   white-space:normal;overflow-wrap:anywhere;cursor:pointer}
-.export-menu [role="menuitem"]:hover,.export-menu [role="menuitem"]:focus,.export-menu [role="menuitem"]:focus-visible{
+.export-menu [role="menuitem"]:hover,.export-menu [role="menuitem"]:focus-visible{
   background:var(--accent-weak);color:var(--accent-ink);outline:none}
+.export-group{display:block;padding:4px 10px 1px;font-size:var(--fs-aux);color:var(--text-3);
+  letter-spacing:.02em;cursor:default}
 .settings .task-options-card{position:relative}
 .settings #taskPreset{width:100%;height:var(--ctrl-h);padding:0 var(--s2);border:1px solid var(--glass-line-strong);border-radius:var(--ctrl-r);
   background:var(--glass-input);color:var(--text);font-size:var(--fs-small);outline:none}
