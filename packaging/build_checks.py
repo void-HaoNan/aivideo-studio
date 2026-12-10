@@ -12,7 +12,7 @@ import re
 import sys
 
 APP_NAME = "AIVideoStudio"
-APP_VERSION = "2.0.6"
+APP_VERSION = "2.0.7"
 ICON_NAME = "start.ico"
 VERSION_FILE_NAME = "version_info.txt"
 BUNDLE_DIRNAME = "THIRD_PARTY_BUNDLE"
