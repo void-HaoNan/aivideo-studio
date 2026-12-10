@@ -1,11 +1,11 @@
 Source Offer / 对应源码获取说明
 
 Project: 视频信息提取台 (AIVideoStudio)
-Version: 2.0.6
+Version: 2.0.7
 Repository: https://github.com/void-HaoNan/aivideo-studio
-Commit: 1434e4f185e96ea7efdadf1737c510f4e4454e8a
-Tag: v2.0.6
-Generated at (UTC): 2026-12-08T14:57:52.796021+00:00
+Commit: a4d247b7fce04ec1ac9b30ccdbc66617ba82c830
+Tag: v2.0.7
+Generated at (UTC): 2026-12-10T11:14:56.163861+00:00
 
 本文件是 GPL / LGPL 组件的书面源码获取说明。随本安装包分发的
 GPL/LGPL 二进制，其 Corresponding Source 可通过下面的项目源码归档与
@@ -14,8 +14,8 @@ GPL/LGPL 二进制，其 Corresponding Source 可通过下面的项目源码归�
 
 Corresponding Source / 项目对应源码
 
-源码 zip（.zip）：https://github.com/void-HaoNan/aivideo-studio/archive/1434e4f185e96ea7efdadf1737c510f4e4454e8a.zip
-源码 tarball（.tar.gz）：https://github.com/void-HaoNan/aivideo-studio/archive/1434e4f185e96ea7efdadf1737c510f4e4454e8a.tar.gz
+源码 zip（.zip）：https://github.com/void-HaoNan/aivideo-studio/archive/a4d247b7fce04ec1ac9b30ccdbc66617ba82c830.zip
+源码 tarball（.tar.gz）：https://github.com/void-HaoNan/aivideo-studio/archive/a4d247b7fce04ec1ac9b30ccdbc66617ba82c830.tar.gz
 
 归档地址中的引用必须是实际发布所用的 commit 或 tag。若本文件仍有
 未替换的 Commit/Tag/源码归档引用占位符，则它还不是有效的源码提供方式，
@@ -76,13 +76,13 @@ GPL/LGPL 许可全文随安装包放在 THIRD_PARTY_BUNDLE/licenses/，安装器
 Build Instructions / 构建说明
 
 1. 安装 Windows 10/11 x64、Python 3.12 与 Inno Setup 6.x。
-2. 执行 git clone https://github.com/void-HaoNan/aivideo-studio，然后执行 git checkout 1434e4f185e96ea7efdadf1737c510f4e4454e8a。
+2. 执行 git clone https://github.com/void-HaoNan/aivideo-studio，然后执行 git checkout a4d247b7fce04ec1ac9b30ccdbc66617ba82c830。
 3. 执行 python -m venv .venv，激活后执行
    pip install -r requirements.lock.txt。
 4. 准备与 vendor_binaries.json 版本一致的 ffmpeg/ffprobe，并放入 PATH
    或 packaging/vendor/。
 5. 运行 python packaging/make_source_offer.py --repo-url https://github.com/void-HaoNan/aivideo-studio
-   --version 2.0.6 --commit 1434e4f185e96ea7efdadf1737c510f4e4454e8a --tag v2.0.6
+   --version 2.0.7 --commit a4d247b7fce04ec1ac9b30ccdbc66617ba82c830 --tag v2.0.7
    生成 packaging/SOURCE_OFFER.md。
 6. 运行 pyinstaller --noconfirm --clean packaging/ai_video_studio.spec
    生成 dist/AIVideoStudio/。
