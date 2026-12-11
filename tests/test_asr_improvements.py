@@ -198,9 +198,9 @@ class LocalTranscribeTest(unittest.TestCase):
         self.assertEqual(holder["kwargs"]["no_repeat_ngram_size"], 4)
 
     def test_word_timestamps_enable_precise_segmentation(self):
-        seg = _FakeSegment(0.0, 10.0, "你好世界")
-        seg.words = [types.SimpleNamespace(word="你好", start=0.0, end=1.0),
-                     types.SimpleNamespace(word="世界", start=3.0, end=4.0)]
+        seg = _FakeSegment(0.0, 10.0, "甲" * 25 + "乙" * 25)
+        seg.words = [types.SimpleNamespace(word="甲" * 25, start=0.0, end=1.0),
+                     types.SimpleNamespace(word="乙" * 25, start=3.0, end=4.0)]
         holder = {}
         fake, _ = _fake_module([seg], holder)
         with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
@@ -211,10 +211,35 @@ class LocalTranscribeTest(unittest.TestCase):
         self.assertTrue(holder["kwargs"]["word_timestamps"],
                         "开启拆分时默认启用词时间戳")
         self.assertTrue(result["meta"]["word_timestamps"])
-        self.assertEqual([s["text"] for s in result["segments"]], ["你好", "世界"],
-                         "词间停顿 2 秒应断成两段")
+        self.assertEqual([s["text"] for s in result["segments"]],
+                         ["甲" * 25, "乙" * 25], "词间停顿 2 秒应断成两段")
         self.assertEqual(result["segments"][1]["start"], 3.0,
                          "时间戳取词的真实时刻，而非字符比例估算")
+
+    def test_short_whisper_segments_merge_into_coherent_subtitles(self):
+        # VAD 把口语切成多个短段：跨段合并后不应仍是 2-8 字碎段。
+        pieces = ["我就是这样", "写完再打开", "让它找找", "找出问题",
+                  "我还得回到", "让接着改", "后来我发现", "这样很麻烦"]
+        segs = []
+        t = 0.0
+        for piece in pieces:
+            s = _FakeSegment(t, t + 0.5, piece)
+            s.words = [types.SimpleNamespace(word=piece, start=t, end=t + 0.5)]
+            segs.append(s)
+            t += 1.3
+        holder = {}
+        fake, _ = _fake_module(segs, holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu"}, "models")
+        texts = [s["text"] for s in result["segments"]]
+        self.assertEqual("".join(texts), "".join(pieces))
+        self.assertGreater(len(texts), 1)
+        for text in texts[:-1]:
+            self.assertGreaterEqual(len(text), 12,
+                                    "短段应跨段合并，不得过度碎片化：%r" % text)
 
     def test_non_16k_audio_falls_back_to_file_path(self):
         other = os.path.join(self.temp.name, "audio.8k.wav")
@@ -346,12 +371,13 @@ class HfEndpointTest(unittest.TestCase):
 
 class WordSegmentTest(unittest.TestCase):
     def test_pause_breaks_with_accurate_timestamps(self):
-        words = [{"word": "你好", "start": 0.0, "end": 1.0},
-                 {"word": "世界", "start": 2.5, "end": 3.5}]
+        # 段长达到最小段长后，停顿处断刀，时间戳取词真实时刻。
+        words = [{"word": "甲" * 25, "start": 0.0, "end": 1.0},
+                 {"word": "乙" * 8, "start": 2.5, "end": 3.5}]
         parts = asr_backends.segment_by_words(words, max_chars=80, pause_gap=0.6)
         self.assertEqual(len(parts), 2)
-        self.assertEqual(parts[0], {"start": 0.0, "end": 1.0, "text": "你好"})
-        self.assertEqual(parts[1], {"start": 2.5, "end": 3.5, "text": "世界"})
+        self.assertEqual(parts[0], {"start": 0.0, "end": 1.0, "text": "甲" * 25})
+        self.assertEqual(parts[1], {"start": 2.5, "end": 3.5, "text": "乙" * 8})
 
     def test_char_budget_breaks(self):
         words = [{"word": "甲" * 10, "start": float(i), "end": float(i + 1)}
@@ -362,12 +388,15 @@ class WordSegmentTest(unittest.TestCase):
         self.assertEqual("".join(p["text"] for p in parts), "甲" * 60)
 
     def test_sentence_punctuation_breaks(self):
-        words = [{"word": "第一句话比较长。", "start": 0.0, "end": 2.0},
-                 {"word": "第二句话也比较长！", "start": 2.0, "end": 4.0},
-                 {"word": "第三句同样很长？", "start": 4.0, "end": 6.0}]
+        # 句长达到最小段长后，句末标点处断刀（短句会先合并）。
+        s1 = "第一句话的内容相当长包含了非常多的细节信息。"
+        s2 = "第二句话的内容同样很长也包含了许多细节信息！"
+        s3 = "第三句话的内容依旧很长细节信息也非常丰富？"
+        words = [{"word": s1, "start": 0.0, "end": 2.0},
+                 {"word": s2, "start": 2.0, "end": 4.0},
+                 {"word": s3, "start": 4.0, "end": 6.0}]
         parts = asr_backends.segment_by_words(words, max_chars=80, pause_gap=5.0)
-        self.assertEqual([p["text"] for p in parts],
-                         ["第一句话比较长。", "第二句话也比较长！", "第三句同样很长？"])
+        self.assertEqual([p["text"] for p in parts], [s1, s2, s3])
         self.assertEqual(parts[0]["end"], 2.0)
         self.assertEqual(parts[1]["start"], 2.0)
 

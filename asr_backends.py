@@ -477,6 +477,8 @@ def segment_by_words(words, max_chars=80, max_duration=15.0, pause_gap=0.6):
         pause_gap = float(pause_gap)
     except (TypeError, ValueError):
         pause_gap = 0.6
+    # 最小段长：短段先合并，达到最小长度后才在句末/停顿断刀，避免 2-8 字碎段。
+    min_chars = max(12, max_chars // 4)
     parts, cur, cur_text = [], [], ""
     cur_start = None
     prev_end = None
@@ -500,8 +502,10 @@ def segment_by_words(words, max_chars=80, max_duration=15.0, pause_gap=0.6):
             continue
         if we < ws:
             we = ws
-        if cur and prev_end is not None and ws - prev_end >= pause_gap:
-            flush()
+        if cur and prev_end is not None:
+            gap = ws - prev_end
+            if gap >= pause_gap and len(cur_text.strip()) >= min_chars:
+                flush()
         if cur and (len(cur_text) + len(word) > max_chars
                     or we - cur_start > max_duration):
             flush()
@@ -511,10 +515,19 @@ def segment_by_words(words, max_chars=80, max_duration=15.0, pause_gap=0.6):
         cur_text += word
         prev_end = we
         stripped = cur_text.strip()
-        if stripped and stripped[-1] in "。！？；!?;":
+        if stripped and stripped[-1] in "。！？；!?;" and len(stripped) >= min_chars:
             flush()
     flush()
-    return parts
+    # 字符预算硬切可能留下极小尾巴（也切开英文词）：把过短尾段并入前一段。
+    merge_min = max(4, min_chars // 3)
+    merged = []
+    for part in parts:
+        if merged and len(part["text"]) < merge_min:
+            merged[-1]["text"] += part["text"]
+            merged[-1]["end"] = part["end"]
+        else:
+            merged.append(part)
+    return merged
 
 
 _MODEL_CACHE = {}          # (model, device, compute, dir) -> WhisperModel
@@ -686,6 +699,30 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         segments = list(emitted)
         skip = len(emitted)
         seen = 0
+        # 跨 whisper 段累积词：VAD 常把口语切成很短的段，逐段断句会碎成 2-8 字。
+        # 先把短段的词拼起来，累积到约半预算或句末再统一断句，产出连贯字幕。
+        pending = []
+        pending_chars = 0
+        merge_target = max(20, max_chars // 2)
+
+        def emit_parts(parts):
+            nonlocal seen
+            for part in parts:
+                if seen < skip:
+                    seen += 1
+                    continue
+                segments.append(part)
+                if on_segment:
+                    _emit_segment(on_segment, part, len(segments) - 1, "local")
+                emitted.append(part)
+
+        def flush_pending():
+            nonlocal pending, pending_chars
+            if pending:
+                emit_parts(segment_by_words(pending, max_chars, max_duration,
+                                            pause_gap))
+            pending, pending_chars = [], 0
+
         # 关键：保持生成器懒消费，每产出一段立刻回调，而不是等全部完成
         iterator = iter(seg_iter)
         while True:
@@ -700,24 +737,19 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
                    "text": s.text.strip()}
             words = getattr(s, "words", None)
             if split_enabled and words:
-                # 词时间戳精确断句：真实时刻+停顿/句末/预算，小数天然完整。
-                wlist = [{"word": w.word, "start": w.start, "end": w.end}
-                         for w in words]
-                parts = segment_by_words(wlist, max_chars, max_duration, pause_gap)
-                if not parts:
-                    parts = [seg]
-            elif split_enabled:
-                parts = refine_segments([seg], max_chars, max_duration)
+                pending.extend({"word": w.word, "start": w.start, "end": w.end}
+                               for w in words)
+                pending_chars += len(seg["text"])
+                ends_sentence = bool(seg["text"]) and seg["text"][-1] in "。！？；!?;"
+                if pending_chars >= max_chars or (ends_sentence
+                                                  and pending_chars >= merge_target):
+                    flush_pending()
             else:
-                parts = [seg]
-            for part in parts:
-                if seen < skip:
-                    seen += 1
-                    continue
-                segments.append(part)
-                if on_segment:
-                    _emit_segment(on_segment, part, len(segments) - 1, "local")
-                emitted.append(part)
+                flush_pending()
+                parts = (refine_segments([seg], max_chars, max_duration)
+                         if split_enabled else [seg])
+                emit_parts(parts)
+        flush_pending()
         return segments
 
     try:
