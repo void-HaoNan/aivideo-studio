@@ -11,7 +11,7 @@
   "bili": {
     "installed": true,
     "version": "1.0.4",
-    "latest": null,
+    "latest": "1.0.4",
     "update_available": false,
     "compatible": true,
     "install_url": "https://github.com/qwerprog/bili-tools/releases/latest"
