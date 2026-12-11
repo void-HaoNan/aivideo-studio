@@ -431,6 +431,41 @@ class WordSegmentTest(unittest.TestCase):
         self.assertEqual(parts[0]["start"], 0.0)
         self.assertEqual(parts[0]["end"], 9.0)
 
+    def test_merge_never_exceeds_char_budget(self):
+        # 极小尾段并入前段时不得突破字符预算（旧实现会把 3 字尾并进 18 字头成 21 字）。
+        words = [{"word": "甲", "start": i * 0.2, "end": (i + 1) * 0.2}
+                 for i in range(21)]
+        parts = asr_backends.segment_by_words(words, max_chars=20,
+                                              max_duration=15.0, pause_gap=5.0)
+        self.assertEqual("".join(p["text"] for p in parts), "甲" * 21)
+        self.assertTrue(all(len(p["text"]) <= 20 for p in parts),
+                        [len(p["text"]) for p in parts])
+
+    def test_merge_never_absorbs_stretched_word(self):
+        # 末词时间戳被拉长（跨静音）时，合并不得把它吞进前段而继承超时长尾。
+        words = [{"word": "甲", "start": i * 0.2, "end": (i + 1) * 0.2}
+                 for i in range(28)]
+        words.append({"word": "乙", "start": 5.6, "end": 30.0})
+        words.append({"word": "丙", "start": 30.02, "end": 30.2})
+        parts = asr_backends.segment_by_words(words, max_chars=40,
+                                              max_duration=7.0, pause_gap=0.6)
+        self.assertEqual("".join(p["text"] for p in parts), "甲" * 28 + "乙丙")
+        stretched = next(p for p in parts if "乙" in p["text"])
+        self.assertLess(len(stretched["text"]), 10,
+                        "拉长词被合并进长前段：%r" % stretched["text"])
+
+    def test_overlapping_parts_are_clamped(self):
+        # 相邻词时间戳交错时，前段 end 须钳到后段 start，避免字幕重叠。
+        words = [{"word": "甲", "start": i * 0.2, "end": (i + 1) * 0.2}
+                 for i in range(20)]
+        words[17]["end"] = 4.0
+        words.append({"word": "乙", "start": 3.8, "end": 4.5})
+        parts = asr_backends.segment_by_words(words, max_chars=20,
+                                              max_duration=15.0, pause_gap=5.0)
+        for a, b in zip(parts, parts[1:]):
+            self.assertLessEqual(a["end"], b["start"] + 1e-6,
+                                 "重叠：%r -> %r" % (a, b))
+
 
 class RefineSegmentsTest(unittest.TestCase):
     def test_short_segment_is_unchanged(self):

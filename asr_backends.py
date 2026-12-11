@@ -602,14 +602,26 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
             flush()
     flush()
     # 字符预算硬切可能留下极小尾巴（也切开英文词）：把过短尾段并入前一段。
-    merge_min = max(4, min_chars // 3)
+    # 合并必须仍满足字符/时长预算——否则被拉长的词尾时间戳（whisper 把末词
+    # 对齐到跨静音的段尾）会经合并继承进前段，击穿 max_duration/max_chars。
+    merge_min = max(5, min_chars // 3)
     merged = []
     for part in parts:
         if merged and len(part["text"]) < merge_min:
-            merged[-1]["text"] += part["text"]
-            merged[-1]["end"] = part["end"]
-        else:
-            merged.append(part)
+            prev = merged[-1]
+            new_len = len(prev["text"]) + len(part["text"])
+            new_dur = part["end"] - prev["start"]
+            if new_len <= max_chars and new_dur <= max_duration:
+                prev["text"] += part["text"]
+                prev["end"] = part["end"]
+                continue
+        merged.append(part)
+    # 词时间戳可能相邻重叠（whisper 对 BPE 子词给出的 end/start 交错）：
+    # 把前段 end 钳到后段 start，避免两条字幕同时显示。
+    for i in range(len(merged) - 1):
+        nxt_start = merged[i + 1]["start"]
+        if merged[i]["end"] > nxt_start:
+            merged[i]["end"] = round(max(merged[i]["start"], nxt_start), 3)
     return merged
 
 
@@ -736,10 +748,13 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         hotwords = ""
     # 抑制识别重复：重复惩罚 + 禁止重复 n-gram。Whisper 在长/噪声音频段容易
     # 循环复读，condition_on_previous_text=False 只防跨段传播，段内循环靠这两项。
+    # 惩罚默认 1.05（而非 1.1）：实测 1.1 与 ngram=3 叠加会让解码器在含背景音乐的
+    # 语段提前终止，整段语音被跳过（丢内容）并把末词时间戳拉长跨静音；降到 1.05
+    # 保留 ngram=3 硬阻断防复读，同时找回丢失内容。第一代无抑制即正常，此为折中。
     try:
-        repetition_penalty = float(conf.get("repetition_penalty", 1.1))
+        repetition_penalty = float(conf.get("repetition_penalty", 1.05))
     except (TypeError, ValueError):
-        repetition_penalty = 1.1
+        repetition_penalty = 1.05
     if repetition_penalty < 1.0:
         repetition_penalty = 1.0
     try:
