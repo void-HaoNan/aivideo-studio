@@ -624,6 +624,18 @@ class PyInstallerSpecTest(unittest.TestCase):
             self.assertTrue((assets / "silero_vad_v6.onnx").is_file(),
                             "venv 内 faster_whisper/assets 缺失")
 
+    def test_spec_bundles_jieba_dict_without_pycache_or_lac(self):
+        """jieba 词典是包数据：缺它字幕断句回退字级硬切；但不得把
+        __pycache__ 字节码缓存与 lac_small（paddle 专用、未声明）模型打进包。"""
+        self.assertIn('find_spec("jieba")', self.source)
+        self.assertIn('"__pycache__" in _rel.parts', self.source)
+        self.assertIn('_rel.parts[0] == "lac_small"', self.source)
+        spec = importlib.util.find_spec("jieba")
+        if spec and spec.submodule_search_locations:
+            jieba_dir = Path(list(spec.submodule_search_locations)[0])
+            self.assertTrue((jieba_dir / "dict.txt").is_file(),
+                            "venv 内 jieba/dict.txt 缺失")
+
     def test_spec_uses_compliance_hook_and_cpu_only_switch(self):
         for token in ("cf.compliance_excludes", "cf.filter_binaries",
                       "cf.filter_datas", "cf.cpu_only_enabled",
@@ -1797,8 +1809,8 @@ class InstallerAndRequirementsTest(unittest.TestCase):
             if "==" in line:
                 name, version = line.split("==", 1)
                 lock[name.strip()] = version.strip()
-        self.assertEqual(len(lock), 38,
-                         "锁文件包数变化时需同步 THIRD_PARTY_NOTICES 的 38 包声明")
+        self.assertEqual(len(lock), 39,
+                         "锁文件包数变化时需同步 THIRD_PARTY_NOTICES 的 39 包声明")
         qt_packages = ("PySide6", "PySide6-Addons",
                        "PySide6-Essentials", "shiboken6")
         versions = {name: lock.get(name) for name in qt_packages}

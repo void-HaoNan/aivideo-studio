@@ -100,6 +100,21 @@ if _fw_spec and _fw_spec.submodule_search_locations:
     if _fw_assets.is_dir():
         datas.append((str(_fw_assets), os.path.join("faster_whisper", "assets")))
 
+# jieba 中文分词词典（dict.txt 等）是包数据：字幕按词边界断句需要它，
+# 只打 .py 会在 initialize() 时找不到词典而回退到字级硬切。
+# 排除 __pycache__（版本相关字节码缓存）与 lac_small（paddle 模式专用模型
+# 权重，paddlepaddle 不在依赖内用不到，且会带入未声明的模型权重）。
+_jieba_spec = importlib.util.find_spec("jieba")
+if _jieba_spec and _jieba_spec.submodule_search_locations:
+    _jieba_dir = Path(list(_jieba_spec.submodule_search_locations)[0])
+    for _f in _jieba_dir.rglob("*"):
+        if not _f.is_file() or _f.suffix in (".py", ".pyc"):
+            continue
+        _rel = _f.relative_to(_jieba_dir)
+        if "__pycache__" in _rel.parts or _rel.parts[0] == "lac_small":
+            continue
+        datas.append((str(_f), str(Path("jieba") / _rel.parent)))
+
 # GPL/LGPL 源码获取说明是发布物的一部分：默认缺失即终止构建（发布门禁同样
 # 默认要求）；仅本地开发构建可显式设置 AIVIDEO_REQUIRE_SOURCE_OFFER=0 跳过，
 # 并会打印“非发布构建”警告。
@@ -142,6 +157,10 @@ hiddenimports = [
     "douyin_grab",
     "diarize_cli",
     "asr_backends",
+    "jieba",
+    "jieba.finalseg",
+    "jieba.posseg",
+    "jieba.analyse",
     "ocr_frames",
     "rapidocr_onnxruntime",
     "sherpa_onnx",

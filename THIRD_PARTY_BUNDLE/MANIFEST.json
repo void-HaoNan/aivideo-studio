@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-10T11:19:59.557869+00:00",
-  "package_count": 63,
+  "generated_at": "2026-12-11T12:04:47.168205+00:00",
+  "package_count": 64,
   "missing_license": [
     {
       "name": "ctranslate2",
@@ -10,6 +10,10 @@
     {
       "name": "flatbuffers",
       "version": "25.12.19"
+    },
+    {
+      "name": "jieba",
+      "version": "0.42.1"
     },
     {
       "name": "PySide6",
@@ -347,6 +351,14 @@
         }
       ],
       "missing": false
+    },
+    {
+      "name": "jieba",
+      "version": "0.42.1",
+      "license": "MIT",
+      "package_dir": "jieba-0.42.1",
+      "files": [],
+      "missing": true
     },
     {
       "name": "numpy",

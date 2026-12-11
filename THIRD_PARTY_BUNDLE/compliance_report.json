@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-10T11:20:03.919692+00:00",
+  "generated_at": "2026-12-11T12:04:50.942094+00:00",
   "tool": "packaging/collect_notices.py",
   "python": "3.12.10",
   "platform": "Windows-11-10.0.26300-SP0",
   "cpu_only": false,
-  "package_count": 63,
+  "package_count": 64,
   "license_file_count": 114,
   "missing_license": [
     {
@@ -15,6 +15,10 @@
     {
       "name": "flatbuffers",
       "version": "25.12.19"
+    },
+    {
+      "name": "jieba",
+      "version": "0.42.1"
     },
     {
       "name": "PySide6",
@@ -436,6 +440,14 @@
         }
       ],
       "missing": false
+    },
+    {
+      "name": "jieba",
+      "version": "0.42.1",
+      "license": "MIT",
+      "package_dir": "jieba-0.42.1",
+      "files": [],
+      "missing": true
     },
     {
       "name": "numpy",

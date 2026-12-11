@@ -16,7 +16,7 @@
 - [0. 结论摘要](#0-结论摘要)
 - [1. 本项目自身许可](#1-本项目自身许可)
 - [2. 前端与静态资源](#2-前端与静态资源)
-- [3. 锁定的 Python 包（38 个）](#3-锁定的-python-包38-个)
+- [3. 锁定的 Python 包（39 个）](#3-锁定的-python-包39-个)
 - [4. 额外环境包（21 个）](#4-额外环境包21-个)
 - [5. 随 Python 包分发的二进制与内置库](#5-随-python-包分发的二进制与内置库)
 - [6. 模型权重与模型文件](#6-模型权重与模型文件)
@@ -32,10 +32,10 @@
 
 ### 0.1 依赖覆盖
 
-- **锁定包**：`requirements.lock.txt` 共 38 行，全部为精确版本锁定（其中也包含传递依赖）；逐项列于第 3 节。CUDA 变体的 4 个 NVIDIA 包不在该文件内，列于 3.2。
-- **Qt 运行时**：`PySide6`、`PySide6-Addons`、`PySide6-Essentials`、`shiboken6` 固定在 6.8.3（LGPL-3.0），供首次设置向导使用。38 个锁定包（含这 4 个 PySide6 包）在当前 `.venv` 中均已安装，合计 59 个发行包。
+- **锁定包**：`requirements.lock.txt` 共 39 行，全部为精确版本锁定（其中也包含传递依赖）；逐项列于第 3 节。CUDA 变体的 4 个 NVIDIA 包不在该文件内，列于 3.2。
+- **Qt 运行时**：`PySide6`、`PySide6-Addons`、`PySide6-Essentials`、`shiboken6` 固定在 6.8.3（LGPL-3.0），供首次设置向导使用。39 个锁定包（含这 4 个 PySide6 包）在当前 `.venv` 中均已安装，合计 60 个发行包。
 - **额外环境包**：当前 `.venv` 中另有 21 个发行包（运行期传递依赖、构建工具、CUDA 变体），逐项列于第 4 节。
-- **覆盖核对**：`.venv` 内 `importlib.metadata.distributions()` 共 **59** 个发行包；与“38 个已安装的锁定包 + 21 个额外环境包”按规范化名称比对后，**无漏项、无额外包**（`huggingface-hub`/`huggingface_hub`、`sherpa-onnx`/`sherpa_onnx`、`typing-extensions`/`typing_extensions`、`pydantic-core`/`pydantic_core` 只是名称规范化差异）。
+- **覆盖核对**：`.venv` 内 `importlib.metadata.distributions()` 共 **60** 个发行包；与“39 个已安装的锁定包 + 21 个额外环境包”按规范化名称比对后，**无漏项、无额外包**（`huggingface-hub`/`huggingface_hub`、`sherpa-onnx`/`sherpa_onnx`、`typing-extensions`/`typing_extensions`、`pydantic-core`/`pydantic_core` 只是名称规范化差异）。
 - **随包外部工具**：ffmpeg/ffprobe 由 `packaging/vendor_tools.py` 从构建机收集，yt-dlp 由 `yt_dlp` 包构建独立 exe；二者不属于 pip 发行包，见第 7、8 节。
 
 ### 0.2 不是“全部 MIT”
@@ -125,9 +125,9 @@ Copyright (c) 2013-2023 Cole Bemis
 
 ---
 
-## 3. 锁定的 Python 包（38 个）
+## 3. 锁定的 Python 包（39 个）
 
-版本取自 `requirements.lock.txt`；许可取自 `.venv` 中对应包的 `METADATA`（`License-Expression` 优先，其次 `License`/分类器）与包内许可文件。第 5 节说明随 wheel 分发的二进制。CPU-only 是默认变体；CUDA 变体的 4 个 NVIDIA 包见 3.2。38 个锁定包在当前 `.venv` 中均已安装，PySide6 四项为 6.8.3。
+版本取自 `requirements.lock.txt`；许可取自 `.venv` 中对应包的 `METADATA`（`License-Expression` 优先，其次 `License`/分类器）与包内许可文件。第 5 节说明随 wheel 分发的二进制。CPU-only 是默认变体；CUDA 变体的 4 个 NVIDIA 包见 3.2。39 个锁定包在当前 `.venv` 中均已安装，PySide6 四项为 6.8.3。
 
 | # | 组件 | 版本 | 许可证（核验值） | 上游 | 备注 |
 |---:|---|---|---|---|---|
@@ -147,28 +147,29 @@ Copyright (c) 2013-2023 Cole Bemis
 | 14 | httpx2 | 2.16.2 | BSD-3-Clause | <https://github.com/pydantic/httpx2> | 同上 |
 | 15 | huggingface-hub | 2.4.0 | Apache-2.0 | <https://github.com/huggingface/huggingface_hub> | |
 | 16 | idna | 3.20 | BSD-3-Clause | <https://github.com/kjd/idna> | |
-| 17 | numpy | 2.5.5 | **BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0** | <https://github.com/numpy/numpy> | wheel 内置 OpenBLAS、MSVC 运行库，见 5.6 |
-| 18 | onnxruntime | 1.32.0 | MIT | <https://github.com/microsoft/onnxruntime> | wheel 内附 `ThirdPartyNotices.txt`，见 5.3 |
-| 19 | opencv-python | 5.1.0.95 | **Apache-2.0**（OpenCV 库）+ **MIT**（Python 包装层） | <https://github.com/opencv/opencv-python> | 内置 `opencv_videoio_ffmpeg510_64.dll`（FFmpeg，LGPL-2.1），见 5.2 |
-| 20 | packaging | 26.4 | **Apache-2.0 OR BSD-2-Clause** | <https://github.com/pypa/packaging> | 双许可，二选一 |
-| 21 | pillow | 13.0.0 | **MIT-CMU** | <https://github.com/python-pillow/Pillow> | 静态捆绑 FreeType/FriBiDi 等，见 5.8 |
-| 22 | playwright | 1.65.2 | Apache-2.0 | <https://github.com/microsoft/playwright-python> | 仅用于驱动本机 Edge；不下载浏览器；wheel 内含 Playwright driver（Node.js + JS），见 5.12 |
-| 23 | protobuf | 7.36.2 | BSD-3-Clause | <https://github.com/protocolbuffers/protobuf> | 元数据写作 “3-Clause BSD License” |
-| 24 | pydantic | 2.14.4 | MIT | <https://github.com/pydantic/pydantic> | |
-| 25 | PySide6 | 6.8.3 | **LGPL-3.0**（上游同时提供 GPL-3.0 与商业许可） | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | 首次设置向导的 Qt 绑定；许可全文见 `packaging/licenses/LGPL-3.0.txt` |
-| 26 | PySide6-Addons | 6.8.3 | **LGPL-3.0**；部分 Qt 附加模块为 GPL-3.0/商业双许可 | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | 构建机安装时收集全部子模块/动态库（含 Addons 中 GPL 模块）；GPL 模块由本项目 GPL-3.0-or-later 与 `SOURCE_OFFER.md` 覆盖 |
-| 27 | PySide6-Essentials | 6.8.3 | **LGPL-3.0** | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | QtCore/QtGui/QtWidgets 等基础模块 |
-| 28 | pyyaml | 6.0.4 | MIT | <https://github.com/yaml/pyyaml> | |
-| 29 | rapidocr-onnxruntime | 1.4.4 | Apache-2.0 | <https://github.com/RapidAI/RapidOCR> | wheel 内置 PP-OCRv4 ONNX 模型，见 6.5；wheel 未附 `LICENSE` |
-| 30 | sherpa-onnx | 2.0.3 | Apache-2.0 | <https://github.com/k2-fsa/sherpa-onnx> | 依赖 `sherpa-onnx-core`，见 5.5 |
-| 31 | shiboken6 | 6.8.3 | **LGPL-3.0** | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | PySide6 的 C++ 绑定生成器运行时 |
-| 32 | starlette | 1.10.0 | BSD-3-Clause | <https://github.com/Kludex/starlette> | |
-| 33 | tokenizers | 0.23.3 | Apache-2.0 | <https://github.com/huggingface/tokenizers> | wheel 未附 `LICENSE` 文件 |
-| 34 | tqdm | 4.70.1 | **MPL-2.0 AND MIT** | <https://github.com/tqdm/tqdm> | 文件级 copyleft；不同文件分别适用 MPL-2.0 或 MIT |
-| 35 | truststore | 0.10.5 | MIT | <https://github.com/sethmlarson/truststore> | |
-| 36 | typing-extensions | 4.16.0 | **PSF-2.0** | <https://github.com/python/typing_extensions> | 与 Python 相同的 PSF 许可 |
-| 37 | uvicorn | 0.54.0 | BSD-3-Clause | <https://github.com/Kludex/uvicorn> | |
-| 38 | yt-dlp | 2026.11.23 | **Unlicense** | <https://github.com/yt-dlp/yt-dlp> | 公共领域式许可，无署名强制要求；安装包会构建独立 `yt-dlp.exe` |
+| 17 | jieba | 0.42.1 | MIT | <https://github.com/fxsjy/jieba> | 中文分词，字幕按词边界断句；wheel 未附 `LICENSE` 文件 |
+| 18 | numpy | 2.5.5 | **BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0** | <https://github.com/numpy/numpy> | wheel 内置 OpenBLAS、MSVC 运行库，见 5.6 |
+| 19 | onnxruntime | 1.32.0 | MIT | <https://github.com/microsoft/onnxruntime> | wheel 内附 `ThirdPartyNotices.txt`，见 5.3 |
+| 20 | opencv-python | 5.1.0.95 | **Apache-2.0**（OpenCV 库）+ **MIT**（Python 包装层） | <https://github.com/opencv/opencv-python> | 内置 `opencv_videoio_ffmpeg510_64.dll`（FFmpeg，LGPL-2.1），见 5.2 |
+| 21 | packaging | 26.4 | **Apache-2.0 OR BSD-2-Clause** | <https://github.com/pypa/packaging> | 双许可，二选一 |
+| 22 | pillow | 13.0.0 | **MIT-CMU** | <https://github.com/python-pillow/Pillow> | 静态捆绑 FreeType/FriBiDi 等，见 5.8 |
+| 23 | playwright | 1.65.2 | Apache-2.0 | <https://github.com/microsoft/playwright-python> | 仅用于驱动本机 Edge；不下载浏览器；wheel 内含 Playwright driver（Node.js + JS），见 5.12 |
+| 24 | protobuf | 7.36.2 | BSD-3-Clause | <https://github.com/protocolbuffers/protobuf> | 元数据写作 “3-Clause BSD License” |
+| 25 | pydantic | 2.14.4 | MIT | <https://github.com/pydantic/pydantic> | |
+| 26 | PySide6 | 6.8.3 | **LGPL-3.0**（上游同时提供 GPL-3.0 与商业许可） | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | 首次设置向导的 Qt 绑定；许可全文见 `packaging/licenses/LGPL-3.0.txt` |
+| 27 | PySide6-Addons | 6.8.3 | **LGPL-3.0**；部分 Qt 附加模块为 GPL-3.0/商业双许可 | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | 构建机安装时收集全部子模块/动态库（含 Addons 中 GPL 模块）；GPL 模块由本项目 GPL-3.0-or-later 与 `SOURCE_OFFER.md` 覆盖 |
+| 28 | PySide6-Essentials | 6.8.3 | **LGPL-3.0** | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | QtCore/QtGui/QtWidgets 等基础模块 |
+| 29 | pyyaml | 6.0.4 | MIT | <https://github.com/yaml/pyyaml> | |
+| 30 | rapidocr-onnxruntime | 1.4.4 | Apache-2.0 | <https://github.com/RapidAI/RapidOCR> | wheel 内置 PP-OCRv4 ONNX 模型，见 6.5；wheel 未附 `LICENSE` |
+| 31 | sherpa-onnx | 2.0.3 | Apache-2.0 | <https://github.com/k2-fsa/sherpa-onnx> | 依赖 `sherpa-onnx-core`，见 5.5 |
+| 32 | shiboken6 | 6.8.3 | **LGPL-3.0** | <https://code.qt.io/cgit/pyside/pyside-setup.git/> | PySide6 的 C++ 绑定生成器运行时 |
+| 33 | starlette | 1.10.0 | BSD-3-Clause | <https://github.com/Kludex/starlette> | |
+| 34 | tokenizers | 0.23.3 | Apache-2.0 | <https://github.com/huggingface/tokenizers> | wheel 未附 `LICENSE` 文件 |
+| 35 | tqdm | 4.70.1 | **MPL-2.0 AND MIT** | <https://github.com/tqdm/tqdm> | 文件级 copyleft；不同文件分别适用 MPL-2.0 或 MIT |
+| 36 | truststore | 0.10.5 | MIT | <https://github.com/sethmlarson/truststore> | |
+| 37 | typing-extensions | 4.16.0 | **PSF-2.0** | <https://github.com/python/typing_extensions> | 与 Python 相同的 PSF 许可 |
+| 38 | uvicorn | 0.54.0 | BSD-3-Clause | <https://github.com/Kludex/uvicorn> | |
+| 39 | yt-dlp | 2026.11.23 | **Unlicense** | <https://github.com/yt-dlp/yt-dlp> | 公共领域式许可，无署名强制要求；安装包会构建独立 `yt-dlp.exe` |
 
 ### 3.1 锁定包中的特别说明
 
@@ -178,7 +179,7 @@ Copyright (c) 2013-2023 Cole Bemis
 - **`opencv-python` 至少涉及三层许可**：OpenCV 库为 Apache-2.0；Python 包装层 `cv2/LICENSE.txt` 为 MIT（Copyright (c) Olli-Pekka Heinisuo）；wheel 内 FFmpeg 为 LGPL-2.1（`cv2/LICENSE-3RD-PARTY.txt` 明确写明）。
 - **`av` 的 wheel 同时含 LGPL 与 GPL 二进制**：FFmpeg 核心报告为 “LGPL version 3 or later”，但 `av.libs/` 还带有 `libx264-165*.dll`、`libx265*.dll`（上游为 GPL-2.0）。打包**保留**这两个 DLL，详见 5.2 与 8.6。
 - **`sherpa-onnx` 的实际二进制在 `sherpa-onnx-core`**：`sherpa-onnx` 只是 Python 包装；`sherpa-onnx-core` 才是携带 `onnxruntime.dll` 与 C/C++ API DLL 的包。
-- **`rapidocr-onnxruntime`、`ctranslate2`、`tokenizers`、`flatbuffers`、`sherpa-onnx-core`** 等 wheel 未附许可文件。本表对其他组件依据的是 `METADATA` 与上游仓库；分发时应补入对应许可全文。
+- **`rapidocr-onnxruntime`、`ctranslate2`、`tokenizers`、`flatbuffers`、`sherpa-onnx-core`、`jieba`** 等 wheel 未附许可文件。本表对其他组件依据的是 `METADATA` 与上游仓库；分发时应补入对应许可全文。
 - **`yt-dlp` 是 Unlicense**，不是 MIT；它允许无条件使用、复制、修改、分发，但仍不应删除其原有版权/许可声明。
 - **PySide6 四项是 LGPL-3.0**：`PySide6`、`PySide6-Essentials`、`shiboken6` 以 LGPL-3.0 分发；`PySide6-Addons` 含 Qt 附加模块，其中部分模块上游为 GPL-3.0/商业双许可。首次设置向导只使用 QtCore/QtGui/QtWidgets，但构建时通过 `collect_submodules` 收集 PySide6 全部子模块、通过 `collect_dynamic_libs` 收集全部 Qt 动态库（含 PySide6-Addons 中的 GPL 模块），分发时须按实际收集结果核对。许可全文随 `packaging/licenses/LGPL-3.0.txt` 与 `THIRD_PARTY_BUNDLE/` 提供。
 
@@ -606,7 +607,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 - **onnxruntime**：必须保留 `.venv/Lib/site-packages/onnxruntime/ThirdPartyNotices.txt`；若再分发 `sherpa-onnx-core` 内的 `onnxruntime.dll`，同样保留。
 - 若修改 Apache-2.0 文件，需在文件中标注修改。
 - **Intel IPP ICV（OpenCV 内置）**：保留 `cv2/LICENSE-3RD-PARTY.txt` 中的 Intel Simplified Software License 文本与 `Copyright (C) 1997 Intel Corporation`；不得反向工程/反编译/反汇编，不得用 Intel 名义背书。
-- `rapidocr-onnxruntime`、`tokenizers`、`flatbuffers`、`ctranslate2` 等 wheel 未附 `LICENSE` 文件；分发时应补入 Apache-2.0/MIT 全文，不能只依赖 wheel 内文件。
+- `rapidocr-onnxruntime`、`tokenizers`、`flatbuffers`、`ctranslate2`、`jieba` 等 wheel 未附 `LICENSE` 文件；分发时应补入 Apache-2.0/MIT 全文，不能只依赖 wheel 内文件。
 
 ### 8.9 源码提供方式（建议模板）
 
@@ -653,7 +654,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 
 ### 9.1 已移除的零引用遗留包
 
-- 旧环境中的 `browser-cookie3`、`ImageHash`、`scipy`、`pywin32`、`WMI`、`shadowcopy`、`lz4`、`PyWavelets`、`pycryptodomex`、`python-multipart` 已不在当前 `.venv`（59 个发行包）。
+- 旧环境中的 `browser-cookie3`、`ImageHash`、`scipy`、`pywin32`、`WMI`、`shadowcopy`、`lz4`、`PyWavelets`、`pycryptodomex`、`python-multipart` 已不在当前 `.venv`（60 个发行包）。
 - `compliance_filters.ZERO_REFERENCE_MODULES` 与 `requirements.clean.txt` 显式排除这些名字，避免打包时被再次带入；`packaging/ai_video_studio.spec` 使用同一份排除表。
 - 结论：第 4 节不再把它们写成“当前环境包”；若未来重新引入，必须同步恢复其许可义务。
 
@@ -680,6 +681,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 - `tokenizers`（Apache-2.0）
 - `flatbuffers`（Apache-2.0）
 - `sherpa-onnx-core`（Apache-2.0；二进制）
+- `jieba`（MIT）
 - `pyinstaller-hooks-contrib`（Apache-2.0，仅构建工具）
 
 影响：仅复制 wheel 内的文件不足以满足“附许可全文/NOTICE”的要求；分发时应从上游仓库或本文附录补齐。
@@ -713,7 +715,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 ### 9.9 其他
 
 - **wheel 变体差异**：不同平台/不同构建的 wheel 可能捆绑不同的库（例如 Pillow 的 libimagequant）。本文只对当前 Windows x64/CPython 3.12 环境负责。
-- **`requirements.lock.txt` 只锁定 38 个包（其中也包含传递依赖，含 4 个 PySide6 包）**：其余运行期传递依赖（`pyclipper`、`shapely`、`six`、`sherpa-onnx-core` 等）由 pip 解析；未来重新安装可能得到不同版本，届时第 3、4 节需重新核对。
+- **`requirements.lock.txt` 只锁定 39 个包（其中也包含传递依赖，含 4 个 PySide6 包）**：其余运行期传递依赖（`pyclipper`、`shapely`、`six`、`sherpa-onnx-core` 等）由 pip 解析；未来重新安装可能得到不同版本，届时第 3、4 节需重新核对。
 - **`models/` 不入 Git**：本文对模型的描述基于构建环境缓存；干净克隆不会包含这些文件。
 - **`config.json` 不入 Git**：默认模型选择可能因用户配置而不同。
 - **`onnxruntime` 的 ThirdPartyNotices 很长**：本文只确认其存在与路径，未逐条核对全部第三方组件；分发时应原样保留。
@@ -727,13 +729,13 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 
 以下命令均在源码仓库根目录执行；发布前需按当前构建环境重新核对依赖。多行 `<<"PY"` 示例使用 Git Bash 的 heredoc 语法；在 cmd/PowerShell 中请把示例保存为临时 `.py` 文件后用 `.venv\Scripts\python.exe 临时文件.py` 运行。
 
-### 10.1 依赖覆盖（38 个锁定包均已安装；已安装合计 59）
+### 10.1 依赖覆盖（39 个锁定包均已安装；已安装合计 60）
 
 ```bat
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(len(list(m.distributions())))"
 ```
 
-预期/实测：`59`（38 个锁定包 + 21 个额外环境包）。
+预期/实测：`60`（39 个锁定包 + 21 个额外环境包）。
 
 逐项比对（名称规范化后无漏项）：
 
@@ -1068,7 +1070,7 @@ in this Software without prior written authorization of the copyright holder.
 
 ### 维护提示
 
-- 更新 `requirements.lock.txt` 或重新创建 `.venv` 后，应重新生成第 3、4 节并核对 38/21 的数量（当前 38 个锁定包均已安装，合计 59 个发行包）。
+- 更新 `requirements.lock.txt` 或重新创建 `.venv` 后，应重新生成第 3、4 节并核对 39/21 的数量（当前 39 个锁定包均已安装，合计 60 个发行包）。
 - 升级 PyAV、Pillow、Shapely、NumPy、ctranslate2、sherpa-onnx、RapidOCR 时，应重新核对第 5 节的捆绑库（不同 wheel 构建可能不同）。
 - 新增模型或更换模型来源时，应重新核对第 6 节的许可与 revision。
 - 任何打包分发前，先按第 8 节逐项打勾，保存本文件与各许可全文的副本，并用真实 URL/commit/tag 生成 `SOURCE_OFFER.md`。

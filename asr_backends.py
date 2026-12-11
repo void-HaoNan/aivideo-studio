@@ -312,6 +312,75 @@ def decode_audio_pcm16_float32(audio_path):
     return data if data.size else None
 
 
+# 字幕断句标点：句末（。！？；!?;）+ 从句（，、），在自然边界断句而非短语中途。
+_SUB_BREAK_PUNCT = "。！？；!?;，、"
+
+
+def _make_part(wlist):
+    text = "".join(w["word"] for w in wlist).strip()
+    if not wlist or not text:
+        return None
+    return {"start": round(wlist[0]["start"], 3),
+            "end": round(wlist[-1]["end"], 3), "text": text}
+
+
+def _split_words(wlist, offset):
+    """按累计字符数把词列表切成 head/tail，整词不拆（head 总长 ≤ offset）。"""
+    head, tail, acc = [], [], 0
+    for w in wlist:
+        if acc + len(w["word"]) <= offset:
+            head.append(w)
+            acc += len(w["word"])
+        else:
+            tail.append(w)
+    return head, tail
+
+
+_JIEBA = None
+
+
+def _jieba_boundaries(text):
+    """中文分词词边界（字符偏移），供整词断句；jieba 不可用时静默回退。"""
+    global _JIEBA
+    if not text:
+        return []
+    try:
+        if _JIEBA is None:
+            import logging as _logging
+            import jieba
+            jieba.setLogLevel(_logging.ERROR)
+            jieba.initialize()
+            _JIEBA = jieba
+        bounds, acc = [], 0
+        for word in _JIEBA.cut(text):
+            acc += len(word)
+            bounds.append(acc)
+        return bounds
+    except Exception:           # noqa: BLE001 - 分词失败不影响断句主流程
+        return []
+
+
+def _best_break_offset(cur, cur_text, min_chars):
+    """超预算时的最佳断点：空格/从句标点、词间停顿、中文分词词边界，整词不拆。
+
+    返回 head 的字符偏移（≥min_chars 且 < 总长）；无自然边界返回 -1。
+    取最靠近预算上限的自然边界，既保长度又在词边界断，避免词首被切到上段尾。
+    """
+    candidates = []
+    for ch in [" "] + list(_SUB_BREAK_PUNCT):
+        idx = cur_text.rfind(ch)
+        if idx >= 0:
+            candidates.append(idx + 1)
+    acc = 0
+    for i in range(1, len(cur)):
+        acc += len(cur[i - 1]["word"])
+        if cur[i]["start"] - cur[i - 1]["end"] >= 0.08:
+            candidates.append(acc)
+    candidates.extend(_jieba_boundaries(cur_text))
+    valid = [c for c in candidates if min_chars <= c < len(cur_text)]
+    return max(valid) if valid else -1
+
+
 def _sentence_units(text):
     """按句末标点切句，但保护小数/版本号：前后皆数字的点（77.0 / V4.1）不作
     句末；英文句点仅在后面是空白或结尾时才断句。避免把数字拆到相邻两段。"""
@@ -454,7 +523,7 @@ def refine_segments(segments, max_chars=80, max_duration=15.0):
     return refined
 
 
-def segment_by_words(words, max_chars=80, max_duration=15.0, pause_gap=0.6):
+def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
     """按词时间戳 + 自然停顿精确断句。
 
     断句依据：句末标点（。！？；!?;，不含英文句点以保护小数）→ 词间停顿
@@ -508,14 +577,28 @@ def segment_by_words(words, max_chars=80, max_duration=15.0, pause_gap=0.6):
                 flush()
         if cur and (len(cur_text) + len(word) > max_chars
                     or we - cur_start > max_duration):
-            flush()
+            # 超字符/时长预算时回溯到空格/从句标点/词间停顿/分词词边界断刀，
+            # 整词留到下一段，避免把词的首字切到上一段尾（应从空格/自然边界分）。
+            over = (len(cur_text) + len(word) > max_chars
+                    or we - cur_start > max_duration)
+            off = _best_break_offset(cur, cur_text, min_chars) if over else -1
+            if off > 0:
+                head, tail = _split_words(cur, off)
+                part = _make_part(head)
+                if part:
+                    parts.append(part)
+                cur = tail
+                cur_text = "".join(x["word"] for x in cur)
+                cur_start = cur[0]["start"] if cur else None
+            else:
+                flush()
         if cur_start is None:
             cur_start = ws
         cur.append({"word": word, "start": ws, "end": we})
         cur_text += word
         prev_end = we
         stripped = cur_text.strip()
-        if stripped and stripped[-1] in "。！？；!?;" and len(stripped) >= min_chars:
+        if stripped and stripped[-1] in _SUB_BREAK_PUNCT and len(stripped) >= min_chars:
             flush()
     flush()
     # 字符预算硬切可能留下极小尾巴（也切开英文词）：把过短尾段并入前一段。
@@ -666,8 +749,10 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     if no_repeat_ngram_size < 0:
         no_repeat_ngram_size = 0
     split_enabled = bool(conf.get("split_long_segments", True))
-    max_chars = conf.get("max_segment_chars", 80)
-    max_duration = conf.get("max_segment_duration", 15.0)
+    # 对齐影视字幕规范：中文约 15-20 字/行、最多 2 行（一条 ≈40 字上限），
+    # 单条最长 ~7s，阅读速度约 6-7 字/秒。可经 config 覆盖。
+    max_chars = conf.get("max_segment_chars", 40)
+    max_duration = conf.get("max_segment_duration", 7.0)
     pause_gap = conf.get("segment_pause_gap", 0.6)
     # 精确断句需要词时间戳：开启拆分时默认启用 word_timestamps，按词的真实
     # 时刻+停顿断句，取代按字符比例估算时间戳。可经配置显式关闭。
@@ -740,7 +825,7 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
                 pending.extend({"word": w.word, "start": w.start, "end": w.end}
                                for w in words)
                 pending_chars += len(seg["text"])
-                ends_sentence = bool(seg["text"]) and seg["text"][-1] in "。！？；!?;"
+                ends_sentence = bool(seg["text"]) and seg["text"][-1] in _SUB_BREAK_PUNCT
                 if pending_chars >= max_chars or (ends_sentence
                                                   and pending_chars >= merge_target):
                     flush_pending()

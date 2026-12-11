@@ -400,6 +400,19 @@ class WordSegmentTest(unittest.TestCase):
         self.assertEqual(parts[0]["end"], 2.0)
         self.assertEqual(parts[1]["start"], 2.0)
 
+    def test_break_prefers_word_boundary_not_mid_word(self):
+        # 长连读中文超预算时应在分词词边界断，不把「结果」切成「结」「果」。
+        text = ("如果没有Orca的话那么多Agent它共用一个目录而且状态不透明"
+                "依赖靠顺序记忆结果难以比较")
+        words = [{"word": ch, "start": i * 0.2, "end": (i + 1) * 0.2}
+                 for i, ch in enumerate(text)]
+        parts = asr_backends.segment_by_words(words, max_chars=40, pause_gap=5.0)
+        self.assertEqual("".join(p["text"] for p in parts), text)
+        for before, after in zip(parts, parts[1:]):
+            self.assertFalse(before["text"].endswith("结")
+                             and after["text"].startswith("果"),
+                             "「结果」被切到两段：%r | %r" % (before["text"], after["text"]))
+
     def test_decimal_word_stays_intact(self):
         words = [{"word": "拿了", "start": 0.0, "end": 0.5},
                  {"word": "77.0", "start": 0.5, "end": 1.0},
