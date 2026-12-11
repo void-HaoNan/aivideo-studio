@@ -6,7 +6,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | 2.0.8 |
+| 当前版本 | 2.0.9 |
 | 运行平台 | Windows 10/11 x64 |
 | 运行形态 | 本机 FastAPI 服务 + 系统浏览器界面 + 系统托盘；安装版附带独立命令行客户端 |
 | 原创代码许可 | `GPL-3.0-or-later` |
@@ -429,7 +429,7 @@ Skill 覆盖导入、等待与重连、总结、追问、翻译、导出、设�
 
 ```bat
 set AIVIDEO_CPU_ONLY=1
-python packaging\make_source_offer.py --repo-url https://github.com/void-HaoNan/aivideo-studio --version 2.0.8 --commit <40 位 commit> --tag v2.0.8
+python packaging\make_source_offer.py --repo-url https://github.com/void-HaoNan/aivideo-studio --version 2.0.9 --commit <40 位 commit> --tag v2.0.9
 pyinstaller --noconfirm --clean packaging\ai_video_studio.spec
 .venv\Scripts\python.exe packaging\collect_notices.py --dist dist\AIVideoStudio --strict
 .venv\Scripts\python.exe packaging\audit_dist.py --dist dist\AIVideoStudio

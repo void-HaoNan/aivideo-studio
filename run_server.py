@@ -28,7 +28,7 @@ HOST = "127.0.0.1"                  # 安全边界：只允许本机访问
 DEFAULT_PORT = 8000
 LAST_PORT = 8020
 APP_TARGET = "app.main:app"
-VERSION = "2.0.8"
+VERSION = "2.0.9"
 ENV_ALLOW_MULTI = "AIVIDEO_ALLOW_MULTI"
 LOGGER = logging.getLogger("aivideo.run_server")
 

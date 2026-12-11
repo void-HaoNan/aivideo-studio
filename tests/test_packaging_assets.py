@@ -657,12 +657,12 @@ class PyInstallerSpecTest(unittest.TestCase):
         with open(version_file, encoding="utf-8") as file:
             version_text = file.read()
         for token in ("FileDescription", "ProductName", "CompanyName",
-                      "FileVersion", "ProductVersion", "2.0.8",
+                      "FileVersion", "ProductVersion", "2.0.9",
                       "AIVideoStudio.exe"):
             with self.subTest(token=token):
                 self.assertIn(token, version_text)
         self.assertIn("FixedFileInfo", version_text)
-        self.assertIn("filevers=(2, 0, 8, 0)", version_text)
+        self.assertIn("filevers=(2, 0, 9, 0)", version_text)
 
     def test_spec_fails_closed_when_third_party_bundle_is_missing(self):
         self.assertIn("require_third_party_bundle", self.source)
@@ -1766,7 +1766,7 @@ class InstallerAndRequirementsTest(unittest.TestCase):
     def test_inno_sets_file_version_resource(self):
         text = _read_packaging("installer.iss")
         self.assertIn("VersionInfoVersion={#MyAppVersion}", text)
-        self.assertIn('MyAppVersion "2.0.8"', text)
+        self.assertIn('MyAppVersion "2.0.9"', text)
 
     def test_compliance_copy_keeps_gpl_and_source_obligations(self):
         installer = _read_packaging("installer.iss")
