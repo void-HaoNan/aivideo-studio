@@ -643,13 +643,30 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     except ImportError as e:
         raise ASRConfigError(f"未安装 faster-whisper: {e}")
 
-    hotwords = conf.get("hotwords") or ""
+    # 术语表（terms.txt / conf.hotwords）改作 initial_prompt 注入，而非 faster-whisper
+    # 的 hotwords：实测 hotwords 会偏置解码、压制标点（任意语言/长度标点→0），全量时
+    # 还与前文叠加超 448 token 崩溃；initial_prompt 作为上下文提示与 cond_prev=True
+    # 共存，反而大幅提升标点与专名识别（240s 样本标点 18→109，专名 MiniMax 识别正确）。
+    terms_prompt = conf.get("hotwords") or ""
     term_file = conf.get("term_file")
     if term_file and not os.path.isabs(term_file):
         term_file = os.path.join(BASE, term_file)   # 第2批-4：相对路径基于项目根
     if term_file and os.path.isfile(term_file):
         with open(term_file, encoding="utf-8") as f:
-            hotwords = " ".join([hotwords] + [ln.strip() for ln in f if ln.strip()]).strip()
+            terms_prompt = " ".join([terms_prompt] + [ln.strip() for ln in f if ln.strip()]).strip()
+    # 短而精的提示效果最佳（实测短术语表标点 109 vs 全量 87），过长偏置解码：
+    # 按字符预算保留整词截断，不破坏术语。initial_prompt 计入前文上下文（≤223 token），
+    # 不会单独溢出。
+    _max_prompt_chars = 150
+    if len(terms_prompt) > _max_prompt_chars:
+        _kept, _len = [], 0
+        for _term in terms_prompt.split():
+            _add = len(_term) + (1 if _kept else 0)
+            if _len + _add > _max_prompt_chars:
+                break
+            _kept.append(_term)
+            _len += _add
+        terms_prompt = " ".join(_kept)
 
     # asr_device 是用户设置（auto/cpu/cuda），语义严格；device 是 config.json 的
     # 旧技术键，保留原有“不可用即回退”的兼容行为，避免老配置升级后直接失败。
@@ -742,16 +759,10 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
 
     t1 = time.time()
     # 默认恢复第一代解码行为：condition_on_previous_text=True。实测（240s 真实
-    # 样本）独立窗口(False)会丢跨窗上下文，标点显著减少（前段 5 vs 18）、内容更碎；
-    # 且 False 不再清空热词，使源码侧 terms.txt 大量热词注入提示窗口，诱发丢字/
-    # 幻觉/连读劣化（安装版无 terms.txt 故不受影响）。True 维持上下文连贯，复读由
-    # 上下文抑制，无需额外重复惩罚。热词与上下文二选一：默认取上下文（质量优先），
-    # 需要热词可显式 condition_on_previous_text=False（接受相应代价）。
+    # 样本）独立窗口(False)会丢跨窗上下文，标点显著减少（前段 5 vs 18）、内容更碎。
+    # True 维持上下文连贯，复读由上下文抑制，无需额外重复惩罚。术语表改作
+    # initial_prompt（见上）后与上下文共存，不再需要「热词/上下文二选一」清热词。
     condition_on_previous = bool(conf.get("condition_on_previous_text", True))
-    if condition_on_previous:
-        # faster-whisper 分别给热词和前文最多 223 Token，但控制 Token 会让总提示
-        # 超过 448，最终出现 maximum decoding length <= 0；二者只能保留一个。
-        hotwords = ""
     # 重复抑制默认关闭（与第一代一致）：condition_on_previous_text=True 已用上下文
     # 防跨窗复读；实测重复惩罚+n-gram 阻断会压制重复出现的标点 token、降低标点密度
     # （前段 18→12），并在含背景音乐语段诱发提前终止丢内容。仍可经 config 显式开启
@@ -788,8 +799,8 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     )
     if kwargs["vad_filter"]:
         kwargs["vad_parameters"] = dict(min_silence_duration_ms=conf.get("min_silence_ms", 500))
-    if hotwords:
-        kwargs["hotwords"] = hotwords
+    if terms_prompt:
+        kwargs["initial_prompt"] = terms_prompt
 
     # 标准 16k 单声道 WAV 直接喂 float32 波形，完全绕过 PyAV（含 GPL 解码器）；
     # 其它格式仍回退传文件路径，由 faster-whisper 自行解码。
@@ -893,7 +904,8 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
 
     meta = {"device": device, "compute_type": compute,
             "requested_device": requested_device,
-            "hotwords": hotwords or None,
+            "hotwords": None,
+            "initial_prompt": terms_prompt or None,
             "vad": kwargs["vad_filter"],
             "audio_input": "array" if audio_array is not None else "path",
             "av_bypassed": audio_array is not None,

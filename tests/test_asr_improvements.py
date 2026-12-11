@@ -134,7 +134,7 @@ class LocalTranscribeTest(unittest.TestCase):
                 "models")
         self.assertIsNone(holder["kwargs"]["language"])
 
-    def test_default_uses_previous_context_and_clears_hotwords(self):
+    def test_default_feeds_terms_as_initial_prompt_with_context(self):
         terms = os.path.join(self.temp.name, "terms.txt")
         with open(terms, "w", encoding="utf-8") as file:
             file.write("RVC\n大肥鱼\n")
@@ -150,10 +150,13 @@ class LocalTranscribeTest(unittest.TestCase):
         self.assertTrue(holder["kwargs"]["condition_on_previous_text"],
                         "默认用上下文连贯解码（第一代行为），找回标点/防丢字")
         self.assertNotIn("hotwords", holder["kwargs"],
-                         "上下文与热词二选一：默认取上下文，热词清空避免超 448 Token")
+                         "hotwords 机制会吞标点，已弃用")
+        self.assertIn("RVC", holder["kwargs"]["initial_prompt"],
+                      "术语表改作 initial_prompt 注入，与上下文共存")
         self.assertIsNone(result["meta"]["hotwords"])
+        self.assertIn("RVC", result["meta"]["initial_prompt"])
 
-    def test_previous_text_context_is_never_combined_with_hotwords(self):
+    def test_terms_initial_prompt_coexists_with_previous_context(self):
         terms = os.path.join(self.temp.name, "terms.txt")
         with open(terms, "w", encoding="utf-8") as file:
             file.write("RVC\n大肥鱼\n")
@@ -169,8 +172,28 @@ class LocalTranscribeTest(unittest.TestCase):
 
         self.assertTrue(holder["kwargs"]["condition_on_previous_text"])
         self.assertNotIn("hotwords", holder["kwargs"],
-                         "faster-whisper 分别截断热词与前文，叠加后可超过 448 Token")
+                         "hotwords 与前文叠加会超 448 Token 且吞标点，已弃用")
+        self.assertIn("RVC", holder["kwargs"]["initial_prompt"],
+                      "initial_prompt 计入前文上下文，与 cond_prev=True 共存不溢出")
         self.assertIsNone(result["meta"]["hotwords"])
+
+    def test_terms_prompt_is_capped_to_short_curated_length(self):
+        # 过长术语表偏置解码：按字符预算保留整词截断（短而精效果最佳）。
+        terms = os.path.join(self.temp.name, "terms.txt")
+        with open(terms, "w", encoding="utf-8") as file:
+            file.write("\n".join("术语%d" % i for i in range(200)))
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu", "term_file": terms},
+                "models")
+        prompt = holder["kwargs"]["initial_prompt"]
+        self.assertLessEqual(len(prompt), 150, "术语提示须精简到预算内")
+        self.assertGreater(len(prompt), 0)
+        self.assertNotIn("术语199", prompt, "超出预算的尾部术语应被截断")
 
     def test_local_decode_defaults_to_no_repetition_suppression(self):
         holder = {}
