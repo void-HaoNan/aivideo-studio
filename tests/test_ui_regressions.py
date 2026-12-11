@@ -391,6 +391,13 @@ class PlatformAndSettingsContractTest(unittest.TestCase):
                         "总结导出组应排在字幕导出组之前")
         self.assertLess(HTML.index('data-fmt="srt"'), HTML.index('data-fmt="vtt"'))
 
+    def test_delete_all_button_matches_glass_design(self):
+        # 全局删除按钮须与玻璃卡片一致：细玻璃边框 + 柔和内高光，无突出投影。
+        rule = re.search(r"#deleteAllBtn\{[^}]*\}", CSS).group(0)
+        self.assertIn("border:1px solid var(--glass-line-strong)", rule)
+        self.assertIn("background:var(--glass-card)", rule)
+        self.assertIn("box-shadow:inset 0 1px 0 var(--glass-hi-soft)", rule)
+
     def test_export_menu_no_default_highlight_on_click(self):
         # 点击打开时 setExportMenuOpen 会聚焦第一项；裸 :focus 会把第一项高亮成
         # 已选中。高亮只能由 :hover 或 :focus-visible（键盘导航）触发。
