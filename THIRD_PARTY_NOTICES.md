@@ -17,7 +17,7 @@
 - [1. 本项目自身许可](#1-本项目自身许可)
 - [2. 前端与静态资源](#2-前端与静态资源)
 - [3. 锁定的 Python 包（39 个）](#3-锁定的-python-包39-个)
-- [4. 额外环境包（21 个）](#4-额外环境包21-个)
+- [4. 额外环境包（25 个）](#4-额外环境包25-个)
 - [5. 随 Python 包分发的二进制与内置库](#5-随-python-包分发的二进制与内置库)
 - [6. 模型权重与模型文件](#6-模型权重与模型文件)
 - [7. 外部运行时与开发工具](#7-外部运行时与开发工具)
@@ -33,9 +33,9 @@
 ### 0.1 依赖覆盖
 
 - **锁定包**：`requirements.lock.txt` 共 39 行，全部为精确版本锁定（其中也包含传递依赖）；逐项列于第 3 节。CUDA 变体的 4 个 NVIDIA 包不在该文件内，列于 3.2。
-- **Qt 运行时**：`PySide6`、`PySide6-Addons`、`PySide6-Essentials`、`shiboken6` 固定在 6.8.3（LGPL-3.0），供首次设置向导使用。39 个锁定包（含这 4 个 PySide6 包）在当前 `.venv` 中均已安装，合计 60 个发行包。
-- **额外环境包**：当前 `.venv` 中另有 21 个发行包（运行期传递依赖、构建工具、CUDA 变体），逐项列于第 4 节。
-- **覆盖核对**：`.venv` 内 `importlib.metadata.distributions()` 共 **60** 个发行包；与“39 个已安装的锁定包 + 21 个额外环境包”按规范化名称比对后，**无漏项、无额外包**（`huggingface-hub`/`huggingface_hub`、`sherpa-onnx`/`sherpa_onnx`、`typing-extensions`/`typing_extensions`、`pydantic-core`/`pydantic_core` 只是名称规范化差异）。
+- **Qt 运行时**：`PySide6`、`PySide6-Addons`、`PySide6-Essentials`、`shiboken6` 固定在 6.8.3（LGPL-3.0），供首次设置向导使用。39 个锁定包（含这 4 个 PySide6 包）在当前 `.venv` 中均已安装，合计 64 个发行包。
+- **额外环境包**：当前 `.venv` 中另有 25 个发行包（运行期传递依赖、构建工具、CUDA 变体、环境工具包），逐项列于第 4 节。
+- **覆盖核对**：`.venv` 内 `importlib.metadata.distributions()` 共 **64** 个发行包；与“39 个已安装的锁定包 + 25 个额外环境包”按规范化名称比对后，**无漏项、无额外包**（`huggingface-hub`/`huggingface_hub`、`sherpa-onnx`/`sherpa_onnx`、`typing-extensions`/`typing_extensions`、`pydantic-core`/`pydantic_core` 只是名称规范化差异）。
 - **随包外部工具**：ffmpeg/ffprobe 由 `packaging/vendor_tools.py` 从构建机收集，yt-dlp 由 `yt_dlp` 包构建独立 exe；二者不属于 pip 发行包，见第 7、8 节。
 
 ### 0.2 不是“全部 MIT”
@@ -147,7 +147,7 @@ Copyright (c) 2013-2023 Cole Bemis
 | 14 | httpx2 | 2.16.2 | BSD-3-Clause | <https://github.com/pydantic/httpx2> | 同上 |
 | 15 | huggingface-hub | 2.4.0 | Apache-2.0 | <https://github.com/huggingface/huggingface_hub> | |
 | 16 | idna | 3.20 | BSD-3-Clause | <https://github.com/kjd/idna> | |
-| 17 | jieba | 0.42.1 | MIT | <https://github.com/fxsjy/jieba> | 中文分词，字幕按词边界断句；wheel 未附 `LICENSE` 文件 |
+| 17 | jieba | 0.42.1 | MIT | <https://github.com/fxsjy/jieba> | 中文分词，字幕按词边界断句；wheel 未附 `LICENSE` 文件，版权行与全文见 A.1 |
 | 18 | numpy | 2.5.5 | **BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0** | <https://github.com/numpy/numpy> | wheel 内置 OpenBLAS、MSVC 运行库，见 5.6 |
 | 19 | onnxruntime | 1.32.0 | MIT | <https://github.com/microsoft/onnxruntime> | wheel 内附 `ThirdPartyNotices.txt`，见 5.3 |
 | 20 | opencv-python | 5.1.0.95 | **Apache-2.0**（OpenCV 库）+ **MIT**（Python 包装层） | <https://github.com/opencv/opencv-python> | 内置 `opencv_videoio_ffmpeg510_64.dll`（FFmpeg，LGPL-2.1），见 5.2 |
@@ -196,9 +196,9 @@ Copyright (c) 2013-2023 Cole Bemis
 
 ---
 
-## 4. 额外环境包（21 个）
+## 4. 额外环境包（25 个）
 
-版本取自当前 `.venv` 的实际安装元数据；这些包未写入 `requirements.lock.txt`，由 pip 解析安装。分三类：运行期传递依赖、构建工具（不进安装包）、CUDA 变体（见 3.2）。
+版本取自当前 `.venv` 的实际安装元数据；这些包未写入 `requirements.lock.txt`，由 pip 解析安装或作为环境工具手动安装。分四类：运行期传递依赖、构建工具（不进安装包）、CUDA 变体（见 3.2）、环境工具包（代码零引用，不进安装包）。
 
 | # | 组件 | 版本 | 许可证（核验值） | 上游 | 备注 |
 |---:|---|---|---|---|---|
@@ -223,6 +223,10 @@ Copyright (c) 2013-2023 Cole Bemis
 | 19 | pywin32-ctypes | 0.2.3 | BSD-3-Clause | <https://github.com/enthought/pywin32-ctypes> | PyInstaller 依赖 |
 | 20 | pip | 25.0.1 | MIT | <https://github.com/pypa/pip> | 虚拟环境自带 |
 | 21 | setuptools | 84.2.1 | MIT | <https://github.com/pypa/setuptools> | 虚拟环境自带 |
+| 22 | comtypes | 1.5.0 | MIT | <https://github.com/enthought/comtypes> | 环境工具包（`uiautomation` 依赖）；代码零引用，打包显式排除，不随安装包分发 |
+| 23 | pywin32 | 312 | PSF | <https://github.com/mhammond/pywin32> | 环境工具包；代码零引用，打包显式排除（见 9.1）；包内部分子组件另有许可（Scintilla 等） |
+| 24 | uiautomation | 2.0.29 | Apache-2.0 | <https://github.com/yinkaisheng/Python-UIAutomation-for-Windows> | 环境工具包；代码零引用，打包显式排除，不随安装包分发 |
+| 25 | windows-capture | 2.0.1 | MIT | <https://github.com/NiiightmareXD/windows-capture> | 环境工具包（Python 绑定位于上游 `windows-capture-python`）；代码零引用，打包显式排除，不随安装包分发 |
 
 ### 4.1 额外环境包中的特别说明
 
@@ -230,7 +234,8 @@ Copyright (c) 2013-2023 Cole Bemis
 - **`shapely` 的“主许可”之外还有捆绑库**：不能只看 PyPI 上的 BSD 标签。GEOS 为 LGPL-2.1，见 5.9。
 - **`pyclipper` 的包装层与内置 C++ 库许可不同**：包装层 MIT，内置 Clipper 为 BSL-1.0。
 - **NVIDIA 四包不参与默认构建**：CPU-only 构建会剔除，不应把它们写进“随主安装包分发”的清单。
-- **曾经的零引用遗留包已从干净依赖与打包中剔除**：`browser-cookie3`、`ImageHash`、`scipy`、`pywin32`、`WMI`、`shadowcopy`、`lz4`、`PyWavelets`、`pycryptodomex`、`python-multipart` 均不在当前 `.venv`；`requirements.clean.txt` 与 `compliance_filters.py` 也显式排除这些名字，避免再次被带入发布包。若未来重新引入，须同步更新本节。
+- **环境工具包不进安装包**：`comtypes`、`pywin32`、`uiautomation`、`windows-capture` 是构建机上的录屏/自动化工具环境（本项目代码零引用），`compliance_filters.py` 的零引用排除表显式排除它们，不随安装包分发。
+- **曾经的零引用遗留包已从干净依赖与打包中剔除**：`browser-cookie3`、`ImageHash`、`scipy`、`WMI`、`shadowcopy`、`lz4`、`PyWavelets`、`pycryptodomex`、`python-multipart` 均不在当前 `.venv`；`requirements.clean.txt` 与 `compliance_filters.py` 也显式排除这些名字，避免再次被带入发布包。`pywin32` 曾同在此列，后作为环境工具重新装入（见上一条与 9.1），排除仍然生效。若未来重新引入其他遗留包，须同步更新本节。
 
 ---
 
@@ -654,9 +659,10 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 
 ### 9.1 已移除的零引用遗留包
 
-- 旧环境中的 `browser-cookie3`、`ImageHash`、`scipy`、`pywin32`、`WMI`、`shadowcopy`、`lz4`、`PyWavelets`、`pycryptodomex`、`python-multipart` 已不在当前 `.venv`（60 个发行包）。
+- 旧环境中的 `browser-cookie3`、`ImageHash`、`scipy`、`WMI`、`shadowcopy`、`lz4`、`PyWavelets`、`pycryptodomex`、`python-multipart` 已不在当前 `.venv`（64 个发行包）。
+- `pywin32` 曾在此列，后作为环境工具重新装入 `.venv`（与 `comtypes`、`uiautomation`、`windows-capture` 一起，见第 4 节）；代码零引用，打包排除仍然生效，不随安装包分发。
 - `compliance_filters.ZERO_REFERENCE_MODULES` 与 `requirements.clean.txt` 显式排除这些名字，避免打包时被再次带入；`packaging/ai_video_studio.spec` 使用同一份排除表。
-- 结论：第 4 节不再把它们写成“当前环境包”；若未来重新引入，必须同步恢复其许可义务。
+- 结论：第 4 节不再把已移除的遗留包写成“当前环境包”；若未来重新引入，必须同步恢复其许可义务。
 
 ### 9.2 PyAV wheel 内 FFmpeg 与 x264/x265 的许可组合
 
@@ -681,7 +687,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 - `tokenizers`（Apache-2.0）
 - `flatbuffers`（Apache-2.0）
 - `sherpa-onnx-core`（Apache-2.0；二进制）
-- `jieba`（MIT）
+- `jieba`（MIT；上游版权行与全文已收录于 A.1，分发时随附）
 - `pyinstaller-hooks-contrib`（Apache-2.0，仅构建工具）
 
 影响：仅复制 wheel 内的文件不足以满足“附许可全文/NOTICE”的要求；分发时应从上游仓库或本文附录补齐。
@@ -729,13 +735,13 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 
 以下命令均在源码仓库根目录执行；发布前需按当前构建环境重新核对依赖。多行 `<<"PY"` 示例使用 Git Bash 的 heredoc 语法；在 cmd/PowerShell 中请把示例保存为临时 `.py` 文件后用 `.venv\Scripts\python.exe 临时文件.py` 运行。
 
-### 10.1 依赖覆盖（39 个锁定包均已安装；已安装合计 60）
+### 10.1 依赖覆盖（39 个锁定包均已安装；已安装合计 64）
 
 ```bat
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(len(list(m.distributions())))"
 ```
 
-预期/实测：`60`（39 个锁定包 + 21 个额外环境包）。
+预期/实测：`64`（39 个锁定包 + 25 个额外环境包）。
 
 逐项比对（名称规范化后无漏项）：
 
@@ -743,7 +749,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 .venv\Scripts\python.exe - <<"PY"
 import importlib.metadata as md
 direct = set("""anyio av click colorama ctranslate2 fastapi faster-whisper filelock
-flatbuffers fsspec h11 hf-xet httpcore2 httpx2 huggingface-hub idna numpy
+flatbuffers fsspec h11 hf-xet httpcore2 httpx2 huggingface-hub idna jieba numpy
 onnxruntime opencv-python packaging pillow playwright protobuf pydantic pyyaml
 rapidocr-onnxruntime sherpa-onnx starlette tokenizers tqdm truststore
 typing-extensions uvicorn yt-dlp""".split())
@@ -751,7 +757,8 @@ qt = set("""pyside6 pyside6-addons pyside6-essentials shiboken6""".split())
 extra = set("""pydantic-core sherpa-onnx-core shapely pyclipper six greenlet
 opentelemetry-api annotated-types annotated-doc typing-inspection
 nvidia-cublas-cu12 nvidia-cuda-nvrtc-cu12 nvidia-cuda-runtime-cu12 nvidia-cudnn-cu12
-pyinstaller pyinstaller-hooks-contrib altgraph pefile pywin32-ctypes pip setuptools""".split())
+pyinstaller pyinstaller-hooks-contrib altgraph pefile pywin32-ctypes pip setuptools
+comtypes pywin32 uiautomation windows-capture""".split())
 installed = {d.metadata["Name"].lower().replace("_", "-") for d in md.distributions()}
 print("missing direct:", direct - installed)
 print("missing qt    :", qt - installed, "（应为空；发布构建门禁要求已安装）")
@@ -900,6 +907,7 @@ THE SOFTWARE.
 - anyio：`Copyright (c) 2018 Alex Grönholm`
 - FastAPI：`Copyright (c) 2018 Sebastián Ramírez`
 - faster-whisper：`Copyright (c) 2023 SYSTRAN`
+- jieba：`Copyright (c) 2013 Sun Junyi`（取自上游仓库 `LICENSE`，wheel 未附；见 9.4）
 - pydantic-core：`Copyright (c) 2022 Samuel Colvin`
 - truststore：`Copyright (c) 2022 Seth Michael Larson`
 - six：`Copyright (c) 2010-2024 Benjamin Peterson`
@@ -1070,7 +1078,7 @@ in this Software without prior written authorization of the copyright holder.
 
 ### 维护提示
 
-- 更新 `requirements.lock.txt` 或重新创建 `.venv` 后，应重新生成第 3、4 节并核对 39/21 的数量（当前 39 个锁定包均已安装，合计 60 个发行包）。
+- 更新 `requirements.lock.txt` 或重新创建 `.venv` 后，应重新生成第 3、4 节并核对 39/25 的数量（当前 39 个锁定包均已安装，合计 64 个发行包）。
 - 升级 PyAV、Pillow、Shapely、NumPy、ctranslate2、sherpa-onnx、RapidOCR 时，应重新核对第 5 节的捆绑库（不同 wheel 构建可能不同）。
 - 新增模型或更换模型来源时，应重新核对第 6 节的许可与 revision。
 - 任何打包分发前，先按第 8 节逐项打勾，保存本文件与各许可全文的副本，并用真实 URL/commit/tag 生成 `SOURCE_OFFER.md`。

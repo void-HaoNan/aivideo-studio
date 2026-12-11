@@ -510,7 +510,8 @@ class ComplianceFilterTest(unittest.TestCase):
     def test_excludes_cover_zero_reference_packages_and_optional_nvidia(self):
         base = cf.compliance_excludes(cpu_only=False)
         for name in ("browser_cookie3", "imagehash", "scipy", "pywin32",
-                     "wmi", "shadowcopy"):
+                     "wmi", "shadowcopy", "comtypes", "uiautomation",
+                     "windows_capture", "windows-capture"):
             with self.subTest(name=name):
                 self.assertIn(name, base)
         self.assertNotIn("nvidia", base)

@@ -21,6 +21,8 @@ import sys
 ENV_CPU_ONLY = "AIVIDEO_CPU_ONLY"
 
 # 当前代码库零引用的遗留发行包/模块。保留显式名字，便于审计与测试。
+# comtypes/uiautomation/windows_capture 与 pywin32 同为环境工具包（录屏/
+# 自动化用途），代码零引用，显式排除避免被意外带入安装包。
 ZERO_REFERENCE_MODULES = (
     "browser_cookie3",
     "imagehash",
@@ -32,6 +34,9 @@ ZERO_REFERENCE_MODULES = (
     "pywintypes",
     "wmi",
     "shadowcopy",
+    "comtypes",
+    "uiautomation",
+    "windows_capture",
 )
 
 # PyInstaller excludes 里额外写的发行包名（不是可导入模块名，但能提示打包器）。
@@ -42,6 +47,9 @@ ZERO_REFERENCE_DISTRIBUTIONS = (
     "pywin32",
     "WMI",
     "shadowcopy",
+    "comtypes",
+    "uiautomation",
+    "windows-capture",
 )
 
 # GPL 编码器仍会被识别并记入合规报告，但默认保留在包内：PyAV 的部分
