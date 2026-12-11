@@ -91,6 +91,21 @@ class ConfigExampleDefaultsTest(unittest.TestCase):
         """画面语义默认关闭：需要用户显式开启并配置密钥。"""
         self.assertIs(self.example["vision"]["enabled"], False)
 
+    def test_asr_decoding_defaults_match_code(self):
+        """本地转写解码默认必须与 asr_backends.transcribe_local 的代码默认一致。
+
+        源码无 config.json 时回退 example，配置值优先于代码默认；若 example
+        写着 cond_prev=False/抑制开启，会覆盖代码的一代默认（上下文+无抑制），
+        使「找回标点/防热词劣化」修复对随包与源码实例完全无效。
+        """
+        local = self.example["asr"]["local"]
+        self.assertIs(local["condition_on_previous_text"], True,
+                      "默认上下文连贯解码（第一代行为），找回标点/防丢字")
+        self.assertEqual(local["repetition_penalty"], 1.0,
+                         "默认关闭重复惩罚：上下文已防复读，抑制会吞标点")
+        self.assertEqual(local["no_repeat_ngram_size"], 0,
+                         "默认关闭 n-gram 阻断，避免压制重复标点 token")
+
 
 if __name__ == "__main__":
     unittest.main()

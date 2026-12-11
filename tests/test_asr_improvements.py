@@ -134,7 +134,7 @@ class LocalTranscribeTest(unittest.TestCase):
                 "models")
         self.assertIsNone(holder["kwargs"]["language"])
 
-    def test_default_uses_independent_decoding_windows_and_keeps_hotwords(self):
+    def test_default_uses_previous_context_and_clears_hotwords(self):
         terms = os.path.join(self.temp.name, "terms.txt")
         with open(terms, "w", encoding="utf-8") as file:
             file.write("RVC\n大肥鱼\n")
@@ -143,14 +143,15 @@ class LocalTranscribeTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
                 mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
                 mock.patch.object(asr_backends, "_setup_cuda_dlls"):
-            asr_backends.transcribe_local(
+            result = asr_backends.transcribe_local(
                 self.audio, {"model": "fake", "device": "cpu", "term_file": terms},
                 "models")
 
-        self.assertFalse(holder["kwargs"]["condition_on_previous_text"],
-                         "默认不得把可能重复的上一窗口文本送入下一窗口")
-        self.assertIn("RVC", holder["kwargs"]["hotwords"],
-                      "独立窗口模式仍必须保留热词")
+        self.assertTrue(holder["kwargs"]["condition_on_previous_text"],
+                        "默认用上下文连贯解码（第一代行为），找回标点/防丢字")
+        self.assertNotIn("hotwords", holder["kwargs"],
+                         "上下文与热词二选一：默认取上下文，热词清空避免超 448 Token")
+        self.assertIsNone(result["meta"]["hotwords"])
 
     def test_previous_text_context_is_never_combined_with_hotwords(self):
         terms = os.path.join(self.temp.name, "terms.txt")
@@ -171,7 +172,7 @@ class LocalTranscribeTest(unittest.TestCase):
                          "faster-whisper 分别截断热词与前文，叠加后可超过 448 Token")
         self.assertIsNone(result["meta"]["hotwords"])
 
-    def test_local_decode_suppresses_repetition_by_default(self):
+    def test_local_decode_defaults_to_no_repetition_suppression(self):
         holder = {}
         fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
         with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
@@ -179,10 +180,10 @@ class LocalTranscribeTest(unittest.TestCase):
                 mock.patch.object(asr_backends, "_setup_cuda_dlls"):
             asr_backends.transcribe_local(
                 self.audio, {"model": "fake", "device": "cpu"}, "models")
-        self.assertGreater(holder["kwargs"]["repetition_penalty"], 1.0,
-                           "默认必须带重复惩罚，抑制识别重复")
-        self.assertGreaterEqual(holder["kwargs"]["no_repeat_ngram_size"], 2,
-                                "默认必须禁止重复 n-gram，抑制循环复读")
+        self.assertEqual(holder["kwargs"]["repetition_penalty"], 1.0,
+                         "默认关闭重复惩罚（第一代行为）：上下文已防复读，抑制会吞标点")
+        self.assertEqual(holder["kwargs"]["no_repeat_ngram_size"], 0,
+                         "默认关闭 n-gram 阻断，避免压制重复出现的标点 token")
 
     def test_repetition_controls_are_configurable(self):
         holder = {}

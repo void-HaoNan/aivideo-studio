@@ -741,26 +741,31 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             raise ASRRequestError(f"本地模型加载失败（{device}/{compute}）：{e}")
 
     t1 = time.time()
-    condition_on_previous = bool(conf.get("condition_on_previous_text", False))
+    # 默认恢复第一代解码行为：condition_on_previous_text=True。实测（240s 真实
+    # 样本）独立窗口(False)会丢跨窗上下文，标点显著减少（前段 5 vs 18）、内容更碎；
+    # 且 False 不再清空热词，使源码侧 terms.txt 大量热词注入提示窗口，诱发丢字/
+    # 幻觉/连读劣化（安装版无 terms.txt 故不受影响）。True 维持上下文连贯，复读由
+    # 上下文抑制，无需额外重复惩罚。热词与上下文二选一：默认取上下文（质量优先），
+    # 需要热词可显式 condition_on_previous_text=False（接受相应代价）。
+    condition_on_previous = bool(conf.get("condition_on_previous_text", True))
     if condition_on_previous:
         # faster-whisper 分别给热词和前文最多 223 Token，但控制 Token 会让总提示
         # 超过 448，最终出现 maximum decoding length <= 0；二者只能保留一个。
         hotwords = ""
-    # 抑制识别重复：重复惩罚 + 禁止重复 n-gram。Whisper 在长/噪声音频段容易
-    # 循环复读，condition_on_previous_text=False 只防跨段传播，段内循环靠这两项。
-    # 惩罚默认 1.05（而非 1.1）：实测 1.1 与 ngram=3 叠加会让解码器在含背景音乐的
-    # 语段提前终止，整段语音被跳过（丢内容）并把末词时间戳拉长跨静音；降到 1.05
-    # 保留 ngram=3 硬阻断防复读，同时找回丢失内容。第一代无抑制即正常，此为折中。
+    # 重复抑制默认关闭（与第一代一致）：condition_on_previous_text=True 已用上下文
+    # 防跨窗复读；实测重复惩罚+n-gram 阻断会压制重复出现的标点 token、降低标点密度
+    # （前段 18→12），并在含背景音乐语段诱发提前终止丢内容。仍可经 config 显式开启
+    # （repetition_penalty>1.0 / no_repeat_ngram_size>=2）应对个别噪声音段的段内循环。
     try:
-        repetition_penalty = float(conf.get("repetition_penalty", 1.05))
+        repetition_penalty = float(conf.get("repetition_penalty", 1.0))
     except (TypeError, ValueError):
-        repetition_penalty = 1.05
+        repetition_penalty = 1.0
     if repetition_penalty < 1.0:
         repetition_penalty = 1.0
     try:
-        no_repeat_ngram_size = int(conf.get("no_repeat_ngram_size", 3))
+        no_repeat_ngram_size = int(conf.get("no_repeat_ngram_size", 0))
     except (TypeError, ValueError):
-        no_repeat_ngram_size = 3
+        no_repeat_ngram_size = 0
     if no_repeat_ngram_size < 0:
         no_repeat_ngram_size = 0
     split_enabled = bool(conf.get("split_long_segments", True))
