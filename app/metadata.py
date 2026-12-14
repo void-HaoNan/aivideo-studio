@@ -65,6 +65,7 @@ PLATFORM_RULES = (
     ("douyin", ("douyin.com", "iesdouyin.com")),
     ("bilibili", ("bilibili.com", "b23.tv", "bili2233.cn")),
     ("youtube", ("youtube.com", "youtu.be", "youtube-nocookie.com")),
+    ("twitter", ("x.com", "twitter.com")),
 )
 NOISE_TITLE = re.compile(
     r"[\s\-—_|｜:：]*("
@@ -330,6 +331,17 @@ def normalize_url(raw: str) -> str:
             return urllib.parse.urlunsplit(("https", host, path, q2, ""))
         q2 = urllib.parse.urlencode(_filtered_query(url))
         return urllib.parse.urlunsplit(("https", "www.douyin.com", path, q2, ""))
+
+    if _host_matches(host, ("x.com", "twitter.com")):
+        # 推文身份只认 status 编号；s/t 等分享追踪参数全部丢弃，
+        # twitter.com 与 x.com 归一到同一 source，避免同推重复建任务。
+        m = re.match(r"/i/(?:web/)?status/(\d+)", path)
+        if m:
+            return "https://x.com/i/status/" + m.group(1)
+        m = re.match(r"/([^/]+)/status(?:es)?/(\d+)", path)
+        if m and m.group(1) != "i":
+            return "https://x.com/" + m.group(1) + "/status/" + m.group(2)
+        return ""
 
     q = urllib.parse.urlencode(_filtered_query(url))
     return urllib.parse.urlunsplit((parts.scheme or "https", netloc, path, q, ""))

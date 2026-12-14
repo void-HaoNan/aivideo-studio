@@ -31,6 +31,11 @@ class DetectPlatformTest(unittest.TestCase):
         ("bilibili", "https://bili2233.cn/AbCdEf"),
         ("youtube", "https://youtu.be/AbCdEf"),
         ("youtube", "https://www.youtube-nocookie.com/embed/AbCdEf"),
+        ("twitter", "https://x.com/user/status/1234567890"),
+        ("twitter", "https://twitter.com/user/status/1234567890"),
+        ("twitter", "https://mobile.twitter.com/user/status/1234567890"),
+        ("generic", "https://x.com.evil.example/user/status/1"),
+        ("generic", "https://notx.com/user/status/1"),
         ("generic", "https://example.com/?u=douyin.com"),
         ("generic", "https://example.com/?next=https%3A%2F%2Fb23.tv%2FAbCdEf"),
         ("generic", "https://example.com/#douyin.com"),
@@ -115,6 +120,36 @@ class NormalizeUrlTest(unittest.TestCase):
             "https://douyin.com.evil.example/watch?modal_id=1",
             "https://douyin.com.evil.example/watch?modal_id=1",
         ),
+        (
+            "twitter status strips share tracking",
+            "https://x.com/user/status/1234567890?s=20&t=abc&ref_src=twsrc%5Etfw",
+            "https://x.com/user/status/1234567890",
+        ),
+        (
+            "twitter.com collapses to x.com",
+            "https://twitter.com/user/status/1234567890",
+            "https://x.com/user/status/1234567890",
+        ),
+        (
+            "twitter photo suffix keeps status identity",
+            "https://x.com/user/status/1234567890/photo/1",
+            "https://x.com/user/status/1234567890",
+        ),
+        (
+            "twitter legacy statuses path",
+            "https://mobile.twitter.com/user/statuses/1234567890",
+            "https://x.com/user/status/1234567890",
+        ),
+        (
+            "twitter i/web/status keeps anonymous form",
+            "https://x.com/i/web/status/1234567890",
+            "https://x.com/i/status/1234567890",
+        ),
+        (
+            "twitter i/status keeps anonymous form",
+            "https://twitter.com/i/status/1234567890",
+            "https://x.com/i/status/1234567890",
+        ),
     )
 
     def test_normalize_table(self):
@@ -136,6 +171,16 @@ class NormalizeUrlTest(unittest.TestCase):
     def test_bilibili_search_page_parse_has_no_source(self):
         result = metadata.parse("https://search.bilibili.com/all?keyword=BV1xx411c7mD")
         self.assertEqual(result["source"], "")
+
+    def test_twitter_non_status_page_is_not_canonicalized_as_a_video(self):
+        for raw in (
+            "https://x.com/user",
+            "https://x.com/search?q=test",
+            "https://twitter.com/home",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(metadata.normalize_url(raw), "",
+                                 "主页/搜索页不是推文视频，必须与插件一样返回空串")
 
 
 class BilibiliIdentityTest(unittest.TestCase):

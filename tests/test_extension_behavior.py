@@ -305,6 +305,14 @@ class SiteConsistencyTest(unittest.TestCase):
         "https://www.youtube.com/embed/AbCdEf",
         "https://www.youtube.com/live/AbCdEf?si=tracking",
         "https://www.youtube-nocookie.com/embed/AbCdEf",
+        "https://x.com/user/status/1234567890?s=20&t=abc",
+        "https://twitter.com/user/status/1234567890/photo/1",
+        "https://mobile.twitter.com/user/statuses/1234567890",
+        "https://x.com/i/web/status/1234567890",
+        "https://x.com/i/status/1234567890",
+        # X 主页/搜索页不是视频：Python 与插件都必须返回空，由 create 明确拒绝。
+        "https://x.com/user",
+        "https://x.com/search?q=test",
         # B站搜索页不是视频：Python 与插件都必须返回空，由 create 明确拒绝。
         "https://search.bilibili.com/all?keyword=BV1xx411c7mD&page=2",
         "https://www.bilibili.com/search?keyword=BV1xx411c7mD",

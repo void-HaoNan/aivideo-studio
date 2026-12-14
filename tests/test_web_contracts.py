@@ -910,7 +910,7 @@ class NamingContractTest(unittest.TestCase):
         self.assertIn('<option value="active">进行中</option>', self.html)
         self.assertIn('<option value="done">已完成</option>', self.html)
         self.assertIn("const PLATFORM_LABELS", self.src)
-        for label in ("B站", "抖音", "YouTube", "本地文件"):
+        for label in ("B站", "抖音", "YouTube", "X/Twitter", "本地文件"):
             self.assertIn(label, self.src, "平台显示缺少：%s" % label)
 
     def test_speaker_fallback_uses_chinese_numerals(self):

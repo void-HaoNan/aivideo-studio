@@ -23,6 +23,17 @@ class QueryAndScoreTest(unittest.TestCase):
         self.assertEqual(entity_links.build_query({"type": "tool", "name": "Obsidian"}, ""), "Obsidian 官网")
         self.assertEqual(entity_links.platform_of("https://example.unknown/x"), ("", ""))
 
+    def test_twitter_source_maps_to_x_home(self):
+        for source in ("https://x.com/user/status/1234567890",
+                       "https://twitter.com/user/status/1234567890"):
+            home, platform = entity_links.platform_of(source)
+            self.assertEqual(home, "x.com/")
+            self.assertEqual(platform, "twitter")
+        self.assertIn("X/Twitter", entity_links.build_query(
+            {"type": "person", "name": "某人"}, "twitter"))
+        # 域名边界：netflix.com 不得被 x.com 后缀误判为来源平台。
+        self.assertEqual(entity_links.platform_of("https://netflix.com/watch/1"), ("", ""))
+
     def test_uploader_homepage_beats_generic_page(self):
         entity = {"type": "person", "name": "绫波丽", "context": "视频作者"}
         home = {"title": "绫波丽的个人空间-哔哩哔哩", "url": "https://space.bilibili.com/12345", "snippet": ""}

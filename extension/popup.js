@@ -35,8 +35,9 @@ const SUPPORTED_HOSTS = [
   "bilibili.com", "b23.tv", "bili2233.cn",
   "douyin.com", "iesdouyin.com",
   "youtube.com", "youtu.be", "youtube-nocookie.com",
+  "x.com", "twitter.com",
 ];
-const UNSUPPORTED_PAGE_TEXT = "当前页面不是支持的视频详情页（支持 B站 / 抖音 / YouTube）";
+const UNSUPPORTED_PAGE_TEXT = "当前页面不是支持的视频详情页（支持 B站 / 抖音 / YouTube / X）";
 const VIDEO_LOADING_TEXT = "正在读取当前视频…";
 const MISSING_SCRIPT_TEXT = "插件脚本未注入当前页面，请刷新页面后重试";
 const VISION_CONSENT_REQUIRED = "请先勾选确认：画面语义转写会把视频抽帧上传到所配置的云端模型，并产生费用。本次处理方式将保存为全局默认设置。";

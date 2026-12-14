@@ -86,6 +86,14 @@ const VideoSites = (() => {
       }
       return "";
     }
+    if (hostMatches(host, "x.com") || hostMatches(host, "twitter.com")) {
+      const path = trimPath(url.pathname);
+      let match = path.match(/^\/i\/(?:web\/)?status\/(\d+)/);
+      if (match) return `https://x.com/i/status/${match[1]}`;
+      match = path.match(/^\/([^/]+)\/status(?:es)?\/(\d+)/);
+      if (match && match[1] !== "i") return `https://x.com/${match[1]}/status/${match[2]}`;
+      return "";
+    }
     return "";
   }
 

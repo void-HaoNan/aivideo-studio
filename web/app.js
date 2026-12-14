@@ -145,8 +145,8 @@ const STATUS = {pending:"排队中", downloading:"下载中", processing:"处理
                 paused:"已暂停", interrupted:"已中断", done:"已完成", failed:"失败",
                 LOGIN_REQUIRED:"需要登录抖音", CAPTCHA_REQUIRED:"需要完成验证码"};
 const ACTIVE = ["pending","downloading","processing"];
-// 平台内部值保持不变（local/douyin/bilibili/youtube/generic），只在这里映射显示名
-const PLATFORM_LABELS = {local:"本地文件", douyin:"抖音", bilibili:"B站", youtube:"YouTube"};
+// 平台内部值保持不变（local/douyin/bilibili/youtube/twitter/generic），只在这里映射显示名
+const PLATFORM_LABELS = {local:"本地文件", douyin:"抖音", bilibili:"B站", youtube:"YouTube", twitter:"X/Twitter"};
 const platformLabel = p => PLATFORM_LABELS[String(p||"").toLowerCase()] || p || "";
 const CN_NUMERALS = "一二三四五六七八九十";
 const fmt = t => { t = Math.max(0,t|0); const h=(t/3600)|0,m=((t%3600)/60)|0,s=t%60;
@@ -6883,7 +6883,7 @@ function applyPreview(m,raw,rewrite){
   if($("#url").value.trim()!==raw)return;
   if(rewrite&&m.source&&m.source!==raw)$("#url").value=m.source;
   const tags=m.tags?.length?' · #'+m.tags.slice(0,2).join(' #'):'';
-  $("#url").placeholder=m.title?`已识别：${m.title.slice(0,56)}${tags}`:'粘贴视频链接（B站 / 抖音 / YouTube），或本地文件路径';
+  $("#url").placeholder=m.title?`已识别：${m.title.slice(0,56)}${tags}`:'粘贴视频链接（B站 / 抖音 / YouTube / X），或本地文件路径';
   $("#url").title=m.title?`标题：${m.title}\n标签：${(m.tags||[]).join('、')||'无'}`:'';
 }
 async function previewLink(rewrite=true){
@@ -6894,7 +6894,7 @@ async function previewLink(rewrite=true){
   // step34 P7：明显不是链接/分享文案的纯文本，直接给提示，不叫后端（后端 parse 会原文回显导致误报"已识别"）
   const looksLikeLink=/https?:\/\/|\bwww\.|b23\.tv|youtu\.be|\.com\/|\.cn\//i.test(raw);
   if(!looksLikeLink){
-    $("#url").placeholder='未识别为视频链接，请粘贴B站/抖音/YouTube 链接或本地文件路径';
+    $("#url").placeholder='未识别为视频链接，请粘贴B站/抖音/YouTube/X 链接或本地文件路径';
     return;
   }
   // 粘贴与失焦会各触发一次；同一原始输入只请求一次 `/api/parse`。

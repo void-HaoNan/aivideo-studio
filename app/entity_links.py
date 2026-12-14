@@ -68,8 +68,11 @@ PLATFORM_HOME = {
     "douyin.com": ("douyin.com/user", "douyin"),
     "youtube.com": ("youtube.com/@", "youtube"),
     "youtu.be": ("youtube.com/@", "youtube"),
+    "x.com": ("x.com/", "twitter"),
+    "twitter.com": ("x.com/", "twitter"),
 }
-PLATFORM_LABEL = {"bilibili": "bilibili UP主", "douyin": "抖音", "youtube": "YouTube 频道"}
+PLATFORM_LABEL = {"bilibili": "bilibili UP主", "douyin": "抖音", "youtube": "YouTube 频道",
+                  "twitter": "X/Twitter"}
 
 _running = set()
 _running_lock = threading.Lock()
@@ -187,7 +190,8 @@ def platform_of(source):
     except ValueError:
         host = ""
     for domain, value in PLATFORM_HOME.items():
-        if host.endswith(domain):
+        # 按域名边界匹配：x.com 不得命中 netflix.com 这类后缀陷阱。
+        if host == domain or host.endswith("." + domain):
             return value
     return "", ""
 

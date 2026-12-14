@@ -55,6 +55,8 @@ class ExtensionContractTest(unittest.TestCase):
             "https://youtu.be/*",
             "https://*.youtube-nocookie.com/*",
             "https://*.iesdouyin.com/*",
+            "https://*.x.com/*",
+            "https://*.twitter.com/*",
         }
         self.assertEqual(set(matches), expected_sites)
         self.assertIs(manifest["content_scripts"][0].get("all_frames"), False,
@@ -113,6 +115,10 @@ assert.equal(sites.canonicalize('https://v.douyin.com/iRNBho6/?utm_source=copy')
 assert.equal(sites.canonicalize('https://www.douyin.com/jingxuan?modal_id=7345678901234567890'), 'https://www.douyin.com/video/7345678901234567890');
 assert.equal(sites.canonicalize('https://www.youtube.com/shorts/abc123?feature=share'), 'https://www.youtube.com/watch?v=abc123');
 assert.equal(sites.canonicalize('https://www.douyin.com/video/1234567890?previous_page=app_code_link'), 'https://www.douyin.com/video/1234567890');
+assert.equal(sites.canonicalize('https://x.com/user/status/1234567890?s=20&t=abc'), 'https://x.com/user/status/1234567890');
+assert.equal(sites.canonicalize('https://twitter.com/user/status/1234567890/photo/1'), 'https://x.com/user/status/1234567890');
+assert.equal(sites.canonicalize('https://x.com/i/web/status/1234567890'), 'https://x.com/i/status/1234567890');
+assert.equal(sites.canonicalize('https://x.com/user'), '');
 assert.equal(sites.canonicalize('https://example.com/watch?v=abc'), '');
 '''
         subprocess.run(["node", "-e", script], cwd=ROOT, check=True)
@@ -262,8 +268,8 @@ class ExtensionNamingContractTest(unittest.TestCase):
         self.assertIn("未选择处理项", self.popup)
         for stale in ("全量画面文字", "未选择处理模块", "视觉增强", '"转写"'):
             self.assertNotIn(stale, self.popup)
-        support_hint = "当前页面不是支持的视频详情页（支持 B站 / 抖音 / YouTube）"
-        self.assertIn("支持 B站 / 抖音 / YouTube", self.html)
+        support_hint = "当前页面不是支持的视频详情页（支持 B站 / 抖音 / YouTube / X）"
+        self.assertIn("支持 B站 / 抖音 / YouTube / X", self.html)
         self.assertIn(support_hint, self.popup)
 
 
