@@ -513,7 +513,7 @@ PySide6 由 `spec` 在 `importlib.util.find_spec("PySide6")` 命中时收集：`
 |---|---|---|---|
 | Python | 3.12（实际版本以构建依赖清单为准） | **PSF-2.0**（`LICENSE.txt` 明确为 PSF License Version 2） | 构建与本地运行环境 |
 | FFmpeg / ffprobe | 实际版本、通用来源类别与 SHA-256 以 `vendor_binaries.json` 为准 | **GPL-3.0**（配置含 `--enable-gpl --enable-version3`） | **随包分发**：下载合并、探时长、抽音频、抽帧、抖音 DASH 合并 |
-| yt-dlp | 2026.11.23（由 `yt_dlp` 包构建 `yt-dlp.exe`） | **Unlicense** | **随包分发**：B 站/YouTube 链接导入 |
+| yt-dlp | 2026.11.23（由 `yt_dlp` 包构建 `yt-dlp.exe`） | **Unlicense** | **随包分发**：B 站/YouTube/X(Twitter) 链接导入 |
 | curl | 版本以用户或构建环境为准；常见来源为 Git for Windows 或 Windows 系统组件 | **curl license**（MIT 风格；许可随相应安装提供） | 仅抖音路径下载截获到的 DASH 分片；**未随包** |
 | Node.js | 版本以测试环境为准 | **MIT**（Node.js 本身）；随附 npm 为 **Artistic-2.0**，corepack 为 MIT，V8 为 BSD-3 等 | **只用于测试**：在 Node `vm` 中执行 `web/app.js` 与 `extension/` 脚本；运行服务不需要。Playwright wheel 另带其驱动运行时，见 5.12 |
 | Microsoft Edge | 版本以用户安装为准 | **Microsoft 专有许可**（Edge 软件许可条款） | 仅抖音：Playwright `channel="msedge"` 启动已安装的 Edge；**不可再分发** |
@@ -641,7 +641,7 @@ CPU-only 是默认构建，四个 NVIDIA 包不进入主安装包。若另行分
 ### 8.11 商标、平台与第三方服务
 
 - 本项目名称、品牌图形为项目自有；第三方名称（NVIDIA、Microsoft、FFmpeg、Whisper、pyannote、CAM++、RapidOCR、PaddleOCR、Feather 等）归各自权利人所有，本声明不授予商标许可。
-- 通过 yt-dlp 下载 B站/抖音/YouTube 内容、通过 Edge 截获抖音媒体流、通过豆包/画面语义 API 处理内容时，还需遵守各平台的服务条款、robots/反爬规则与著作权规定；这些**不在**本第三方软件许可清单的覆盖范围内。
+- 通过 yt-dlp 下载 B站/抖音/YouTube/X(Twitter) 内容、通过 Edge 截获抖音媒体流、通过豆包/画面语义 API 处理内容时，还需遵守各平台的服务条款、robots/反爬规则与著作权规定；这些**不在**本第三方软件许可清单的覆盖范围内。
 - 若上架 Edge Add-ons/Chrome Web Store，还需遵守商店的开发者协议与隐私政策要求。
 
 ### 8.12 明确不做出的声明

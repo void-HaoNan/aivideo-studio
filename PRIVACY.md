@@ -43,7 +43,7 @@
 
 - 你自行安装的 Python、FFmpeg、curl、Node.js、Microsoft Edge 等外部程序；
 - 你配置的第三方 API 服务商（DeepSeek、火山引擎豆包、视觉模型服务等）各自的隐私政策；
-- 你访问的视频平台（哔哩哔哩、抖音、YouTube 等）的隐私政策。
+- 你访问的视频平台（哔哩哔哩、抖音、YouTube、X/Twitter 等）的隐私政策。
 
 ---
 
@@ -105,7 +105,7 @@
 | `activeTab` | 你点击插件图标后临时读取**当前活动标签页**的 URL 与标题，判断是否为支持的视频页面，并在你提交时把链接交给本机服务 | 否，不申请 `history` | 否，只发给本机 |
 | `storage` | 只保存本机服务地址（`serverUrl`）、配对令牌（`pairToken`）、最近打开的任务编号（`currentTaskId`）与弹窗主题偏好（`consoleTheme`）；处理预设保存在本机服务的全局设置中，最近任务只在内存中缓存 3 秒 | 否 | 否，保存在浏览器本地 |
 | `host_permissions` 中的 `http://127.0.0.1/*`、`http://localhost/*` | 与本机 `8000`–`8020` 服务通信（端口可配置） | 否 | 仅本机回环 |
-| `host_permissions` 中的视频站点域名 | 在哔哩哔哩、抖音、YouTube 等页面注入内容脚本，读取当前视频页面的标题与规范化链接（不读取播放状态） | 否，只作用于当前打开的受支持页面 | 否 |
+| `host_permissions` 中的视频站点域名 | 在哔哩哔哩、抖音、YouTube、X/Twitter 等页面注入内容脚本，读取当前视频页面的标题与规范化链接（不读取播放状态） | 否，只作用于当前打开的受支持页面 | 否 |
 | `content_scripts` | 在受支持视频页面运行 `sites.js` / `content.js`，响应插件弹窗的“检查页面/提交任务”请求 | 否 | 否 |
 
 插件**不申请**：`tabs`、`history`、`cookies`、`webRequest`、`downloads`、`bookmarks`、`management`、`nativeMessaging`、`<all_urls>` 或任何远程代码执行权限。

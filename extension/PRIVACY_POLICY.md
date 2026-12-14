@@ -24,7 +24,7 @@
 | `activeTab` | 你点击插件图标后，临时读取**当前活动标签页**的 URL 与标题，判断是否为支持的视频页面 | 否 | 否 |
 | `storage` | 保存本机服务地址（`serverUrl`）、配对令牌（`pairToken`）、最近打开的任务编号（`currentTaskId`）与弹窗主题偏好（`consoleTheme`）；最近任务列表每次打开弹窗时从本机服务读取，不写入浏览器存储 | 否 | 否，仅浏览器本地 |
 | `http://127.0.0.1/*`、`http://localhost/*` | 与本机 `8000`–`8020` 服务通信；自动检测时也尝试 `8080`、`8081`、`8888`、`9000` 备用端口 | 否 | 仅本机回环 |
-| `https://*.bilibili.com/*`、`*.douyin.com/*`、`*.youtube.com/*` 等视频站点 | 在受支持页面的**顶层文档**注入内容脚本，读取当前页面标题与规范化视频链接，响应你的操作；不进入 iframe | 否，只作用于当前页面 | 否 |
+| `https://*.bilibili.com/*`、`*.douyin.com/*`、`*.youtube.com/*`、`*.x.com/*`、`*.twitter.com/*` 等视频站点 | 在受支持页面的**顶层文档**注入内容脚本，读取当前页面标题与规范化视频链接，响应你的操作；不进入 iframe | 否，只作用于当前页面 | 否 |
 
 插件**不申请**：`tabs`、`history`、`cookies`、`webRequest`、`downloads`、`bookmarks`、`management`、`nativeMessaging`、`<all_urls>`、`scripting` 的任意代码执行权限或远程代码权限。
 
