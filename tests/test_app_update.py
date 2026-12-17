@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """应用自更新回归：版本比较/release 解析/检查缓存/下载安装状态机。
 网络与子进程全部注入替身，不联网、不真正安装。"""
+import json
 import os
 import sys
 import tempfile
@@ -106,6 +107,159 @@ class CheckUpdateTest(unittest.TestCase):
         self.assertFalse(result["update_available"])
         self.assertIn("network down", result["error"])
 
+    def test_rate_limit_error_is_friendly_chinese(self):
+        def limited():
+            raise _http_error(403)
+
+        result = app_update.check_update("2.0.6", fetcher=limited, now=lambda: 1000.0)
+        self.assertIn("限流", result["error"])
+        self.assertIn("403", result["error"])
+        self.assertIn("稍后重试", result["error"])
+
+    def test_error_backoff_avoids_hammering(self):
+        calls = []
+
+        def boom():
+            calls.append(1)
+            raise OSError("network down")
+
+        app_update.check_update("2.0.6", fetcher=boom, now=lambda: 1000.0)
+        again = app_update.check_update("2.0.6", force=True, fetcher=boom,
+                                        now=lambda: 1030.0)
+        self.assertEqual(len(calls), 1, "失败退避期内不得重复请求（含 force）")
+        self.assertIn("network down", again["error"])
+        app_update.check_update("2.0.6", force=True, fetcher=boom,
+                                now=lambda: 1061.0)
+        self.assertEqual(len(calls), 2, "退避期过后应允许重试")
+
+    def test_success_clears_error_backoff(self):
+        def boom():
+            raise OSError("network down")
+
+        app_update.check_update("2.0.6", fetcher=boom, now=lambda: 1000.0)
+        result = app_update.check_update("2.0.6", force=True,
+                                         fetcher=lambda: _release(),
+                                         now=lambda: 1061.0)
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["error"], "")
+
+
+def _http_error(code, msg="rate limit exceeded"):
+    import urllib.error
+    return urllib.error.HTTPError("https://api.github.com/x", code, msg, None, None)
+
+
+class _PageResponse:
+    def __init__(self, url):
+        self._url = url
+
+    def geturl(self):
+        return self._url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class _HeadResponse:
+    def __init__(self, size):
+        self.headers = {"Content-Length": str(size)}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class FetchFallbackTest(unittest.TestCase):
+    """API 限流（403/429）时自动改走 github.com 网页通道，不占 API 配额。"""
+
+    def test_api_ok_does_not_touch_page_channel(self):
+        import io
+        payload = json.dumps(_release()).encode("utf-8")
+        with mock.patch.object(app_update.urllib.request, "urlopen",
+                               return_value=io.BytesIO(payload)) as opened:
+            result = app_update.fetch_latest()
+        self.assertEqual(result["tag_name"], "v2.0.7")
+        self.assertEqual(opened.call_count, 1)
+
+    def test_api_403_falls_back_to_page_channel(self):
+        tag_url = "https://github.com/void-HaoNan/aivideo-studio/releases/tag/v2.1.0"
+        effects = [_http_error(403), _PageResponse(tag_url), _HeadResponse(1427540474)]
+        with mock.patch.object(app_update.urllib.request, "urlopen",
+                               side_effect=effects):
+            result = app_update.fetch_latest()
+        self.assertEqual(result["tag_name"], "v2.1.0")
+        self.assertEqual(result["html_url"], tag_url)
+        asset = result["assets"][0]
+        self.assertEqual(asset["name"], "AIVideoStudio-Setup-2.1.0.exe")
+        self.assertEqual(asset["size"], 1427540474)
+        self.assertIn("/releases/download/v2.1.0/", asset["browser_download_url"])
+
+    def test_both_channels_fail_raises_original_api_error(self):
+        with mock.patch.object(app_update.urllib.request, "urlopen",
+                               side_effect=_http_error(403)):
+            with self.assertRaises(app_update.urllib.error.HTTPError) as caught:
+                app_update.fetch_latest()
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_connection_error_does_not_try_page_channel(self):
+        with mock.patch.object(app_update.urllib.request, "urlopen",
+                               side_effect=OSError("network down")) as opened:
+            with self.assertRaises(OSError):
+                app_update.fetch_latest()
+        self.assertEqual(opened.call_count, 1)
+
+
+class PageChannelTest(unittest.TestCase):
+    def test_parses_tag_asset_and_size(self):
+        tag_url = "https://github.com/void-HaoNan/aivideo-studio/releases/tag/v2.2.0"
+
+        def opener(req, timeout=None):
+            if req.get_method() == "HEAD":
+                return _HeadResponse(123)
+            return _PageResponse(tag_url)
+
+        result = app_update.fetch_latest_page(opener=opener)
+        info = app_update.parse_release(result, "2.1.0")
+        self.assertTrue(info["update_available"])
+        self.assertEqual(info["latest"], "2.2.0")
+        self.assertEqual(info["asset_size"], 123)
+
+    def test_head_404_means_missing_asset(self):
+        tag_url = "https://github.com/void-HaoNan/aivideo-studio/releases/tag/v2.2.0"
+
+        def opener(req, timeout=None):
+            if req.get_method() == "HEAD":
+                raise _http_error(404, "Not Found")
+            return _PageResponse(tag_url)
+
+        result = app_update.fetch_latest_page(opener=opener)
+        info = app_update.parse_release(result, "2.1.0")
+        self.assertFalse(info["update_available"])
+        self.assertEqual(info["asset_url"], "")
+
+    def test_head_other_error_keeps_asset_with_unknown_size(self):
+        tag_url = "https://github.com/void-HaoNan/aivideo-studio/releases/tag/v2.2.0"
+
+        def opener(req, timeout=None):
+            if req.get_method() == "HEAD":
+                raise OSError("head failed")
+            return _PageResponse(tag_url)
+
+        result = app_update.fetch_latest_page(opener=opener)
+        self.assertEqual(result["assets"][0]["size"], 0)
+
+    def test_no_tag_in_final_url_raises(self):
+        def opener(req, timeout=None):
+            return _PageResponse("https://github.com/void-HaoNan/aivideo-studio/releases")
+
+        with self.assertRaises(ValueError):
+            app_update.fetch_latest_page(opener=opener)
+
 
 class DownloadInstallTest(unittest.TestCase):
     def setUp(self):
@@ -127,8 +281,8 @@ class DownloadInstallTest(unittest.TestCase):
         spawned = []
         info = self._info()
         app_update.start_download(info, base=self.temp.name, opener=fake_opener)
-        # 等待下载线程结束
-        for _ in range(200):
+        # 等待下载线程结束（夹具约 1.4GB，磁盘慢时需更长窗口）
+        for _ in range(2000):
             if app_update.progress()["state"] in ("ready", "error"):
                 break
             import time

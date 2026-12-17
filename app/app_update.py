@@ -12,12 +12,16 @@ import re
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import runtime_paths
 
 RELEASES_LATEST = ("https://api.github.com/repos/void-HaoNan/"
                    "aivideo-studio/releases/latest")
+# api.github.com 未认证限流 60 次/小时/IP，撞限流时改走网页重定向通道（不占 API 配额）
+RELEASES_PAGE = "https://github.com/void-HaoNan/aivideo-studio/releases/latest"
+REPO_PAGE = "https://github.com/void-HaoNan/aivideo-studio"
 FETCH_TIMEOUT = 10
 ASSET_PREFIX = "AIVideoStudio-Setup-"
 ASSET_SUFFIX = ".exe"
@@ -37,14 +41,66 @@ def is_newer(latest, current):
     return bool(latest_v and current_v and latest_v > current_v)
 
 
-def fetch_latest(url=RELEASES_LATEST, timeout=FETCH_TIMEOUT):
-    """只读拉取最新 release JSON；失败抛异常由调用方处理。"""
+def _fetch_api(url, timeout):
     req = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "AIVideoStudio-update-check",
     })
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.load(response)
+
+
+def fetch_latest(url=RELEASES_LATEST, timeout=FETCH_TIMEOUT):
+    """只读拉取最新 release；API 被拒（限流 403/429 等）时改走网页通道。
+
+    网页通道失败则抛原始 API 异常，由调用方归类提示。
+    """
+    try:
+        return _fetch_api(url, timeout)
+    except urllib.error.HTTPError as api_exc:
+        try:
+            return fetch_latest_page(timeout=timeout)
+        except Exception:  # noqa: BLE001 - 备用通道失败不掩盖原始错误
+            raise api_exc
+
+
+def fetch_latest_page(timeout=FETCH_TIMEOUT, opener=None):
+    """备用通道：github.com/releases/latest 重定向到 tag 页，不占 API 配额。
+
+    安装包地址按命名约定构造，大小用 HEAD 取 Content-Length；
+    HEAD 404 视为资产缺失（返回空 assets），其它 HEAD 失败仅置大小 0。
+    """
+    open_url = opener or urllib.request.urlopen
+    req = urllib.request.Request(RELEASES_PAGE, headers={
+        "User-Agent": "AIVideoStudio-update-check",
+    })
+    with open_url(req, timeout=timeout) as response:
+        final_url = response.geturl()
+    match = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not match:
+        raise ValueError("GitHub 页面未返回版本标签")
+    tag = match.group(1)
+    name = f"{ASSET_PREFIX}{tag.lstrip('vV')}{ASSET_SUFFIX}"
+    download_url = f"{REPO_PAGE}/releases/download/{tag}/{name}"
+    size = _head_size(download_url, timeout, open_url)
+    assets = [] if size is None else [{
+        "name": name, "browser_download_url": download_url, "size": size,
+    }]
+    return {"tag_name": tag, "html_url": final_url,
+            "published_at": "", "assets": assets}
+
+
+def _head_size(url, timeout, open_url):
+    req = urllib.request.Request(url, method="HEAD", headers={
+        "User-Agent": "AIVideoStudio-update-check",
+    })
+    try:
+        with open_url(req, timeout=timeout) as response:
+            return int(response.headers.get("Content-Length") or 0)
+    except urllib.error.HTTPError as exc:
+        return None if exc.code == 404 else 0
+    except Exception:  # noqa: BLE001 - 大小未知不阻断更新（下载时跳过大小校验）
+        return 0
 
 
 def _pick_asset(release):
@@ -80,30 +136,49 @@ def parse_release(release, current_version):
 
 # ------------------------------------------------------------------ 检查缓存
 _CHECK_LOCK = threading.Lock()
-_CHECK_CACHE = {"at": 0.0, "info": None, "error": ""}
+_CHECK_CACHE = {"at": 0.0, "info": None, "error": "", "error_at": 0.0}
 CHECK_TTL_SECONDS = 3600
+# 失败后的最短重试间隔：连点「检查更新」/反复打开设置页不再重复撞限流
+ERROR_RETRY_SECONDS = 60
+
+
+def _describe_error(exc):
+    if getattr(exc, "code", None) in (403, 429):
+        return f"GitHub 接口限流（HTTP {exc.code}）：请求过于频繁，请稍后重试"
+    return f"{type(exc).__name__}: {exc}"[:200]
 
 
 def check_update(current_version, force=False, fetcher=fetch_latest,
                  now=None, ttl=CHECK_TTL_SECONDS):
-    """检查更新（带缓存）。返回更新信息 dict；网络失败保留上次结果并附 error。"""
+    """检查更新（带缓存）。返回更新信息 dict；网络失败保留上次结果并附 error。
+
+    失败后 ERROR_RETRY_SECONDS 内不再发起新请求（force 也遵守），避免撞限流。
+    """
     clock = time.time if now is None else now
     with _CHECK_LOCK:
         cached = _CHECK_CACHE["info"]
         if (not force and cached is not None
                 and clock() - _CHECK_CACHE["at"] < ttl):
             return dict(cached, error=_CHECK_CACHE["error"], cached=True)
+        if (_CHECK_CACHE["error"]
+                and clock() - _CHECK_CACHE["error_at"] < ERROR_RETRY_SECONDS):
+            if cached is not None:
+                return dict(cached, error=_CHECK_CACHE["error"], cached=True)
+            return {"current": str(current_version or ""), "latest": "",
+                    "update_available": False, "asset_name": "", "asset_url": "",
+                    "asset_size": 0, "notes_url": "", "published_at": "",
+                    "error": _CHECK_CACHE["error"], "cached": False}
     error = ""
     info = None
     try:
         info = parse_release(fetcher(), current_version)
     except Exception as exc:  # noqa: BLE001 - 网络层错误统一归类
-        error = f"{type(exc).__name__}: {exc}"[:200]
+        error = _describe_error(exc)
     with _CHECK_LOCK:
         if info is not None:
-            _CHECK_CACHE.update(at=clock(), info=info, error="")
+            _CHECK_CACHE.update(at=clock(), info=info, error="", error_at=0.0)
             return dict(info, error="", cached=False)
-        _CHECK_CACHE["error"] = error
+        _CHECK_CACHE.update(error=error, error_at=clock())
         if cached is not None:
             return dict(cached, error=error, cached=True)
         return {"current": str(current_version or ""), "latest": "",
@@ -114,7 +189,7 @@ def check_update(current_version, force=False, fetcher=fetch_latest,
 
 def reset_check_cache():
     with _CHECK_LOCK:
-        _CHECK_CACHE.update(at=0.0, info=None, error="")
+        _CHECK_CACHE.update(at=0.0, info=None, error="", error_at=0.0)
 
 
 # ------------------------------------------------------------------ 下载/安装状态机
