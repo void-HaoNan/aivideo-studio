@@ -94,6 +94,13 @@ LOCAL_ASR_MODEL = {
     "size_bytes": sum(size for _name, size in LOCAL_ASR_MODEL_FILES),
 }
 
+# HuggingFace 上该仓库已从 mobiuslabsgmbh 迁移到 dropbox-dash（旧地址 307
+# 跳转到新地址，commit 相同）。预下载目录名沿用旧仓库名，faster-whisper 或
+# 新版本也可能按新名字建缓存目录，读取状态/查找本地快照时两者都认，避免
+# 已有缓存被当成“未下载”而再次联网或重下 1.6 GB。
+LOCAL_ASR_REPO_ALIAS = "dropbox-dash/faster-whisper-large-v3-turbo"
+LOCAL_ASR_REPO_IDS = (LOCAL_ASR_MODEL["repo_id"], LOCAL_ASR_REPO_ALIAS)
+
 # faster-whisper 首次运行从 HF 缓存下载时的近似成品大小，仅用于百分比展示。
 # 键按长度降序匹配，避免 large-v3-turbo 被 large-v3 抢先命中。
 WHISPER_MODEL_SIZE_HINTS = (
@@ -395,34 +402,122 @@ def local_model_cache_dir(models_dir, repo_id=None):
                         "models--" + repo_id.replace("/", "--"))
 
 
-def local_transcription_model_status(models_dir, repo_id=None):
-    """只读 HF 缓存判定本地转写模型是否就绪（不联网）。
-
-    就绪口径与 ``env_check._whisper_models`` 一致：任一 snapshot 下存在
-    ``model.bin`` 即视为完整缓存。``path`` 指向该 snapshot；未就绪时为空。
-    """
-    cache_dir = local_model_cache_dir(models_dir, repo_id)
+def _ready_snapshot(cache_dir):
+    """返回缓存目录中含 ``model.bin`` 的 snapshot 路径；未就绪返回空串。"""
     snapshots = os.path.join(cache_dir, "snapshots")
     try:
         names = sorted(os.listdir(snapshots))
     except OSError:
         names = []
-    ready_path = ""
     for name in names:
         candidate = os.path.join(snapshots, name)
         try:
             if os.path.isfile(os.path.join(candidate, "model.bin")):
-                ready_path = candidate
-                break
+                return candidate
         except OSError:
             continue
-    return {
-        "repo_id": str(repo_id or LOCAL_ASR_MODEL["repo_id"]),
-        "cache_dir": cache_dir,
-        "ready": bool(ready_path),
-        "path": ready_path,
-        "size_bytes": _dir_bytes(cache_dir),
+    return ""
+
+
+def local_transcription_model_status(models_dir, repo_id=None):
+    """只读 HF 缓存判定本地转写模型是否就绪（不联网）。
+
+    就绪口径与 ``env_check._whisper_models`` 一致：任一 snapshot 下存在
+    ``model.bin`` 即视为完整缓存。``path`` 指向该 snapshot；未就绪时为空。
+    未指定 ``repo_id`` 时同时检查新旧仓库目录名。
+    """
+    repo_ids = ([str(repo_id)] if repo_id is not None
+                else list(LOCAL_ASR_REPO_IDS))
+    first = None
+    for candidate_repo in repo_ids:
+        cache_dir = local_model_cache_dir(models_dir, candidate_repo)
+        ready_path = _ready_snapshot(cache_dir)
+        info = {
+            "repo_id": candidate_repo,
+            "cache_dir": cache_dir,
+            "ready": bool(ready_path),
+            "path": ready_path,
+            "size_bytes": _dir_bytes(cache_dir),
+        }
+        if info["ready"]:
+            return info
+        if first is None:
+            first = info
+    return first or {
+        "repo_id": LOCAL_ASR_MODEL["repo_id"],
+        "cache_dir": local_model_cache_dir(models_dir),
+        "ready": False,
+        "path": "",
+        "size_bytes": 0,
     }
+
+
+def local_model_repo_ids(model_name):
+    """把配置的模型名（或 HF repo id）映射为要查找的缓存仓库列表。"""
+    name = str(model_name or "").strip()
+    repo_ids = []
+    if name:
+        if "/" in name:
+            repo_ids.append(name)
+        else:
+            try:
+                from faster_whisper.utils import _MODELS
+            except Exception:
+                _MODELS = {}
+            repo = _MODELS.get(name)
+            if repo and repo not in repo_ids:
+                repo_ids.append(repo)
+        if name in ("large-v3-turbo", "turbo") or name in LOCAL_ASR_REPO_IDS:
+            for repo in LOCAL_ASR_REPO_IDS:
+                if repo not in repo_ids:
+                    repo_ids.append(repo)
+    return repo_ids
+
+
+def resolve_local_transcription_model(models_dir, model_name):
+    """返回已缓存 Whisper 模型的本地 snapshot 目录；找不到返回空串。
+
+    直接把本地目录交给 faster-whisper 加载，绕开 snapshot_download 对
+    refs/main 与在线解析的依赖（离线、缓存缺 refs/main 或仓库重定向时
+    都不会再报找不到 snapshot）。新旧仓库缓存目录都会检查。
+    """
+    for repo in local_model_repo_ids(model_name):
+        ready = _ready_snapshot(local_model_cache_dir(models_dir, repo))
+        if ready:
+            return os.path.abspath(ready)
+    return ""
+
+
+def ensure_local_transcription_refs(models_dir, revision=None):
+    """给已下载的本地转写模型补写 ``refs/main``，返回写入的路径列表。
+
+    ``hf_hub_download(revision=<commit>)`` 预下载不会写 refs/main，而
+    ``huggingface_hub`` 离线解析 ``revision="main"`` 时只认 refs/main。
+    按实际含 model.bin 的 snapshot 目录名补写；失败静默跳过，不影响主流程。
+    """
+    written = []
+    fallback = str(revision or LOCAL_ASR_MODEL["revision"])
+    for repo in LOCAL_ASR_REPO_IDS:
+        cache_dir = local_model_cache_dir(models_dir, repo)
+        ready = _ready_snapshot(cache_dir)
+        if not ready:
+            continue
+        commit = os.path.basename(os.path.normpath(os.path.abspath(ready))) or fallback
+        ref_path = os.path.join(cache_dir, "refs", "main")
+        try:
+            if os.path.isfile(ref_path):
+                with open(ref_path, "r", encoding="utf-8") as handle:
+                    if handle.read().strip() == commit:
+                        continue
+            os.makedirs(os.path.dirname(ref_path), exist_ok=True)
+            tmp_path = ref_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                handle.write(commit)
+            os.replace(tmp_path, ref_path)
+            written.append(ref_path)
+        except OSError:
+            continue
+    return written
 
 
 def _cleanup_incomplete(cache_dir):
@@ -478,10 +573,32 @@ def download_local_transcription_model(models_dir, on_progress=None,
         import huggingface_hub
     except Exception as exc:      # 打包环境缺依赖时给出可读错误
         raise ModelDownloadError(f"缺少 huggingface_hub，无法下载本地转写模型：{exc}")
+    explicit_repo = repo_id is not None
     repo_id = str(repo_id or LOCAL_ASR_MODEL["repo_id"])
     revision = str(revision or LOCAL_ASR_MODEL["revision"])
     files = tuple(LOCAL_ASR_MODEL["files"])
     total = sum(int(size) for _name, size in files)
+    if not explicit_repo:
+        existing = local_transcription_model_status(models_dir)
+        if existing["ready"]:
+            # 已存在完整缓存（含另一仓库别名的目录）时直接复用，不再联网重下。
+            ensure_local_transcription_refs(models_dir, revision)
+            existing_files = []
+            for name, expected in files:
+                path = os.path.join(existing["path"], name)
+                try:
+                    actual = (os.path.getsize(path) if os.path.isfile(path)
+                              else int(expected))
+                except OSError:
+                    actual = int(expected)
+                existing_files.append({"file": name, "path": path,
+                                       "bytes": actual})
+            _emit(on_progress, {"file": files[-1][0] if files else "",
+                                "downloaded_bytes": total,
+                                "total_bytes": total, "percent": 100.0})
+            return {"repo_id": existing["repo_id"], "revision": revision,
+                    "cache_dir": existing["cache_dir"], "size_bytes": total,
+                    "files": existing_files, "skipped": True}
     cache_dir = local_model_cache_dir(models_dir, repo_id)
     os.makedirs(models_dir, exist_ok=True)
     state = {"completed": 0}
@@ -525,6 +642,9 @@ def download_local_transcription_model(models_dir, on_progress=None,
         # 取消/失败/中断都不留半截文件；已完整的文件仍在缓存中可复用。
         _cleanup_incomplete(cache_dir)
         raise
+    # hf_hub_download(revision=<commit>) 不写 refs/main；补上后离线按
+    # revision="main" 查找 snapshot 才成立。
+    ensure_local_transcription_refs(models_dir, revision)
     _report(files[-1][0] if files else "", 0)
     return {"repo_id": repo_id, "revision": revision, "cache_dir": cache_dir,
             "size_bytes": total, "files": results}

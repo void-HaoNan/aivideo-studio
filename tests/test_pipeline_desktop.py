@@ -648,6 +648,17 @@ class RuntimePathsTest(_TempPipelineBase):
                 self.assertEqual(pipeline._models_dir(
                     {"paths": {"models": "models"}}),
                     os.path.join(data, "models"))
+                cfg = {"paths": {"models": "models"}}
+                self.assertEqual(
+                    pipeline._resolve_model_path(
+                        "models/diarization/segmentation.onnx", cfg),
+                    os.path.join(data, "models", "diarization",
+                                 "segmentation.onnx"))
+                self.assertEqual(
+                    pipeline._resolve_model_path(
+                        "models\\diarization\\embedding.onnx", cfg),
+                    os.path.join(data, "models", "diarization",
+                                 "embedding.onnx"))
 
 
 class DiarizerProcessTest(unittest.TestCase):

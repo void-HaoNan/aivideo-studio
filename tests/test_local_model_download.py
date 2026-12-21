@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -110,6 +111,126 @@ class CacheStatusTests(unittest.TestCase):
             handle.write(b"{}")
         self.assertFalse(
             model_manager.local_transcription_model_status(self.models_dir)["ready"])
+
+    def test_alias_repo_cache_dir_is_recognized(self):
+        """HF 仓库迁移后的 dropbox-dash 缓存目录同样算就绪。"""
+        snapshot = os.path.join(
+            self.models_dir, "models--dropbox-dash--faster-whisper-large-v3-turbo",
+            "snapshots", "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
+        os.makedirs(snapshot)
+        with open(os.path.join(snapshot, "model.bin"), "wb") as handle:
+            handle.write(b"x" * 64)
+        status = model_manager.local_transcription_model_status(self.models_dir)
+        self.assertTrue(status["ready"])
+        self.assertEqual(status["repo_id"],
+                         model_manager.LOCAL_ASR_REPO_ALIAS)
+        self.assertEqual(os.path.abspath(status["path"]), os.path.abspath(snapshot))
+
+
+class LocalSnapshotResolutionTests(unittest.TestCase):
+    """本地缓存直连加载：缺 refs/main、仓库别名与离线都不应再触发联网解析。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="local-model-snap-")
+        self.addCleanup(self.temp.cleanup)
+        self.models_dir = self.temp.name
+        self.revision = model_manager.LOCAL_ASR_MODEL["revision"]
+        self.snapshot = os.path.join(
+            self.models_dir, "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
+            "snapshots", self.revision)
+        os.makedirs(self.snapshot)
+        with open(os.path.join(self.snapshot, "model.bin"), "wb") as handle:
+            handle.write(b"x" * 64)
+
+    def test_resolve_returns_snapshot_dir_without_refs_main(self):
+        path = model_manager.resolve_local_transcription_model(
+            self.models_dir, "large-v3-turbo")
+        self.assertEqual(os.path.abspath(path), os.path.abspath(self.snapshot))
+
+    def test_ensure_refs_main_writes_commit_and_is_idempotent(self):
+        ref_path = os.path.join(
+            self.models_dir, "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
+            "refs", "main")
+        self.assertFalse(os.path.exists(ref_path))
+        written = model_manager.ensure_local_transcription_refs(self.models_dir)
+        self.assertEqual(written, [ref_path])
+        with open(ref_path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), self.revision)
+        self.assertEqual(
+            model_manager.ensure_local_transcription_refs(self.models_dir), [])
+
+    def test_transcribe_passes_local_snapshot_path(self):
+        audit_wav = os.path.join(self.models_dir, "a.wav")
+        with open(audit_wav, "wb") as handle:
+            handle.write(b"RIFF" + b"\x00" * 64)
+        captured = []
+
+        class _Model:
+            def transcribe(self, audio, **kwargs):
+                class _Seg:
+                    start, end, text = 0.0, 1.0, "第一段"
+                class _Info:
+                    duration = 1.0
+                    language = "zh"
+                return iter([_Seg()]), _Info()
+
+        def factory(name, device, compute_type, download_root):
+            captured.append(name)
+            return _Model()
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = factory
+        import asr_backends
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "probe_cuda", return_value={
+                    "available": False, "reason": "无 GPU",
+                    "device": "cpu", "compute": "int8"}):
+            result = asr_backends.transcribe_local(
+                audit_wav, {"model": "large-v3-turbo", "asr_device": "auto"},
+                self.models_dir)
+        self.assertEqual(captured, [os.path.abspath(self.snapshot)])
+        self.assertEqual(result["segments"][0]["text"], "第一段")
+        self.assertTrue(os.path.isfile(os.path.join(
+            os.path.dirname(os.path.dirname(self.snapshot)), "refs", "main")))
+
+    def test_hub_access_error_is_not_reported_as_cuda_failure(self):
+        audit_wav = os.path.join(self.models_dir, "b.wav")
+        with open(audit_wav, "wb") as handle:
+            handle.write(b"RIFF" + b"\x00" * 64)
+        calls = []
+
+        class _LocalEntryNotFoundError(Exception):
+            pass
+        _LocalEntryNotFoundError.__module__ = "huggingface_hub.errors"
+
+        def factory(name, device, compute_type, download_root):
+            calls.append((name, device))
+            raise _LocalEntryNotFoundError(
+                "Cannot find an appropriate cached snapshot folder")
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = factory
+        import asr_backends
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "_resolve_local_model_source",
+                                  return_value="large-v3-turbo"), \
+                mock.patch.object(asr_backends, "probe_cuda", return_value={
+                    "available": True, "reason": "",
+                    "device": "cuda", "compute": "float16"}):
+            with self.assertRaises(asr_backends.ASRRequestError) as ctx:
+                asr_backends.transcribe_local(
+                    audit_wav,
+                    {"model": "large-v3-turbo", "asr_device": "auto"},
+                    self.models_dir)
+        self.assertEqual(len(calls), 1, "模型访问失败不应再回退 CPU 重试")
+        self.assertEqual(calls[0][1], "cuda")
+        message = str(ctx.exception)
+        self.assertIn("本地转写模型", message)
+        self.assertNotIn("CUDA 初始化失败", message)
 
 
 class DownloadTests(unittest.TestCase):
@@ -215,6 +336,49 @@ class DownloadTests(unittest.TestCase):
                 model_manager.download_local_transcription_model(
                     self.models_dir, should_stop=lambda: True)
         self.assertEqual(called, [])
+
+    def test_download_reuses_ready_alias_cache_without_network(self):
+        snapshot = os.path.join(
+            self.models_dir, "models--dropbox-dash--faster-whisper-large-v3-turbo",
+            "snapshots", model_manager.LOCAL_ASR_MODEL["revision"])
+        os.makedirs(snapshot)
+        for name, _size in model_manager.LOCAL_ASR_MODEL["files"]:
+            with open(os.path.join(snapshot, name), "wb") as handle:
+                handle.write(b"x")
+        called = []
+        with mock.patch("huggingface_hub.hf_hub_download",
+                        side_effect=lambda *a, **k: called.append(k)):
+            result = model_manager.download_local_transcription_model(
+                self.models_dir)
+        self.assertEqual(called, [])
+        self.assertTrue(result.get("skipped"))
+        self.assertEqual(result["repo_id"], model_manager.LOCAL_ASR_REPO_ALIAS)
+        ref = os.path.join(
+            self.models_dir, "models--dropbox-dash--faster-whisper-large-v3-turbo",
+            "refs", "main")
+        self.assertTrue(os.path.isfile(ref))
+
+    def test_download_writes_refs_main_after_success(self):
+        sizes = self._sizes()
+        created = []
+
+        def fake(repo_id, filename, **kwargs):
+            folder = "models--" + repo_id.replace("/", "--")
+            snap = os.path.join(kwargs["cache_dir"], folder, "snapshots",
+                                model_manager.LOCAL_ASR_MODEL["revision"])
+            os.makedirs(snap, exist_ok=True)
+            path = os.path.join(snap, filename)
+            with open(path, "wb") as handle:
+                handle.write(b"x" * min(64, sizes[filename]))
+            created.append(path)
+            return path
+
+        with mock.patch("huggingface_hub.hf_hub_download", side_effect=fake):
+            model_manager.download_local_transcription_model(self.models_dir)
+        ref = os.path.join(self._cache_dir(), "refs", "main")
+        with open(ref, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(),
+                             model_manager.LOCAL_ASR_MODEL["revision"])
 
 
 class LocalModelApiTests(unittest.TestCase):

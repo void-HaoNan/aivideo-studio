@@ -625,8 +625,51 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
     return merged
 
 
-_MODEL_CACHE = {}          # (model, device, compute, dir) -> WhisperModel
+_MODEL_CACHE = {}          # (model_source, device, compute, dir) -> WhisperModel
 _MODEL_LOCK = threading.Lock()
+
+
+def _is_model_access_error(exc):
+    """是否本地模型缺失/下载/缓存解析类错误。
+
+    这类错误发生在 ctranslate2 初始化 CUDA 之前，与显卡无关，不能标成
+    「CUDA 初始化失败」再回退 CPU（回退后同样必然失败）。
+    """
+    module = type(exc).__module__ or ""
+    name = type(exc).__name__
+    if name in ("LocalEntryNotFoundError", "IncompleteSnapshotError",
+                "OfflineModeIsEnabled", "HfHubHTTPError",
+                "RepositoryNotFoundError", "RevisionNotFoundError",
+                "GatedRepoError", "EntryNotFoundError"):
+        return True
+    if module.startswith(("huggingface_hub", "httpx", "httpcore")):
+        return True
+    return isinstance(exc, (ConnectionError, TimeoutError,
+                            urllib.error.URLError))
+
+
+def _resolve_local_model_source(model_name, models_dir):
+    """优先把已缓存的 HF 模型解析成本地 snapshot 目录。
+
+    直接把目录交给 WhisperModel 可绕开 snapshot_download 对 refs/main 与
+    在线解析的依赖（离线、缓存缺 refs/main 或仓库重命名时不再报找不到
+    snapshot / 去连 HuggingFace）。没有本地缓存时保持原模型名，由
+    faster-whisper 按需下载。
+    """
+    try:
+        import model_manager
+    except Exception:
+        return model_name
+    try:
+        model_manager.ensure_local_transcription_refs(models_dir)
+    except Exception:
+        pass
+    try:
+        snapshot = model_manager.resolve_local_transcription_model(
+            models_dir, model_name)
+    except Exception:
+        snapshot = ""
+    return snapshot or model_name
 
 
 def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=None,
@@ -722,14 +765,22 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         compute = conf.get("compute_type") or "float16"
 
     model_name = conf.get("model", "large-v3")
+    model_source = _resolve_local_model_source(model_name, models_dir)
+
+    def _model_access_message(exc):
+        return (
+            f"本地转写模型 {model_name} 不可用：未在本地模型目录"
+            f"（{models_dir}）找到完整缓存，且无法从 HuggingFace 获取"
+            f"（{exc}）。请检查网络后重试，或先在「模型与 API」中"
+            "下载本地转写模型")
 
     def _load_model(dev, comp):
         # 模型常驻：首次加载约数秒，之后同配置任务直接复用，首段延迟大幅下降
-        cache_key = (model_name, dev, comp, models_dir)
+        cache_key = (model_source, dev, comp, models_dir)
         with _MODEL_LOCK:
             model = _MODEL_CACHE.get(cache_key)
             if model is None:
-                model = WhisperModel(model_name, device=dev,
+                model = WhisperModel(model_source, device=dev,
                                      compute_type=comp, download_root=models_dir)
                 _MODEL_CACHE[cache_key] = model
         return model
@@ -738,6 +789,8 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     try:
         model = _load_model(device, compute)
     except Exception as e:
+        if _is_model_access_error(e):
+            raise ASRRequestError(_model_access_message(e)) from e
         if strict and requested_device == "cuda":
             raise ASRConfigError(
                 f"已强制使用 GPU（asr_device=cuda），但本地模型加载失败：{e}。"
@@ -752,6 +805,9 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             try:
                 model = _load_model(device, compute)
             except Exception as cpu_error:
+                if _is_model_access_error(cpu_error):
+                    raise ASRRequestError(
+                        _model_access_message(cpu_error)) from cpu_error
                 raise ASRRequestError(
                     f"本地模型加载失败（cpu/int8）：{cpu_error}")
         else:

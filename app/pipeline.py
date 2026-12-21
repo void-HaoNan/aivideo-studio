@@ -95,9 +95,29 @@ def _config_example_path():
     return runtime_paths.program_path("config.example.json")
 
 
-def _resolve_model_path(value):
+def _resolve_model_path(value, cfg=None):
+    """解析说话人模型路径：``models/...`` 必须落到实际模型根目录。
+
+    冻结模式的模型根目录是 ``DATA_DIR/cache/models``（runtime_paths.MODELS_DIR），
+    与 ``_models_dir(cfg)``、模型下载接口一致；直接按 DATA_DIR 拼接会去找
+    DATA_DIR/models/diarization 而报 segmentation.onnx 不存在。配置文件里的
+    历史相对路径（DATA_DIR 下）仍作兼容回退。
+    """
     value = str(value or "")
-    return value if os.path.isabs(value) else os.path.join(_data_dir(), value)
+    if os.path.isabs(value):
+        return value
+    normalized = value.replace("\\", "/")
+    if normalized in ("models", "") or normalized.startswith("models/"):
+        rest = normalized[len("models"):].lstrip("/")
+        base = _models_dir(cfg or {})
+        rebased = os.path.join(base, *rest.split("/")) if rest else base
+        if os.path.exists(rebased):
+            return rebased
+        legacy = os.path.join(_data_dir(), value)
+        if os.path.exists(legacy):
+            return legacy
+        return rebased
+    return os.path.join(_data_dir(), value)
 
 
 def _models_dir(cfg):
@@ -2364,8 +2384,8 @@ def process(vid):
                 if not granted:
                     # 等许可期间被暂停/删除：明确返回取消，不能当成“分离结果为 0”继续
                     raise ASRCancelled("等待 CPU 许可时任务已暂停或删除")
-                seg_model = _resolve_model_path(dcfg["segmentation_model"])
-                emb_model = _resolve_model_path(dcfg["embedding_model"])
+                seg_model = _resolve_model_path(dcfg["segmentation_model"], cfg)
+                emb_model = _resolve_model_path(dcfg["embedding_model"], cfg)
                 _verify_diarization_models(seg_model, emb_model)
                 engine = Diarizer(seg_model, emb_model,
                                   float(dcfg.get("threshold", 0.5)))
