@@ -43,37 +43,30 @@
 
 ## 界面预览
 
-**主界面与任务管理**
+**横屏视图（主界面 / 实体总览 / 播放与字幕）**
 
 <table>
   <tr>
-    <td width="66%"><img src="docs/screenshots/01-main-ui.png" alt="主界面：素材预览、画面转写与 AI 总结" /></td>
-    <td width="34%"><img src="docs/screenshots/07-task-list.png" alt="统一高度的任务卡片列表" /></td>
+    <td colspan="2"><img src="docs/screenshots/01-main-ui.png" alt="主界面：素材预览、画面转写与 AI 总结" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/09-entity-overview.png" alt="实体总览：按类型归类去重的实体清单与来源任务" /></td>
+    <td width="50%"><img src="docs/screenshots/08-player-subtitles.png" alt="播放器与悬浮字幕效果" /></td>
   </tr>
 </table>
 
-**AI 总结与追问**
+**竖屏长图（AI 总结与追问 / 设置 / 任务列表）**
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/screenshots/02-summary-overview.png" alt="全文概要与章节速览" /></td>
-    <td width="25%"><img src="docs/screenshots/03-summary-chapters.png" alt="要点速览与关键结论" /></td>
-    <td width="25%"><img src="docs/screenshots/04-entities-actions.png" alt="关键实体与行动项" /></td>
-    <td width="25%"><img src="docs/screenshots/05-qa-dialog.png" alt="基于当前任务内容的追问对话" /></td>
+    <td align="center"><img src="docs/screenshots/02-summary-overview.png" width="133" alt="全文概要与章节速览" /></td>
+    <td align="center"><img src="docs/screenshots/03-summary-chapters.png" width="134" alt="要点速览与关键结论" /></td>
+    <td align="center"><img src="docs/screenshots/04-entities-actions.png" width="132" alt="关键实体与行动项" /></td>
+    <td align="center"><img src="docs/screenshots/05-qa-dialog.png" width="132" alt="基于当前任务内容的追问对话" /></td>
+    <td align="center"><img src="docs/screenshots/06-settings.png" width="147" alt="设置：处理方式、自动总结、下载画质、字幕与翻译" /></td>
+    <td align="center"><img src="docs/screenshots/07-task-list.png" width="117" alt="统一高度的任务卡片列表" /></td>
   </tr>
 </table>
-
-**关键实体与检索**
-
-<img src="docs/screenshots/09-entity-overview.png" width="760" alt="实体总览：按类型归类去重的实体清单与来源任务" />
-
-**设置页**
-
-<img src="docs/screenshots/06-settings.png" width="340" alt="设置：处理方式、自动总结、下载画质、字幕与翻译" />
-
-**播放与字幕**
-
-<img src="docs/screenshots/08-player-subtitles.png" width="900" alt="播放器与悬浮字幕效果" />
 
 ## 功能总览
 
