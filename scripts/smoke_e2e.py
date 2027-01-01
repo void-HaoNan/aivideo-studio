@@ -98,52 +98,61 @@ def smoke_frontend_api_routes() -> tuple[bool, str]:
 
 
 def smoke_app_routes() -> tuple[bool, str]:
+    import tempfile
     from fastapi.testclient import TestClient
     import app.main as main_mod
+    import db as db_mod
 
-    client = TestClient(main_mod.app, base_url="http://127.0.0.1:8000")
-    r_health = client.get("/healthz")
-    if r_health.status_code != 200 or r_health.json().get("service") != "video-asr":
-        return False, f"/healthz 异常：{r_health.status_code} {r_health.text[:200]}"
+    old_db_path = db_mod.DB_PATH
+    with tempfile.TemporaryDirectory(prefix="aivideo-smoke-") as tmp:
+        db_mod.DB_PATH = str(Path(tmp) / "smoke.db")
+        db_mod.init()
+        try:
+            client = TestClient(main_mod.app, base_url="http://127.0.0.1:8000")
+            r_health = client.get("/healthz")
+            if r_health.status_code != 200 or r_health.json().get("service") != "video-asr":
+                return False, f"/healthz 异常：{r_health.status_code} {r_health.text[:200]}"
 
-    # 校验页面静态契约
-    r_html = client.get("/")
-    if r_html.status_code != 200:
-        return False, f"首页加载失败：{r_html.status_code}"
-    html = r_html.text
-    for required in (
-        'id="openExtensionStore"',
-        'https://microsoftedge.microsoft.com/addons/detail/kjigmjodcilfkbcbmiejgbhclifipgph',
-        'id="setExtensionToken"',
-        'data-vf="ocr"',
-        'data-vf="visual"',
-    ):
-        if required not in html:
-            return False, f"首页缺少关键元素：{required}"
-    for forbidden in ('id="taskMetricsBar"', 'id="jobMetricsPopover"', 'data-vf="fused"'):
-        if forbidden in html:
-            return False, f"首页残留已废弃元素：{forbidden}"
+            # 校验页面静态契约
+            r_html = client.get("/")
+            if r_html.status_code != 200:
+                return False, f"首页加载失败：{r_html.status_code}"
+            html = r_html.text
+            for required in (
+                'id="openExtensionStore"',
+                'https://microsoftedge.microsoft.com/addons/detail/kjigmjodcilfkbcbmiejgbhclifipgph',
+                'id="setExtensionToken"',
+                'data-vf="ocr"',
+                'data-vf="visual"',
+            ):
+                if required not in html:
+                    return False, f"首页缺少关键元素：{required}"
+            for forbidden in ('id="taskMetricsBar"', 'id="jobMetricsPopover"', 'data-vf="fused"'):
+                if forbidden in html:
+                    return False, f"首页残留已废弃元素：{forbidden}"
 
-    # 实测全部核心无副作用 GET 接口（防止漏路由导致页面永久「正在检查…」）
-    token = main_mod._app_token_value()
-    headers = {"X-App-Token": token} if token else {}
-    core_gets = (
-        "/api/settings",
-        "/api/terms",
-        "/api/models/local",
-        "/api/models/diarization",
-        "/api/system/environment",
-        "/api/system/storage",
-        "/api/system/app-update",
-    )
-    for ep in core_gets:
-        resp = client.get(ep, headers=headers)
-        if resp.status_code != 200:
-            return False, f"核心接口 {ep} 返回 HTTP {resp.status_code}：{resp.text[:160]}"
-    local_json = client.get("/api/models/local", headers=headers).json()
-    if "ready" not in local_json or "progress" not in local_json:
-        return False, f"/api/models/local 返回字段不完整：{local_json}"
-    return True, f"/healthz + {len(core_gets)} 个核心 GET 接口全 200 OK (v{main_mod.APP_VERSION})"
+            # 实测全部核心无副作用 GET 接口（防止漏路由导致页面永久「正在检查…」）
+            token = main_mod._app_token_value()
+            headers = {"X-App-Token": token} if token else {}
+            core_gets = (
+                "/api/settings",
+                "/api/terms",
+                "/api/models/local",
+                "/api/models/diarization",
+                "/api/system/environment",
+                "/api/system/storage",
+                "/api/system/app-update",
+            )
+            for ep in core_gets:
+                resp = client.get(ep, headers=headers)
+                if resp.status_code != 200:
+                    return False, f"核心接口 {ep} 返回 HTTP {resp.status_code}：{resp.text[:160]}"
+            local_json = client.get("/api/models/local", headers=headers).json()
+            if "ready" not in local_json or "progress" not in local_json:
+                return False, f"/api/models/local 返回字段不完整：{local_json}"
+            return True, f"/healthz + {len(core_gets)} 个核心 GET 接口全 200 OK (v{main_mod.APP_VERSION})"
+        finally:
+            db_mod.DB_PATH = old_db_path
 
 
 def smoke_env_long_names_and_silent_catch() -> tuple[bool, str]:
