@@ -2621,9 +2621,18 @@ def process(vid):
     else:
         title = v.get("title") or os.path.splitext(os.path.basename(video))[0]
     title = metadata.clean_title(title) or title
+    extra_meta = {}
+    if platform == "bilibili" and metadata.is_bare_bilibili_id(title):
+        bmeta = metadata.fetch_bilibili_meta(v.get("source") or url, timeout=10)
+        if bmeta.get("title"):
+            title = bmeta["title"]
+        if not v.get("author") and bmeta.get("author"):
+            extra_meta["author"] = bmeta["author"]
+        if not v.get("description") and bmeta.get("description"):
+            extra_meta["description"] = bmeta["description"]
     db.update(vid, video_path=video, platform=platform, duration=duration, title=title,
               content_kind=content_kind, manifest_path=manifest_path_value,
-              status="processing", stage="下载完成", progress=25)
+              status="processing", stage="下载完成", progress=25, **extra_meta)
     # 播放器可以开始加载了（下载阶段选中的任务此刻才拿到可播放地址）
     events.publish(vid, {"type": "ready", "duration": duration, "title": title})
 

@@ -384,5 +384,40 @@ class ThumbnailSecurityTest(unittest.TestCase):
                 self.assertEqual(file.read(2), b"\xff\xd8")
 
 
+class BilibiliMetaFallbackTest(unittest.TestCase):
+    def test_parse_falls_back_to_bilibili_web_api_when_ytdlp_fails(self):
+        fake_proc = mock.Mock(returncode=1, stdout="", stderr="HTTP Error 412")
+        fake_payload = {
+            "code": 0,
+            "data": {
+                "title": "深度拆解 AI 视频工作流",
+                "owner": {"name": "演示UP主"},
+                "desc": "完整简介内容",
+                "pic": "//i0.hdslb.com/bfs/archive/demo.jpg",
+                "duration": 442,
+            },
+        }
+        fake_resp = mock.MagicMock()
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.read.return_value = json.dumps(fake_payload, ensure_ascii=False).encode("utf-8")
+
+        with mock.patch.object(metadata, "yt_dlp_exe", return_value="yt-dlp.exe"), \
+                mock.patch.object(metadata.subprocess, "run", return_value=fake_proc), \
+                mock.patch.object(metadata.urllib.request, "urlopen", return_value=fake_resp):
+            info = metadata.parse("https://www.bilibili.com/video/BV1Vt2Kz3EgX")
+        self.assertEqual(info["platform"], "bilibili")
+        self.assertEqual(info["title"], "深度拆解 AI 视频工作流")
+        self.assertEqual(info["author"], "演示UP主")
+        self.assertEqual(info["description"], "完整简介内容")
+        self.assertEqual(info["thumbnail_url"], "https://i0.hdslb.com/bfs/archive/demo.jpg")
+        self.assertEqual(info["duration"], 442.0)
+
+    def test_is_bare_bilibili_id_matches_bv_and_av(self):
+        self.assertTrue(metadata.is_bare_bilibili_id("BV1Vt2Kz3EgX"))
+        self.assertTrue(metadata.is_bare_bilibili_id("BV1Vt2Kz3EgX?p=2"))
+        self.assertTrue(metadata.is_bare_bilibili_id("av170001"))
+        self.assertFalse(metadata.is_bare_bilibili_id("深度拆解 AI 视频工作流"))
+
+
 if __name__ == "__main__":
     unittest.main()

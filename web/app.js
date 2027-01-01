@@ -4130,12 +4130,6 @@ function visualRowHtml(b){
     ?`<button type="button" class="visual-thumb" data-lightbox-src="${esc(thumbImgSrc)}" data-lightbox-ts="${esc(tsText)}" data-lightbox-caption="${esc(thumbCaption)}" title="点击放大查看画面" aria-label="点击放大查看 ${esc(tsText)} 画面"><img src="${esc(thumbImgSrc)}" alt="${esc(thumbLabel||tsText)}" loading="lazy" /><span class="visual-thumb-zoom" aria-hidden="true"><svg class="ico sm"><use href="#i-maximize"/></svg></span></button>`
     :"";
   const textBody=`<div class="txt"><div class="visual-meta"><span class="src-tag src-${b._kind}">${source}</span>${frame}</div><span class="visual-text${isLong&&!isExpanded?" clamped":""}">${esc(rawText)}</span>${verbatim?`<span class="visual-verbatim">${verbatim}</span>`:""}${expandBtn}</div>`;
-  if(opts.fused){
-    return `<div class="row fused-visual-row" ${position} data-src="${b._kind}"${previewAttr}>
-      <div class="ts">${ts}</div>
-      <div class="fused-visual-card">${thumbBtn}${textBody}</div>
-    </div>`;
-  }
   const leftCol=thumbBtn
     ?`<div class="visual-thumb-col">${thumbBtn}<div class="ts">${ts}</div></div>`
     :`<div class="ts">${ts}</div>`;
@@ -4147,24 +4141,6 @@ let visualFilterMode="ocr";
 let visualFilterVid=null;
 let visualFilterManual=false;
 let visualScopeAll=false;
-function fusedTimeline(scope){
-  const items=[];
-  (data.segments||[]).filter(s=>segmentInCurrentScope(s,scope)).forEach((s,i)=>{
-    items.push(Object.assign({},s,{start:Number(s.start)||0,_kind:"asr",_i:i,text:s.text||"",speaker:s.speaker}));
-  });
-  visualTimeline().filter(it=>visualInCurrentScope(it,scope)).forEach(it=>items.push(it));
-  items.sort((a,b)=>Number(a.start||0)-Number(b.start||0));
-  return items;
-}
-function fusedRowHtml(item){
-  if(item._kind==="asr"){
-    if(isDynamicSubtitle(item)) return dynamicSubtitleRowHtml(item, item._i);
-    const endAttr=Number.isFinite(Number(item.end))?` data-end="${Number(item.end)}"`:"";
-    return `<div class="row" data-t="${item.start}"${endAttr}><div class="ts">${fmt(item.start)}</div>
-      <div class="txt"><span class="src-tag">语音</span>${item.speaker!==null&&item.speaker!==undefined?`<span class="spk" data-speaker-id="${esc(String(item.speaker))}" title="点击改名">${esc(speakerLabel(item.speaker))}</span>`:""}${esc(item.text)}</div></div>`;
-  }
-  return visualRowHtml(item,{fused:true});
-}
 // 画面类错误前缀去重：后端错误可能已带新旧术语的失败前缀，前端不再重复拼接
 const VISUAL_ERROR_RENAMES = [
   ["画面识别失败","画面文字转写失败"], ["画面识别","画面文字转写"],
@@ -4215,13 +4191,12 @@ function renderVisualView(){
   const allVisual=visualTimeline().filter(item=>visualInCurrentScope(item,scope));
   const ocrItems=allVisual.filter(it=>it._kind==="ocr");
   const visItems=allVisual.filter(it=>it._kind==="visual");
-  const fusedItems=fusedTimeline(scope);
   if(visualFilterVid!==current){
     visualFilterVid=current;
     visualFilterManual=false;
     visualFilterMode="ocr";
   }
-  if(visualFilterMode!=="ocr"&&visualFilterMode!=="visual"&&visualFilterMode!=="fused"){
+  if(visualFilterMode!=="ocr"&&visualFilterMode!=="visual"){
     visualFilterMode="ocr";
   }
   if(!visualFilterManual&&visualFilterMode==="ocr"&&!ocrItems.length&&visItems.length){
@@ -4233,8 +4208,7 @@ function renderVisualView(){
     vfBar.hidden=false;
     const labels={
       ocr:`画面文字 (${ocrItems.length})`,
-      visual:`画面语义 (${visItems.length})`,
-      fused:`语音+画面 (${fusedItems.length})`
+      visual:`画面语义 (${visItems.length})`
     };
     vfBar.querySelectorAll(".vf-pill[data-vf]").forEach(btn=>{
       const m=btn.dataset.vf;
@@ -4250,18 +4224,13 @@ function renderVisualView(){
       expAllBtn.setAttribute("aria-pressed",String(visualExpandAll));
     }
   }
-  if(visualFilterMode==="fused"){
-    if(fusedItems.length) parts.push(fusedItems.map(fusedRowHtml).join(""));
-    else if(!parts.length) parts.push('<div class="empty">暂无语音或画面内容</div>');
-  }else{
-    const timeline=visualFilterMode==="visual"?visItems:ocrItems;
-    if(timeline.length) parts.push(timeline.map(it=>visualRowHtml(it)).join(""));
-    else if(!parts.length){
-      const empty=visualFilterMode==="visual"
-        ?"暂无画面语义内容（未开启画面语义或当前素材无结果）"
-        :(scope.kind==="asset"?"当前素材暂无画面文字":(scope.kind==="video"?"当前主视频暂无画面文字":"暂无画面文字"));
-      parts.push(`<div class="empty">${empty}</div>`);
-    }
+  const timeline=visualFilterMode==="visual"?visItems:ocrItems;
+  if(timeline.length) parts.push(timeline.map(it=>visualRowHtml(it)).join(""));
+  else if(!parts.length){
+    const empty=visualFilterMode==="visual"
+      ?"暂无画面语义内容（未开启画面语义或当前素材无结果）"
+      :(scope.kind==="asset"?"当前素材暂无画面文字":(scope.kind==="video"?"当前主视频暂无画面文字":"暂无画面文字"));
+    parts.push(`<div class="empty">${empty}</div>`);
   }
   setPaneContent("ocr",paneFrame(parts.join("")),pane=>{
     bindRows(); bindFramePreview(pane); syncPaneBuffers();
@@ -10566,7 +10535,7 @@ if($("#copyPaneBtn"))$("#copyPaneBtn").onclick=()=>{
     copyTextToClipboard(lines.join("\n"),"字幕正文");
   }else if(tab==="ocr"){
     const effScope=(carouselActive()&&visualScopeAll)?{kind:"all",key:"all"}:carouselScope();
-    const items=visualFilterMode==="fused"?fusedTimeline(effScope):visualTimeline().filter(it=>visualInCurrentScope(it,effScope)&&(visualFilterMode==="all"||it._kind===visualFilterMode));
+    const items=visualTimeline().filter(it=>visualInCurrentScope(it,effScope)&&it._kind===visualFilterMode);
     const lines=items.map(b=>`[${b.start!=null?fmt(b.start):(b.source_label||"—")}] ${b.text||""}${b.verbatim?`（原文：${b.verbatim}）`:""}`);
     copyTextToClipboard(lines.join("\n"),"画面内容");
   }else{

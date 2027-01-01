@@ -814,13 +814,8 @@ video{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;display
 .visual-thumb:hover .visual-thumb-zoom,.visual-thumb:focus-visible .visual-thumb-zoom{opacity:1;background:var(--accent)}
 .visual-thumb-zoom .ico{width:12px;height:12px;vertical-align:0}
 .visual-thumb-col .ts{min-width:0;padding-top:0;font-size:var(--fs-aux)}
-/* 语音+画面融合：统一 52px 左侧时间轴关键线，画面以紧凑内嵌卡片呈现，绝不左右乱跳 */
-.fused-visual-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:var(--s3);align-items:start}
-.fused-visual-card{display:grid;grid-template-columns:160px minmax(0,1fr);gap:var(--s3);align-items:start;
-  padding:8px 10px;border-radius:10px;border:1px solid var(--glass-line-2);background:var(--glass-card);min-width:0}
-.fused-visual-row.on .fused-visual-card{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--surface))}
 @media (max-width:640px){
-  .visual-row.has-thumb,.fused-visual-card{grid-template-columns:112px minmax(0,1fr);gap:var(--s2)}
+  .visual-row.has-thumb{grid-template-columns:112px minmax(0,1fr);gap:var(--s2)}
   .visual-thumb{width:112px;height:63px}
 }
 .visual-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:3px}

@@ -440,6 +440,87 @@ def _bilibili_entry_url(entry, fallback_id=""):
     return ""
 
 
+def is_bare_bilibili_id(text: str) -> bool:
+    """判断标题是否只是裸 BV/av 号（元数据抓取失败时的占位标题）。"""
+    return bool(re.match(r"^(?:BV[0-9A-Za-z]{10}|av\d+)(?:\?.*)?$",
+                         str(text or "").strip(), re.I))
+
+
+def _fetch_bilibili_web_info(canonical: str, timeout: int = 10) -> dict:
+    """直调 B 站公开视频详情接口获取真实标题、UP 主、简介、封面与时长。"""
+    identity = bilibili_identity(canonical)
+    if not identity:
+        return {}
+    video_id, part_num = identity
+    if video_id.lower().startswith("bv"):
+        query = "bvid=" + urllib.parse.quote(video_id)
+    else:
+        query = "aid=" + urllib.parse.quote(video_id[2:])
+    api = "https://api.bilibili.com/x/web-interface/view?" + query
+    request = urllib.request.Request(api, headers={
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 Chrome/131.0 Safari/537.36"),
+        "Referer": "https://www.bilibili.com/",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return {}
+    if not isinstance(payload, dict) or payload.get("code") not in (0, None):
+        return {}
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return {}
+    title = clean_title(str(data.get("title") or ""))
+    pages = data.get("pages") if isinstance(data.get("pages"), list) else []
+    try:
+        part_idx = int(part_num or 1)
+    except (TypeError, ValueError):
+        part_idx = 1
+    if part_idx > 1 and len(pages) >= part_idx:
+        part_name = clean_title(str((pages[part_idx - 1] or {}).get("part") or ""))
+        if part_name and part_name not in title:
+            title = f"{title} - P{part_idx} {part_name}" if title else part_name
+    owner = data.get("owner") if isinstance(data.get("owner"), dict) else {}
+    thumb = str(data.get("pic") or "").strip()
+    if thumb.startswith("//"):
+        thumb = "https:" + thumb
+    return {
+        "title": title[:120],
+        "author": str(owner.get("name") or "").strip()[:80],
+        "description": clean_description(data.get("desc") or ""),
+        "thumbnail_url": thumb,
+        "duration": _numeric_duration(data.get("duration")),
+    }
+
+
+def fetch_bilibili_meta(url: str, timeout: int = 10) -> dict:
+    """B 站元数据兜底：优先公开 web-interface/view 接口，失败再尝试本机 bit CLI。"""
+    canonical = normalize_url(url)
+    info = _fetch_bilibili_web_info(canonical, timeout=timeout)
+    if info.get("title"):
+        return info
+    try:
+        import bili_tools
+        resolved = (bili_tools.resolve(canonical) or {}).get("item") or {}
+        title = clean_title(str(resolved.get("title") or ""))
+        if title and not is_bare_bilibili_id(title):
+            thumb = str(resolved.get("cover") or "").strip()
+            if thumb.startswith("//"):
+                thumb = "https:" + thumb
+            return {
+                "title": title[:120],
+                "author": str(resolved.get("author") or "").strip()[:80],
+                "description": "",
+                "thumbnail_url": thumb,
+                "duration": _numeric_duration(resolved.get("duration")),
+            }
+    except Exception:
+        pass
+    return {}
+
+
 def _bilibili_pagelist(canonical, timeout):
     """B 站公开分 P 接口：不依赖 yt-dlp，失败返回空列表。"""
     identity = bilibili_identity(canonical)
@@ -680,29 +761,47 @@ def parse(raw: str, timeout: int = 25) -> dict:
     if not canonical.startswith(("http://", "https://")):
         return result
     exe = yt_dlp_exe()
-    if not exe:
-        return result
-    try:
-        cmd = [exe, "-J", "--no-playlist", "--skip-download", "--no-warnings"]
-        cmd.extend(_ytdlp_network_args())
-        cmd.append(canonical)
-        p = subprocess.run(
-            cmd,
-            capture_output=True, text=True, encoding="utf-8", errors="ignore",
-            timeout=timeout, **_subprocess_kwargs(),
-        )
-        if p.returncode == 0 and p.stdout.strip().startswith("{"):
-            info = json.loads(p.stdout)
-            merged = _parse_info(info, share, canonical)
-            # 文案里没有标题时采用平台标题；有标题时保留用户分享文案的可读标题
-            if not share["title"]:
-                result.update(merged)
-            else:
-                result.update(merged)
-                result["title"] = share["title"][:120]
-            result["source"] = canonical
-    except Exception:
-        pass
+    if exe:
+        try:
+            cmd = [exe, "-J", "--no-playlist", "--skip-download", "--no-warnings"]
+            cmd.extend(_ytdlp_network_args())
+            cmd.append(canonical)
+            p = subprocess.run(
+                cmd,
+                capture_output=True, text=True, encoding="utf-8", errors="ignore",
+                timeout=timeout, **_subprocess_kwargs(),
+            )
+            if p.returncode == 0 and p.stdout.strip().startswith("{"):
+                info = json.loads(p.stdout)
+                merged = _parse_info(info, share, canonical)
+                # 文案里没有标题时采用平台标题；有标题时保留用户分享文案的可读标题
+                if not share["title"]:
+                    result.update(merged)
+                else:
+                    result.update(merged)
+                    result["title"] = share["title"][:120]
+                result["source"] = canonical
+        except Exception:
+            pass
+    # B 站 yt-dlp 匿名 -J 容易遇到风控/超时导致标题退化为裸 BV 号：
+    # 当标题为空、仍为裸 BV/av 号或缺少作者/封面时，用 B 站公开详情接口 + bit CLI 兜底补全。
+    if result["platform"] == "bilibili" and (
+            not result["title"] or is_bare_bilibili_id(result["title"])
+            or not result["author"]):
+        bmeta = fetch_bilibili_meta(canonical, timeout=min(timeout, 12))
+        if bmeta:
+            if (not share["title"]
+                    and (not result["title"] or is_bare_bilibili_id(result["title"]))
+                    and bmeta.get("title")):
+                result["title"] = bmeta["title"][:120]
+            if not result["author"] and bmeta.get("author"):
+                result["author"] = bmeta["author"]
+            if not result["description"] and bmeta.get("description"):
+                result["description"] = bmeta["description"]
+            if not result["thumbnail_url"] and bmeta.get("thumbnail_url"):
+                result["thumbnail_url"] = bmeta["thumbnail_url"]
+            if not result["duration"] and bmeta.get("duration"):
+                result["duration"] = bmeta["duration"]
     return result
 
 

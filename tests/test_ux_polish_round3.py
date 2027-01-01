@@ -284,21 +284,20 @@ process.stdout.write(JSON.stringify(eval(code)));
         with open(app_js, encoding="utf-8") as f:
             src = f.read()
 
-        # 1. 播放器下方无耗时栏，无悬停浮卡；画面筛选严格只有 3 种且无隐藏缩略图开关
+        # 1. 播放器下方无耗时栏，无悬停浮卡；画面筛选精简为 2 种且无语音+画面/隐藏缩略图开关
         self.assertNotIn('id="taskMetricsBar"', html)
         self.assertNotIn('id="jobMetricsPopover"', html)
         self.assertIn('id="jobActionMenu"', html)
         self.assertIn('data-vf="ocr"', html)
         self.assertIn('data-vf="visual"', html)
-        self.assertIn('data-vf="fused"', html)
+        self.assertNotIn('data-vf="fused"', html)
         self.assertNotIn('data-vf="all"', html)
         self.assertIn('id="visualExpandAllBtn"', html)
 
-        # 2. 160x90 缩略图、4 行折叠、融合统一 52px 左轨
+        # 2. 160x90 缩略图、4 行折叠
         self.assertIn("grid-template-columns:160px minmax(0,1fr)", css)
         self.assertIn("width:160px;height:90px", css)
         self.assertIn("-webkit-line-clamp:4", css)
-        self.assertIn(".fused-visual-row{display:grid;grid-template-columns:52px minmax(0,1fr)", css)
 
         # 3. 画面转写与融合跟播同步（含切 tab / 切子模式自动回到当前播放位置）
         self.assertIn('function syncPlaybackFollow(opts={}){', src)

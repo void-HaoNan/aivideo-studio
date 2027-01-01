@@ -1541,9 +1541,9 @@ const scenarios = {
     APP.fns.switchTab(ocrTab);
     const visualRows = pane.querySelectorAll('.visual-row').length;
     const vfBar = document.querySelector('#visualFilterBar');
-    const vfFused = vfBar ? vfBar.querySelector('.vf-pill[data-vf="fused"]') : null;
-    if (vfBar && vfFused) APP.fire(vfBar, 'click', { target: vfFused });
-    const fusedVisualRows = pane.querySelectorAll('.fused-visual-row').length;
+    const vfVisual = vfBar ? vfBar.querySelector('.vf-pill[data-vf="visual"]') : null;
+    if (vfBar && vfVisual) APP.fire(vfBar, 'click', { target: vfVisual });
+    const semanticVisualRows = pane.querySelectorAll('.visual-row').length;
     const vfOcr = vfBar ? vfBar.querySelector('.vf-pill[data-vf="ocr"]') : null;
     if (vfBar && vfOcr) APP.fire(vfBar, 'click', { target: vfOcr });
     const speakerHiddenOnVisual = bar.hidden;
@@ -1566,7 +1566,7 @@ const scenarios = {
     const speakerHiddenAfterFilter = bar.hidden;
     APP.fns.switchTab(asrTab);
     return {
-      tabs, transcriptRows, speakerVisible, visualRows, fusedVisualRows, entityChips, tabAria, tabTitles,
+      tabs, transcriptRows, speakerVisible, visualRows, semanticVisualRows, entityChips, tabAria, tabTitles,
       speakerHiddenOnVisual, followHiddenOnVisual, searchValueOnVisual,
       speakerHiddenOnEntity, followHiddenOnEntity,
       transcriptScrollRestored, speakerVisibleAgain, followHiddenAgain,
@@ -1590,22 +1590,26 @@ const scenarios = {
     data.video.vision_status = 'ok';
     APP.set({ current: 'v1', data, tab: 'ocr', speakerFilter: null, searchActive: false });
     APP.fns.render();
-    const vfBar2 = document.querySelector('#visualFilterBar');
-    const vfFused2 = vfBar2 ? vfBar2.querySelector('.vf-pill[data-vf="fused"]') : null;
-    if (vfBar2 && vfFused2) APP.fire(vfBar2, 'click', { target: vfFused2 });
     const pane = document.querySelector('#pane');
-    const rows = [...pane.querySelectorAll('.fused-visual-row')];
+    const mapRows = () => [...pane.querySelectorAll('.visual-row')].map(row => ({
+      t: Number(row.dataset.t),
+      src: row.querySelector('.src-tag') ? row.querySelector('.src-tag').textContent.trim() : '',
+      frame: row.querySelector('.frame-tag') ? row.querySelector('.frame-tag').textContent.trim() : '',
+      text: row.querySelector('.txt').textContent
+    }));
+    const ocrRows = mapRows();
     document.querySelector('#player').src = '/api/videos/v1/stream';
-    rows[0].onclick();
+    pane.querySelectorAll('.visual-row')[0].onclick();
+    const seekedTo = document.querySelector('#player').currentTime;
+    const vfBar2 = document.querySelector('#visualFilterBar');
+    const vfVisual2 = vfBar2 ? vfBar2.querySelector('.vf-pill[data-vf="visual"]') : null;
+    if (vfBar2 && vfVisual2) APP.fire(vfBar2, 'click', { target: vfVisual2 });
+    const visualRows = mapRows();
     return {
-      rows: rows.map(row => ({
-        t: Number(row.dataset.t),
-        src: row.querySelector('.src-tag') ? row.querySelector('.src-tag').textContent.trim() : '',
-        frame: row.querySelector('.frame-tag') ? row.querySelector('.frame-tag').textContent.trim() : '',
-        text: row.querySelector('.txt').textContent
-      })),
-      startsSorted: rows.map(row => Number(row.dataset.t)),
-      seekedTo: document.querySelector('#player').currentTime,
+      ocrRows,
+      visualRows,
+      hasFusedPill: !!(vfBar2 && vfBar2.querySelector('.vf-pill[data-vf="fused"]')),
+      seekedTo,
       playerState: !!document.querySelector('#player').src
     };
   },
@@ -3770,7 +3774,7 @@ class FrontendBehaviorTest(unittest.TestCase):
         self.assertEqual(r["transcriptRows"], 2)
         self.assertTrue(r["speakerVisible"])
         self.assertEqual(r["visualRows"], 1, "默认画面文字模式应只渲染 OCR 行")
-        self.assertEqual(r["fusedVisualRows"], 2, "语音+画面融合应合并 OCR+视觉行")
+        self.assertEqual(r["semanticVisualRows"], 1, "切到画面语义应只渲染视觉行")
         self.assertEqual(r["entityChips"], 1)
         self.assertTrue(r["speakerHiddenOnVisual"], "画面视图不应残留说话人栏")
         self.assertTrue(r["followHiddenOnVisual"], "非转写面板不应显示「回到当前」")
@@ -3787,15 +3791,16 @@ class FrontendBehaviorTest(unittest.TestCase):
 
     def test_visual_view_merges_ocr_and_visual_facts_by_start_with_source_and_frame(self):
         r = self.run_scenario("visual_timeline")
-        rows = r["rows"]
-        self.assertEqual(len(rows), 4, "OCR 与视觉事实未合并到同一时间轴")
-        self.assertEqual(r["startsSorted"], [1, 1, 3, 5], "画面时间轴未按 start 归并")
-        self.assertEqual([row["src"] for row in rows],
-                         ["画面文字", "画面语义", "画面语义", "画面文字"])
-        self.assertTrue(all(row["frame"] for row in rows), "画面行缺少帧名")
-        self.assertIn("f_0002.jpg", rows[1]["frame"])
-        self.assertIn("图表原文", rows[2]["text"])
-        self.assertIn("先出现的画面字", rows[0]["text"])
+        self.assertFalse(r["hasFusedPill"], "画面转写不应再保留语音+画面按钮")
+        ocr_rows = r["ocrRows"]
+        vis_rows = r["visualRows"]
+        self.assertEqual([row["t"] for row in ocr_rows], [1, 5], "画面文字应按 start 排序")
+        self.assertEqual([row["src"] for row in ocr_rows], ["画面文字", "画面文字"])
+        self.assertIn("先出现的画面字", ocr_rows[0]["text"])
+        self.assertEqual([row["t"] for row in vis_rows], [1, 3], "画面语义应按 start 排序")
+        self.assertEqual([row["src"] for row in vis_rows], ["画面语义", "画面语义"])
+        self.assertIn("f_0002.jpg", vis_rows[0]["frame"])
+        self.assertIn("图表原文", vis_rows[1]["text"])
         self.assertEqual(r["seekedTo"], 1, "点击画面时间轴未跳转到对应时间")
         self.assertTrue(r["playerState"])
 
