@@ -874,8 +874,10 @@ class HotwordThreeLayerTest(unittest.TestCase):
             "entities": [],
         }
         with mock.patch.object(runtime_paths, "terms_path", return_value=tpath), \
+                mock.patch.object(db, "DB_PATH", os.path.join(temp.name, "empty.db")), \
                 mock.patch.object(db, "get_timeline", return_value=tl), \
-                mock.patch.object(db, "get", return_value=tl["video"]):
+                mock.patch.object(db, "get", return_value=tl["video"]), \
+                mock.patch.object(db, "get_setting", return_value=False):
             prompt, _ = llm_summary._build_prompt("v1")
         self.assertIn("【用户术语拼写参考", prompt)
         self.assertIn("DeepSeek", prompt)
