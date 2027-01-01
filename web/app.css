@@ -752,6 +752,58 @@ video{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;display
   background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn);line-height:1.5;
   display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s2);flex-shrink:0}
 .task-warn-banner[hidden]{display:none}
+/* 当前任务处理耗时与速度总览条（不截断、可一键展开全阶段进度条） */
+.task-metrics-bar{margin:var(--s2) var(--s4) 0;border:1px solid var(--glass-line-2);border-radius:10px;
+  background:var(--glass-card-2);font-size:var(--fs-aux);color:var(--text-2);overflow:hidden;flex-shrink:0}
+.task-metrics-bar[hidden]{display:none}
+.tm-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px var(--s2);padding:6px 10px;cursor:pointer}
+.tm-summary:hover{background:var(--glass-hover)}
+.tm-total{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tm-speed{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-weight:600;
+  background:var(--ok-bg);color:var(--ok);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tm-speed.live{background:var(--accent-weak);color:var(--accent-ink)}
+.tm-pills{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;min-width:0;flex:1 1 auto}
+.tm-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:6px;
+  background:var(--surface-2);border:1px solid var(--glass-line-2);color:var(--text-2);
+  font-variant-numeric:tabular-nums;white-space:nowrap;line-height:1.5}
+.tm-pill b{color:var(--text);font-weight:600}
+.tm-pill-tag{color:var(--accent-ink);font-weight:500}
+.tm-pill.tone-asr{border-color:color-mix(in srgb,var(--accent) 32%,var(--glass-line-2))}
+.tm-pill.tone-ocr{border-color:color-mix(in srgb,var(--ok) 32%,var(--glass-line-2))}
+.tm-pill.tone-vision{border-color:color-mix(in srgb,var(--warn) 38%,var(--glass-line-2))}
+.tm-toggle{margin-left:auto;border:0;background:transparent;color:var(--accent-ink);font-size:var(--fs-aux);
+  font-weight:600;padding:2px 6px;border-radius:6px;white-space:nowrap;cursor:pointer;flex:none}
+.tm-toggle:hover{background:var(--accent-weak)}
+.tm-detail{padding:8px 12px 10px;border-top:1px solid var(--glass-line-2);background:var(--glass-card);
+  display:flex;flex-direction:column;gap:6px}
+.tm-detail[hidden]{display:none}
+.tm-meta-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;color:var(--text-2);font-size:var(--fs-aux)}
+.tm-meta-row strong{color:var(--text)}
+.tm-stage-list{display:flex;flex-direction:column;gap:5px}
+.tm-stage-row{display:grid;grid-template-columns:86px minmax(64px,1fr) auto;align-items:center;gap:8px;font-size:var(--fs-aux)}
+.tm-stage-name{color:var(--text);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm-stage-bar{height:6px;border-radius:999px;background:var(--surface-2);overflow:hidden}
+.tm-stage-bar i{display:block;height:100%;border-radius:999px;background:var(--accent)}
+.tm-stage-row.tone-ocr .tm-stage-bar i{background:var(--ok)}
+.tm-stage-row.tone-vision .tm-stage-bar i{background:var(--warn)}
+.tm-stage-row.tone-prep .tm-stage-bar i{background:var(--text-3)}
+.tm-stage-val{display:inline-flex;align-items:center;gap:6px;justify-content:flex-end;
+  font-variant-numeric:tabular-nums;color:var(--text);font-weight:600;white-space:nowrap}
+.tm-stage-sub{font-weight:400;color:var(--text-3)}
+.tm-stage-note{grid-column:1 / -1;margin-top:-2px;padding-left:94px;font-size:11px;color:var(--text-3);line-height:1.45}
+.tm-warn-line{margin-top:2px;padding:5px 8px;border-radius:6px;background:var(--warn-bg);color:var(--warn);
+  font-size:var(--fs-aux);line-height:1.45;word-break:break-word}
+/* 左侧任务行悬停明细浮卡（body 顶层，不裁切、零延迟呈现完整耗时与速度） */
+.job-metrics-popover{position:fixed;top:0;left:0;z-index:10000;width:min(340px,calc(100vw - 24px));
+  padding:10px 12px;border-radius:12px;border:1px solid var(--glass-line);
+  background:var(--glass-pop);color:var(--text);box-shadow:var(--glass-shadow-lg);
+  -webkit-backdrop-filter:blur(var(--blur-pop)) saturate(var(--sat));
+  backdrop-filter:blur(var(--blur-pop)) saturate(var(--sat));
+  pointer-events:none;display:flex;flex-direction:column;gap:8px}
+.job-metrics-popover[hidden]{display:none}
+.jmp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.jmp-title{font-size:var(--fs-small);font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.job .job-live:hover,.job .chip-elapsed:hover{color:var(--accent-ink)}
 .task-warn-close{border:0;background:transparent;color:inherit;padding:0 4px;font-size:14px;line-height:1;cursor:pointer;flex:none}
 .visual-filter-bar{display:flex;flex-wrap:wrap;gap:6px;padding:var(--s2) var(--s4) 0;flex-shrink:0}
 .visual-filter-bar[hidden]{display:none}

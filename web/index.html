@@ -539,6 +539,7 @@
         <div class="tab" id="tab-ocr" data-tab="ocr" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="画面转写：画面文字与画面语义" title="画面转写：画面文字与画面语义">画面转写</div>
         <div class="tab" id="tab-ent" data-tab="ent" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="关键实体：从总结中提取" title="关键实体：从总结中提取">关键实体</div>
       </div>
+      <div class="task-metrics-bar" id="taskMetricsBar" hidden></div>
       <div class="task-warn-banner" id="taskWarnBanner" role="status" hidden></div>
       <div class="speaker-bar" id="speakerBar" hidden><div class="speaker-tabs" id="speakerTabs" role="tablist" aria-label="按说话人筛选"></div><button class="speaker-rename" id="renameSpeaker" type="button" hidden>改名</button></div>
       <div class="visual-filter-bar" id="visualFilterBar" role="group" aria-label="画面内容筛选" hidden>
@@ -768,6 +769,9 @@
   <div class="media-lightbox-caption" id="mediaLightboxCaption" hidden></div>
   <div class="media-lightbox-counter" id="mediaLightboxCounter" role="status" aria-live="polite">1/1</div>
 </dialog>
+
+<!-- 左侧任务行耗时详情浮卡：挂在 body 顶层，悬停任务状态/耗时即时呈现完整阶段明细 -->
+<div class="job-metrics-popover glass-pop" id="jobMetricsPopover" role="tooltip" hidden aria-hidden="true"></div>
 
 <script src="/presets.js"></script>
 <script src="app.js"></script>

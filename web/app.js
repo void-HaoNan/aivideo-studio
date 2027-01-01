@@ -325,10 +325,185 @@ function setJobRowStatusText(id,text,announce){
   el.hidden=!value;
   el.setAttribute("aria-live",announce?"polite":"off");
 }
+function fmtSpeedRatio(videoSeconds, elapsedMs){
+  const dur=Number(videoSeconds)||0, ms=Number(elapsedMs)||0;
+  if(dur<=0||ms<200)return "";
+  const ratio=dur/(ms/1000);
+  if(!Number.isFinite(ratio)||ratio<=0)return "";
+  return ratio>=10?`${Math.round(ratio)}× 实时`:`${ratio.toFixed(1)}× 实时`;
+}
+function buildTaskMetrics(v){
+  if(!v)return null;
+  const timings=(v.stage_timings&&typeof v.stage_timings==="object")?v.stage_timings:{};
+  const dur=Number(v.duration)||0;
+  const st=_parseTs(v.started_at), fin=_parseTs(v.finished_at);
+  const status=String(v.status||"");
+  const isActive=ACTIVE.includes(status);
+  let totalMs=0;
+  if(st&&fin&&fin>st) totalMs=fin-st;
+  else if(st&&isActive) totalMs=Math.max(0,Date.now()-st);
+  const num=k=>{const n=Number(timings[k]); return Number.isFinite(n)&&n>0?n:0;};
+  const stages=[];
+  const addStage=(key,label,tone,opts={})=>{
+    const ms=num(key);
+    if(ms<=0)return;
+    const secText=fmtDurationSeconds(Math.max(0.1,Math.round(ms/100)/10));
+    stages.push({key,label,tone,ms,secText,badge:opts.badge||"",speed:opts.speed||"",note:opts.note||"",primary:!!opts.primary});
+  };
+  addStage("download","下载","prep");
+  addStage("extract_audio","抽音频","prep");
+  const framesTotal=num("ocr_frames_total"), reused=num("ocr_reused_frames");
+  const framesNote=framesTotal>0?`共 ${framesTotal} 帧${reused>0?`（智能复用 ${reused} 帧）`:""}`:"";
+  addStage("frames","抽帧","prep",{note:framesNote});
+  const asrMs=num("asr");
+  if(asrMs>0){
+    const isDoubao=String(v.backend||"").toLowerCase()==="doubao";
+    let badge=isDoubao?"云端豆包":"本地";
+    if(!isDoubao&&Number(timings.asr_gpu)===1)
+      badge=Number(timings.asr_batch_size)>1?`GPU×${timings.asr_batch_size}`:"GPU";
+    else if(!isDoubao&&timings.asr_gpu!==undefined&&Number(timings.asr_gpu)===0)
+      badge="CPU";
+    else if(isDoubao&&Number(timings.doubao_chunks)>1)
+      badge=`云端 ${timings.doubao_chunks}分片`;
+    addStage("asr","字幕转写","asr",{badge,speed:fmtSpeedRatio(dur,asrMs),primary:true});
+  }
+  const diarMs=num("diarize");
+  if(diarMs>0) addStage("diarize","说话人分离","diarize",{speed:fmtSpeedRatio(dur,diarMs),primary:true});
+  const ocrMs=num("ocr");
+  if(ocrMs>0){
+    let badge="";
+    if(timings.ocr_gpu!==undefined){
+      const side=Number(timings.ocr_det_side)||(Number(timings.ocr_gpu)===1?1280:960);
+      badge=Number(timings.ocr_gpu)===1?`GPU ${side}px`:`CPU ${side}px`;
+    }
+    const fpsSpeed=(framesTotal>0&&ocrMs>=200)?`${(framesTotal/(ocrMs/1000)).toFixed(1)} 帧/秒`:"";
+    const sub=[];
+    const waitMs=num("ocr_wait_ms"), initMs=num("ocr_init_ms"), infMs=num("ocr_inference_ms");
+    if(initMs>0)sub.push(`初始化 ${fmtDurationSeconds(Math.round(initMs/100)/10)}`);
+    if(infMs>0)sub.push(`推理 ${fmtDurationSeconds(Math.round(infMs/100)/10)}`);
+    if(waitMs>0)sub.push(`排队 ${fmtDurationSeconds(Math.round(waitMs/100)/10)}`);
+    if(framesTotal>0)sub.push(`${framesTotal} 帧${reused>0?`（复用 ${reused}）`:""}`);
+    const wm=num("ocr_watermarks_filtered");
+    if(wm>0)sub.push(`过滤 ${wm} 处固定水印`);
+    addStage("ocr","画面文字","ocr",{badge,speed:fpsSpeed,note:sub.join(" · "),primary:true});
+  }
+  addStage("vision","画面语义","vision",{primary:true});
+  addStage("image_ocr","图片文字","ocr",{primary:true});
+  addStage("image_vision","图片语义","vision",{primary:true});
+  addStage("live_extract_audio","实况抽音频","prep");
+  addStage("live_asr","实况字幕","asr",{primary:true});
+  addStage("finalize","整理结果","prep");
+  const sumMs=stages.reduce((acc,s)=>acc+s.ms,0);
+  if(totalMs<=0&&sumMs>0) totalMs=sumMs;
+  const maxMs=stages.reduce((m,s)=>Math.max(m,s.ms),1);
+  stages.forEach(s=>{ s.barPct=Math.max(6,Math.min(100,Math.round((s.ms/maxMs)*100))); });
+  const warnings=[];
+  if(v.error)warnings.push(stageDisplay(v.error));
+  if(v.ocr_status==="failed"||v.ocr_status==="partial")
+    warnings.push(visualErrorText(v.ocr_status==="failed"?"画面文字失败":"画面文字部分完成",v.ocr_error));
+  if(v.vision_status==="failed"||v.vision_status==="partial")
+    warnings.push(visualErrorText(v.vision_status==="failed"?"画面语义失败":"画面语义部分完成",v.vision_error));
+  const totalText=totalMs>=1000?fmtElapsed(totalMs):(totalMs>0?fmtDurationSeconds(totalMs/1000):"");
+  const overallSpeed=(status==="done"&&dur>0&&totalMs>=500)?fmtSpeedRatio(dur,totalMs):"";
+  return {status,isActive,dur,totalMs,totalText,overallSpeed,stages,warnings,
+    progress:v.progress,stage:stageDisplay(v.stage)};
+}
+function metricsDetailRowsHtml(m){
+  if(!m)return "";
+  const parts=[];
+  const meta=[];
+  if(m.dur>0)meta.push(`视频时长 <strong>${esc(fmt(m.dur))}</strong>`);
+  if(m.totalText)meta.push(`总耗时 <strong>${esc(m.totalText)}</strong>`);
+  if(m.overallSpeed)meta.push(`综合效率 <strong>${esc(m.overallSpeed)}</strong>`);
+  if(m.isActive&&m.stage)meta.push(`当前阶段 <strong>${esc(m.stage)}</strong>`);
+  if(meta.length) parts.push(`<div class="tm-meta-row">${meta.join("<span>·</span>")}</div>`);
+  if(m.stages.length){
+    parts.push('<div class="tm-stage-list">'+m.stages.map(s=>`
+      <div class="tm-stage-row tone-${s.tone}">
+        <span class="tm-stage-name">${esc(s.label)}</span>
+        <span class="tm-stage-bar"><i style="width:${s.barPct}%"></i></span>
+        <span class="tm-stage-val">${s.badge?`<span class="tm-pill-tag">${esc(s.badge)}</span>`:""}<span>${esc(s.secText)}</span>${s.speed?`<span class="tm-stage-sub">(${esc(s.speed)})</span>`:""}</span>
+        ${s.note?`<div class="tm-stage-note">${esc(s.note)}</div>`:""}
+      </div>`).join("")+'</div>');
+  }
+  if(m.warnings.length){
+    parts.push(`<div class="tm-warn-line">⚠ ${esc(m.warnings.join("；"))}</div>`);
+  }
+  return parts.join("");
+}
+let taskMetricsExpanded=false;
+let taskMetricsVid=null;
+function renderTaskMetricsBar(){
+  const box=$("#taskMetricsBar");
+  if(!box)return;
+  const v=data&&data.video;
+  if(!v){ box.hidden=true; box.innerHTML=""; return; }
+  if(taskMetricsVid!==v.id){ taskMetricsVid=v.id; taskMetricsExpanded=false; }
+  const m=buildTaskMetrics(v);
+  if(!m||(!m.stages.length&&!m.isActive&&!m.totalText&&!m.warnings.length)){
+    box.hidden=true; box.innerHTML=""; return;
+  }
+  const primary=m.stages.filter(s=>s.primary);
+  const shown=primary.length?primary:m.stages.slice(0,4);
+  const pillsHtml=shown.map(s=>`<span class="tm-pill tone-${s.tone}">${esc(s.label)}${s.badge?` <span class="tm-pill-tag">${esc(s.badge)}</span>`:""} <b>${esc(s.secText)}</b>${s.speed?` · ${esc(s.speed)}`:""}</span>`).join("");
+  const headTotal=m.isActive
+    ?`<span class="tm-total">${esc(STATUS[m.status]||"处理中")}${m.progress!=null?` ${Math.round(Number(m.progress)||0)}%`:""}${m.totalText?` · ⏱ ${esc(m.totalText)}`:""}</span>${m.stage?`<span class="tm-speed live">${esc(m.stage)}</span>`:""}`
+    :`<span class="tm-total">${m.totalText?`⏱ 总耗时 ${esc(m.totalText)}`:esc(STATUS[m.status]||"")}</span>${m.overallSpeed?`<span class="tm-speed">${esc(m.overallSpeed)}</span>`:""}`;
+  box.hidden=false;
+  box.innerHTML=`<div class="tm-summary" id="taskMetricsSummary" role="button" tabindex="0" aria-expanded="${String(taskMetricsExpanded)}" aria-controls="taskMetricsDetail">
+      ${headTotal}
+      <div class="tm-pills">${pillsHtml}</div>
+      <button type="button" class="tm-toggle" id="taskMetricsToggle" aria-expanded="${String(taskMetricsExpanded)}">${taskMetricsExpanded?"收起 ▴":"明细 ▾"}</button>
+    </div>
+    <div class="tm-detail" id="taskMetricsDetail"${taskMetricsExpanded?"":" hidden"}>${metricsDetailRowsHtml(m)}</div>`;
+  const toggle=()=>{ taskMetricsExpanded=!taskMetricsExpanded; renderTaskMetricsBar(); };
+  const sumEl=box.querySelector("#taskMetricsSummary");
+  const btnEl=box.querySelector("#taskMetricsToggle");
+  if(btnEl)btnEl.onclick=e=>{ e.stopPropagation(); toggle(); };
+  if(sumEl){
+    sumEl.onclick=()=>toggle();
+    sumEl.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); toggle(); } };
+  }
+}
+const jobItemsById=new Map();
+function hideJobMetricsPopover(){
+  const pop=$("#jobMetricsPopover");
+  if(pop){ pop.hidden=true; pop.setAttribute("aria-hidden","true"); }
+}
+function showJobMetricsPopover(id, anchor){
+  const pop=$("#jobMetricsPopover");
+  const raw=jobItemsById.get(String(id));
+  if(!pop||!raw||!anchor)return;
+  const v=statusVideoForList(raw);
+  const m=buildTaskMetrics(v);
+  if(!m||(!m.stages.length&&!m.totalText&&!m.warnings.length&&!m.isActive)){ hideJobMetricsPopover(); return; }
+  const statusChip=`<span class="chip ${esc(v.status||"")}">${esc(STATUS[v.status]||v.status||"")}</span>`;
+  pop.innerHTML=`<div class="jmp-head"><span class="jmp-title">${esc(v.title||v.source||"")}</span>${statusChip}</div>${metricsDetailRowsHtml(m)}`;
+  pop.hidden=false;
+  pop.setAttribute("aria-hidden","false");
+  try{
+    const rect=anchor.getBoundingClientRect();
+    const vw=window.innerWidth||1280, vh=window.innerHeight||800;
+    const pw=pop.offsetWidth||320, ph=pop.offsetHeight||180;
+    let left=rect.right+10;
+    if(left+pw>vw-12) left=Math.max(12,rect.left-pw-10);
+    let top=rect.top-8;
+    if(top+ph>vh-12) top=Math.max(12,vh-ph-12);
+    if(top<12) top=12;
+    pop.style.left=Math.round(left)+"px";
+    pop.style.top=Math.round(top)+"px";
+  }catch(e){}
+}
+if($("#list")){
+  $("#list").addEventListener("scroll",hideJobMetricsPopover,{passive:true});
+  $("#list").addEventListener("mouseleave",hideJobMetricsPopover);
+}
+document.addEventListener("keydown",e=>{ if(e&&e.key==="Escape")hideJobMetricsPopover(); });
 function updateCurrentTaskRowStatus(opts={}){
   if(!data||!data.video)return;
   const v=Object.assign({},data.video,{id:data.video.id||current});
   applyJobLiveStatus(v,findJobRow(v.id),opts.announce===true);
+  renderTaskMetricsBar();
 }
 function statusVideoForList(v){
   if(data&&data.video&&String(v.id)===String(current))
@@ -2271,7 +2446,8 @@ function clearDeletedTaskView(reason){
   $("#speakerBar").hidden=true; $("#speakerTabs").innerHTML=""; $("#renameSpeaker").hidden=true;
   framesState={vid:null,items:[]}; modelDownloadNote="";
   resetQaRuntime(true); renderQa();
-  hideFramePreview(); syncExportControls();
+  hideFramePreview(); hideJobMetricsPopover(); syncExportControls();
+  const tmBar=$("#taskMetricsBar"); if(tmBar){ tmBar.hidden=true; tmBar.innerHTML=""; }
 }
 async function submitDelete(){
   const id=deleteTarget;
@@ -2439,6 +2615,8 @@ async function loadList(){
   syncTaskFilters(d.items);
   const total=d.items.length;
   const allItems=d.items;   // 选中任务的状态不受列表筛选影响，必须从原始列表取
+  jobItemsById.clear();
+  allItems.forEach(item=>{ if(item&&item.id)jobItemsById.set(String(item.id),item); });
   d.items=d.items.filter(v=>(taskPlatform==="all"||v.platform===taskPlatform)&&
     (taskStatus==="all"||(taskStatus==="active"?ACTIVE.includes(v.status):v.status===taskStatus))&&
     (!taskQuery||(v.title||v.source||"").toLowerCase().includes(taskQuery)));
@@ -2524,9 +2702,20 @@ async function loadList(){
   }).join("");
   syncJobActive(box);
   box.querySelectorAll(".job").forEach(el=>{
-    el.onclick=()=>select(el.dataset.id).catch(e=>toast("打开任务失败："+e.message,"warn"));
+    el.onclick=()=>{ hideJobMetricsPopover(); select(el.dataset.id).catch(e=>toast("打开任务失败："+e.message,"warn")); };
     el.onkeydown=e=>{if(e.target!==el)return;if(e.key==="Enter"||e.key===" "){e.preventDefault();
+      hideJobMetricsPopover();
       select(el.dataset.id).catch(err=>toast("打开任务失败："+err.message,"warn"));}};
+    const liveEl=el.querySelector(".job-live");
+    if(liveEl){
+      liveEl.onmouseenter=()=>showJobMetricsPopover(el.dataset.id,el);
+      liveEl.onmouseleave=()=>hideJobMetricsPopover();
+    }
+    const elapsedEl=el.querySelector(".chip-elapsed");
+    if(elapsedEl){
+      elapsedEl.onmouseenter=()=>showJobMetricsPopover(el.dataset.id,el);
+      elapsedEl.onmouseleave=()=>hideJobMetricsPopover();
+    }
   });
   // 操作按钮：阻止冒泡，避免触发行选中（原链接是 <a>，单独绑定，不能进 jobAction）
   box.querySelectorAll("button.job-act").forEach(btn=>{
@@ -2623,7 +2812,8 @@ function clearSelectedTaskView(){
   $("#speakerBar").hidden=true; $("#speakerTabs").innerHTML=""; $("#renameSpeaker").hidden=true;
   framesState={vid:null,items:[]}; modelDownloadNote="";
   resetQaRuntime(true); renderQa();
-  hideFramePreview(); syncExportControls();
+  hideFramePreview(); hideJobMetricsPopover(); syncExportControls();
+  const tmBar=$("#taskMetricsBar"); if(tmBar){ tmBar.hidden=true; tmBar.innerHTML=""; }
   showPlayerPh("视频准备中…");
 }
 async function select(id, opts={}){
@@ -3446,6 +3636,7 @@ function renderAssetPreview(){
 function render(){
   syncTabSelection();          // 高亮/aria/占位符始终跟随 tab，重绘不得留下旧视图高亮
   updateCurrentTaskRowStatus();
+  renderTaskMetricsBar();
   if(!data)return;
   renderAssetPreview();
   renderDescription();

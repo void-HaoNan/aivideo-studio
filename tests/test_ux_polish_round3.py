@@ -205,6 +205,75 @@ setTimeout(() => {
         self.assertTrue(r["delegated"])
         self.assertTrue(r["ran"])
 
+    @unittest.skipUnless(shutil.which("node"), "需要 Node.js")
+    def test_build_task_metrics_calculates_realtime_speed_and_stage_breakdown(self):
+        app_js = os.path.join(ROOT, "web", "app.js")
+        script = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8");
+function extractFn(name) {
+  const marker = "function " + name + "(";
+  const idx = src.indexOf(marker);
+  if (idx < 0) throw new Error("missing " + marker);
+  let i = src.indexOf("{", idx), depth = 0, inStr = null, escFlag = false;
+  for (; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (escFlag) { escFlag = false; continue; }
+      if (ch === "\\") { escFlag = true; continue; }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") { inStr = ch; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return src.slice(idx, i + 1); }
+  }
+  throw new Error("unclosed " + name);
+}
+const code = [
+  src.match(/const STATUS = \{[\s\S]*?\};/)[0],
+  src.match(/const ACTIVE = \[[^\n]+\];/)[0],
+  src.match(/const JOB_STAGE_LABELS = \{[\s\S]*?\};/)[0],
+  src.match(/const STAGE_CODE_RE = [^\n]+/)[0],
+  src.match(/const _parseTs = [^\n]+/)[0],
+  src.match(/const fmtElapsed = [\s\S]*?};/)[0],
+  src.match(/const VISUAL_ERROR_RENAMES = \[[\s\S]*?\];/)[0],
+  extractFn("stageDisplay"),
+  extractFn("visualErrorText"),
+  extractFn("fmtDurationSeconds"),
+  extractFn("fmtSpeedRatio"),
+  extractFn("buildTaskMetrics"),
+  `buildTaskMetrics({
+    id: "v1", status: "done", backend: "local", duration: 435,
+    started_at: "2026-01-01 00:00:00", finished_at: "2026-01-01 00:00:52",
+    stage_timings: {
+      download: 3100, extract_audio: 1200, frames: 1500,
+      asr: 20800, asr_gpu: 1, asr_batch_size: 8,
+      ocr: 18200, ocr_gpu: 1, ocr_det_side: 1280,
+      ocr_init_ms: 300, ocr_inference_ms: 16400,
+      ocr_frames_total: 96, ocr_reused_frames: 3, ocr_watermarks_filtered: 2,
+      finalize: 400
+    }
+  })`
+].join("\n");
+process.stdout.write(JSON.stringify(eval(code)));
+"""
+        proc = subprocess.run(
+            ["node", "-e", script, app_js],
+            capture_output=True, text=True, encoding="utf-8", timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        m = json.loads(proc.stdout)
+        self.assertEqual(m["totalText"], "52秒")
+        self.assertEqual(m["overallSpeed"], "8.4× 实时")
+        by_key = {s["key"]: s for s in m["stages"]}
+        self.assertEqual(by_key["asr"]["badge"], "GPU×8")
+        self.assertEqual(by_key["asr"]["speed"], "21× 实时")
+        self.assertEqual(by_key["ocr"]["badge"], "GPU 1280px")
+        self.assertEqual(by_key["ocr"]["speed"], "5.3 帧/秒")
+        self.assertIn("过滤 2 处固定水印", by_key["ocr"]["note"])
+        self.assertEqual(by_key["asr"]["barPct"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()
