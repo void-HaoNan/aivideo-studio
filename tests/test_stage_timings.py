@@ -124,6 +124,25 @@ class DiarizationDefaultTest(StageTimingPipelineTest):
             example = json.load(file)
         self.assertFalse(example["diarization"]["enabled"])
 
+    def test_extract_audio_omits_loudnorm_by_default_and_honors_flag(self):
+        cmds = []
+
+        def fake_run(cmd, timeout, checkpoint=None):
+            cmds.append(list(cmd))
+            with open(cmd[-1], "wb") as fh:
+                fh.write(b"0" * 2048)
+            return mock.Mock(returncode=0, stderr="")
+
+        with mock.patch.object(pipeline, "run", side_effect=fake_run):
+            out1 = pipeline.extract_audio(self.video, self.workdir)
+            os.remove(out1)
+            pipeline.extract_audio(self.video, self.workdir, loudnorm=True)
+
+        af_default = cmds[0][cmds[0].index("-af") + 1]
+        af_loud = cmds[1][cmds[1].index("-af") + 1]
+        self.assertEqual(af_default, "highpass=f=80")
+        self.assertIn("loudnorm=", af_loud)
+
 
 if __name__ == "__main__":
     unittest.main()

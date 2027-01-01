@@ -442,10 +442,14 @@ def _ocr_lines(timeline):
     lines = ["## 画面文字", ""]
     found = False
     for block in blocks:
-        text = _single_line(_get(block, "text"))
-        if not text:
+        raw = _text(_get(block, "text"))
+        parts = [_single_line(part) for part in raw.splitlines()]
+        parts = [part for part in parts if part]
+        if not parts:
             continue
-        lines.append(f"- [{_clock_short(_get(block, 'start'))}] {text}")
+        lines.append(f"- [{_clock_short(_get(block, 'start'))}] {parts[0]}")
+        for cont in parts[1:]:
+            lines.append(f"  {cont}")
         found = True
     lines.extend([""] if found else ["_（无画面文字）_", ""])
     return lines

@@ -218,6 +218,15 @@ def _cuda_libraries_status():
         return True, []
 
 
+def _ocr_gpu_available():
+    """检查本地 OCR 是否具备可用的 CUDAExecutionProvider。"""
+    try:
+        import ocr_frames
+        return bool(ocr_frames.probe_ocr_device({"device": "cuda"}).get("available"))
+    except Exception:
+        return False
+
+
 def _gpu_report(requested, available, count, name, reason):
     if requested == "cpu":
         effective_device, effective_compute = "cpu", "int8"
@@ -239,6 +248,7 @@ def _gpu_report(requested, available, count, name, reason):
         reason = reason or "CUDA 不可用，将使用 CPU/int8。"
     return {
         "cuda_available": available,
+        "ocr_gpu_available": bool(available and _ocr_gpu_available()),
         "device_count": count if available else 0,
         "device_name": name if available else "",
         "recommended_device": "cuda" if available else "cpu",

@@ -221,6 +221,122 @@ class LocalTranscribeTest(unittest.TestCase):
         self.assertEqual(holder["kwargs"]["repetition_penalty"], 1.3)
         self.assertEqual(holder["kwargs"]["no_repeat_ngram_size"], 4)
 
+    def test_cuda_uses_batched_pipeline_by_default_and_filters_unsupported_kwargs(self):
+        holder = {"batched_calls": 0, "std_calls": 0}
+        segments = [_FakeSegment(0.0, 2.0, "批处理转写文本。")]
+
+        class _StdModel:
+            def transcribe(self, audio_input, **kwargs):
+                holder["std_calls"] += 1
+                holder["std_kwargs"] = kwargs
+                return iter(segments), _FakeInfo()
+
+        class _BatchedPipeline:
+            def __init__(self, model):
+                holder["batched_model"] = model
+
+            def transcribe(self, audio_input, **kwargs):
+                holder["batched_calls"] += 1
+                holder["batched_kwargs"] = kwargs
+                return iter(segments), _FakeInfo()
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = lambda *args, **kwargs: _StdModel()
+        fake.BatchedInferencePipeline = _BatchedPipeline
+
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "_cuda_available", return_value=True), \
+                mock.patch.object(asr_backends, "probe_cuda",
+                                  return_value={"available": True, "reason": "",
+                                                "device": "cuda", "compute": "float16"}):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "asr_device": "cuda", "compute_type": "float16"},
+                "models")
+
+        self.assertEqual(holder["batched_calls"], 1)
+        self.assertEqual(holder["std_calls"], 0)
+        bkw = holder["batched_kwargs"]
+        self.assertEqual(bkw["batch_size"], 8)
+        self.assertEqual(bkw["beam_size"], 5)
+        self.assertTrue(bkw["word_timestamps"])
+        self.assertIn("vad_parameters", bkw)
+        self.assertNotIn("vad_filter", bkw)
+        self.assertNotIn("condition_on_previous_text", bkw)
+        self.assertTrue(result["meta"]["batched"])
+        self.assertEqual(result["meta"]["batch_size"], 8)
+
+    def test_cpu_stays_non_batched_even_when_batched_enabled(self):
+        holder = {"batched_created": 0, "std_calls": 0}
+        segments = [_FakeSegment(0.0, 1.0, "CPU转写")]
+
+        class _StdModel:
+            def transcribe(self, audio_input, **kwargs):
+                holder["std_calls"] += 1
+                return iter(segments), _FakeInfo()
+
+        class _BatchedPipeline:
+            def __init__(self, model):
+                holder["batched_created"] += 1
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = lambda *args, **kwargs: _StdModel()
+        fake.BatchedInferencePipeline = _BatchedPipeline
+
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "asr_device": "cpu", "batched": True},
+                "models")
+
+        self.assertEqual(holder["batched_created"], 0)
+        self.assertEqual(holder["std_calls"], 1)
+        self.assertFalse(result["meta"]["batched"])
+        self.assertIsNone(result["meta"]["batch_size"])
+
+    def test_batched_runtime_error_falls_back_to_standard_cuda_before_cpu(self):
+        holder = {"std_devices": [], "batched_calls": 0}
+        segments = [_FakeSegment(0.0, 1.0, "标准CUDA回退成功")]
+
+        class _StdModel:
+            def __init__(self, dev):
+                self.dev = dev
+
+            def transcribe(self, audio_input, **kwargs):
+                holder["std_devices"].append(self.dev)
+                return iter(segments), _FakeInfo()
+
+        class _BatchedPipeline:
+            def __init__(self, model):
+                pass
+
+            def transcribe(self, audio_input, **kwargs):
+                holder["batched_calls"] += 1
+                raise RuntimeError("batched cuDNN glitch")
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = lambda *args, **kwargs: _StdModel(kwargs.get("device"))
+        fake.BatchedInferencePipeline = _BatchedPipeline
+
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"), \
+                mock.patch.object(asr_backends, "_cuda_available", return_value=True), \
+                mock.patch.object(asr_backends, "probe_cuda",
+                                  return_value={"available": True, "reason": "",
+                                                "device": "cuda", "compute": "float16"}):
+            result = asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "asr_device": "auto", "compute_type": "float16"},
+                "models")
+
+        self.assertEqual(holder["batched_calls"], 1)
+        self.assertEqual(holder["std_devices"], ["cuda"])
+        self.assertEqual(result["meta"]["device"], "cuda")
+        self.assertFalse(result["meta"]["batched"])
+        self.assertEqual(result["segments"][0]["text"], "标准CUDA回退成功")
+
     def test_word_timestamps_enable_precise_segmentation(self):
         seg = _FakeSegment(0.0, 10.0, "甲" * 25 + "乙" * 25)
         seg.words = [types.SimpleNamespace(word="甲" * 25, start=0.0, end=1.0),

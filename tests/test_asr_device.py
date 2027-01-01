@@ -422,6 +422,18 @@ class CudaLibraryPathTest(unittest.TestCase):
         self.assertIn(cublas, path_dirs)
         self.assertIn(cudnn, path_dirs)
 
+    def test_setup_cuda_dlls_is_idempotent_and_never_bloats_path(self):
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "_MEIPASS", self.base, create=True), \
+                mock.patch.dict(os.environ), \
+                mock.patch.object(os, "add_dll_directory"):
+            asr_backends._setup_cuda_dlls()
+            len_after_first = len(os.environ["PATH"])
+            for _ in range(50):
+                asr_backends._setup_cuda_dlls()
+            len_after_many = len(os.environ["PATH"])
+        self.assertEqual(len_after_many, len_after_first)
+
 
 if __name__ == "__main__":
     unittest.main()

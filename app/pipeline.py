@@ -250,6 +250,53 @@ class _CpuGate:
             self.release()
 
 
+class _ResourceGates:
+    """双资源门控：分离 CPU 锁与 GPU 锁。
+
+    - GPU ASR（CUDA）持 gpu_gate，不再阻塞 CPU OCR 或 CPU 说话人分离；
+    - GPU OCR（CUDA）同持 gpu_gate，与 GPU ASR 串行保护 8 GB 显存防 OOM，
+      但与 CPU 说话人分离并发重叠；
+    - CPU ASR / CPU OCR / 说话人分离共用 cpu_gate，保持原有 CPU 互斥契约。
+    """
+
+    def __init__(self):
+        self.cpu = _CpuGate()
+        self.gpu = _CpuGate()
+
+
+def _resolve_local_asr_device(asr_cfg):
+    """预判本地 ASR 是否将运行在 CUDA GPU 上（返回 'cuda' 或 'cpu'）。"""
+    local_cfg = dict((asr_cfg or {}).get("local") or {})
+    setting = None
+    try:
+        setting = db.get_setting("asr_device", None)
+    except Exception:
+        setting = None
+    requested = str(setting or local_cfg.get("asr_device")
+                    or local_cfg.get("device") or "auto").strip().lower()
+    if requested == "cpu":
+        return "cpu"
+    try:
+        import asr_backends as _ab
+        if _ab.probe_cuda().get("available"):
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
+def _resolve_ocr_device(ocr_cfg):
+    try:
+        fn = getattr(ocr_frames, "probe_ocr_device", None)
+        if callable(fn):
+            info = fn(ocr_cfg)
+            if isinstance(info, dict) and info.get("device") in ("cuda", "cpu"):
+                return info["device"]
+    except Exception:
+        pass
+    return "cpu"
+
+
 def _mark_abandoned(vid, status_field, setter, abandoned_statuses=("running",)):
     """中止流水线时把仍停在等待/运行态的模块落为 cancelled。
 
@@ -336,7 +383,22 @@ _OCR_METRIC_KEYS = (
 def _accepts_keyword(fn, name):
     """目标可调用对象是否显式声明了该关键字参数（用于可选回调的兼容调用）。"""
     try:
-        return name in inspect.signature(fn).parameters
+        params = inspect.signature(fn).parameters
+        return name in params
+    except (TypeError, ValueError):
+        return False
+
+
+def _accepts_keyword_or_varkw(fn, name):
+    """目标可调用对象声明了该关键字参数或接受 **kwargs（兼容 mock.patch side_effect）。"""
+    target = fn
+    side_effect = getattr(fn, "side_effect", None)
+    if callable(side_effect):
+        target = side_effect
+    try:
+        params = inspect.signature(target).parameters.values()
+        return any(p.name == name or p.kind == inspect.Parameter.VAR_KEYWORD
+                   for p in params)
     except (TypeError, ValueError):
         return False
 
@@ -1707,7 +1769,7 @@ def _audio_is_current(video, out):
         return False
 
 
-def extract_audio(video, workdir, checkpoint=None):
+def extract_audio(video, workdir, checkpoint=None, loudnorm=False):
     out = os.path.join(workdir, "audio.16k.wav")
     if os.path.isfile(out) and os.path.getsize(out) > 1024 and _audio_is_current(video, out):
         return out
@@ -1715,9 +1777,11 @@ def extract_audio(video, workdir, checkpoint=None):
     # 失败/取消只留下可清理的临时文件，audio.16k.wav 永远要么不存在要么完整。
     fd, tmp = tempfile.mkstemp(suffix=".wav", prefix=".audio.16k.", dir=workdir)
     os.close(fd)
+    af = ("highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"
+          if loudnorm else "highpass=f=80")
     try:
         p = run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", video,
-                 "-vn", "-map", "0:a:0", "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+                 "-vn", "-map", "0:a:0", "-af", af,
                  "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", tmp], 3600, checkpoint=checkpoint)
         if p.returncode != 0:
             raise RuntimeError(f"抽音频失败：{p.stderr[-300:]}")
@@ -1755,10 +1819,11 @@ class Diarizer:
     GIL 不被占用，播放与服务照常响应。
     """
 
-    def __init__(self, seg_model, emb_model, threshold=0.5):
+    def __init__(self, seg_model, emb_model, threshold=0.5, num_threads=0):
         self.seg_model = seg_model
         self.emb_model = emb_model
         self.threshold = threshold
+        self.num_threads = num_threads
 
     def run(self, wav_path, timeout=7200, should_cancel=None):
         """在子进程执行分离。should_cancel 为可选取消回调（轮询期间调用）。
@@ -1772,9 +1837,15 @@ class Diarizer:
             script = _repo_path("app", "diarize_cli.py")
             if not runtime_paths.is_frozen() and not os.path.isfile(script):
                 script = DIARIZE_CLI
-            cmd = runtime_paths.python_command(
-                script, wav_path, self.seg_model, self.emb_model,
-                str(self.threshold), out_path)
+            cli_args = [wav_path, self.seg_model, self.emb_model,
+                        str(self.threshold), out_path]
+            try:
+                nt = int(self.num_threads or 0)
+            except (TypeError, ValueError):
+                nt = 0
+            if nt > 0:
+                cli_args.append(str(nt))
+            cmd = runtime_paths.python_command(script, *cli_args)
             popen_kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.PIPE}
             if os.name == "nt":
                 popen_kw["creationflags"] = _CREATE_NO_WINDOW
@@ -1927,16 +1998,15 @@ def extract_entities(segments, ocr_blocks, max_terms=40, max_links=30, max_metho
 
 # ------------------------------------------------------------------ 可选增强
 def _ocr_runtime_config(cfg):
-    """合并全局 OCR 智能去重开关；只有显式为 True 才覆盖配置，默认保持关闭。"""
+    """合并全局 OCR 智能去重开关；DB 显式保存过时优先覆盖配置。"""
     ocr_cfg = dict(cfg.get("ocr") or {})
     for setting_key, config_key in (("ocr_dedup_phash", "dedup_phash"),
                                     ("ocr_scene_detect", "scene_detect")):
         try:
-            enabled = db.get_setting(setting_key, False)
+            if db.has_setting(setting_key):
+                ocr_cfg[config_key] = bool(db.get_setting(setting_key, False))
         except Exception:
-            enabled = False
-        if enabled is True:
-            ocr_cfg[config_key] = True
+            pass
     return ocr_cfg
 
 
@@ -2296,7 +2366,10 @@ def process(vid):
     ocr = {"blocks": [], "status": "skipped"}
     vision = {"blocks": [], "status": "skipped"}
 
-    gate = _CpuGate()
+    gates = _ResourceGates()
+    gate = gates.cpu
+    local_asr_dev = _resolve_local_asr_device(asr_cfg) if asr_on else "cpu"
+    ocr_dev = _resolve_ocr_device(ocr_cfg) if (video_visual and ocr_on) else "cpu"
     # 本轮是否已有启用模块因取消而交出空结果。即使暂停标志被用户快速清掉，
     # 这种轮次也不能继续落 done，必须让出给 resume 重新入队后的下一轮。
     round_cancelled = False
@@ -2307,21 +2380,29 @@ def process(vid):
         audio_future = None
         frames_future = None
         if asr_on:
+            audio_loudnorm = bool(asr_cfg.get("audio_loudnorm", False))
             audio_future = pool.submit(
                 _measure, timings, "extract_audio",
-                lambda: extract_audio(video, workdir, checkpoint))
+                lambda: (extract_audio(video, workdir, checkpoint, loudnorm=audio_loudnorm)
+                         if _accepts_keyword(extract_audio, "loudnorm")
+                         else extract_audio(video, workdir, checkpoint)))
         if video_visual and (ocr_on or vision_on):
+            sample_kwargs = {
+                "fps": ocr_cfg.get("fps", 0.2),
+                "max_frames": ocr_cfg.get("max_frames", 400),
+                "max_width": ocr_cfg.get("max_width", 1280),
+                "scene_detect": bool(ocr_cfg.get("scene_detect", False)),
+                "scene_threshold": ocr_cfg.get("scene_threshold", 0.15),
+                "should_stop": module_should_stop,
+            }
+            if _accepts_keyword(ocr_frames.sample_frames, "min_scene_interval"):
+                sample_kwargs["min_scene_interval"] = ocr_cfg.get("min_scene_interval", 1.0)
+            if _accepts_keyword(ocr_frames.sample_frames, "hwaccel"):
+                sample_kwargs["hwaccel"] = ocr_cfg.get("hwaccel", "none")
             frames_future = pool.submit(
                 _measure, timings, "frames",
                 lambda: ocr_frames.sample_frames(
-                    video, os.path.join(workdir, "frames"), **{
-                        "fps": ocr_cfg.get("fps", 0.2),
-                        "max_frames": ocr_cfg.get("max_frames", 400),
-                        "max_width": ocr_cfg.get("max_width", 1280),
-                        "scene_detect": bool(ocr_cfg.get("scene_detect", False)),
-                        "scene_threshold": ocr_cfg.get("scene_threshold", 0.3),
-                        "should_stop": module_should_stop,
-                    }))
+                    video, os.path.join(workdir, "frames"), **sample_kwargs))
 
         # 阶段二（依赖音频）：字幕转写与本地分离都要等音频就绪。本地字幕转写、
         # 本地分离与画面文字转写共用任务内 CPU 许可，任意时刻只有一个真正占 CPU。
@@ -2331,13 +2412,31 @@ def process(vid):
         audio = audio_future.result() if audio_future else None
         _checkpoint(vid)
 
+        cloud_fallback_held = {"gate": None}
+
+        def _switch_cloud_fallback_to_cpu_gate():
+            if cloud_fallback_held["gate"] is gates.cpu:
+                return
+            if cloud_fallback_held["gate"] is not None:
+                cloud_fallback_held["gate"].release()
+                cloud_fallback_held["gate"] = None
+            if not gates.cpu.acquire(module_should_stop):
+                raise ASRCancelled("CUDA 回退 CPU 等待许可时任务已暂停或删除")
+            cloud_fallback_held["gate"] = gates.cpu
+
         @contextmanager
         def local_context():
-            """云端回退本地时取同一 CPU 许可；拿不到（暂停/删除）抛 ASRCancelled。"""
-            with gate.hold(module_should_stop) as granted:
-                if not granted:
-                    raise ASRCancelled("等待 CPU 许可时任务已暂停或删除")
+            """云端回退本地时按本地设备取对应资源许可；拿不到抛 ASRCancelled。"""
+            target_gate = gates.gpu if local_asr_dev == "cuda" else gates.cpu
+            if not target_gate.acquire(module_should_stop):
+                raise ASRCancelled("等待计算许可时任务已暂停或删除")
+            cloud_fallback_held["gate"] = target_gate
+            try:
                 yield
+            finally:
+                if cloud_fallback_held["gate"] is not None:
+                    cloud_fallback_held["gate"].release()
+                    cloud_fallback_held["gate"] = None
 
         def on_asr_status(message):
             """CUDA→CPU 回退等运行提示：同步到任务阶段、SSE 与日志。"""
@@ -2351,13 +2450,16 @@ def process(vid):
                 pass
             log.info(text)
 
-        def _transcribe():
+        def _transcribe(on_device_fallback=None):
             extra = {}
             if backend_actual != "local":
                 # 只有云端才可能需要回退，本地入口已由 run_asr 持许可
                 extra["local_context"] = local_context
             if _accepts_keyword(transcribe, "on_status"):
                 extra["on_status"] = on_asr_status
+            if (on_device_fallback is not None
+                    and _accepts_keyword_or_varkw(transcribe, "on_device_fallback")):
+                extra["on_device_fallback"] = on_device_fallback
             return transcribe(
                 audio, asr_cfg, models_dir, on_segment=_on_segment,
                 effective_backend=backend_actual, should_stop=module_should_stop,
@@ -2365,30 +2467,56 @@ def process(vid):
 
         def run_asr():
             if backend_actual != "local":
-                # 云端网络期不持许可：画面文字转写可同时跑
-                return _measure(timings, "asr", _transcribe)
-            with gate.hold(module_should_stop) as granted:
-                if not granted:
-                    raise ASRCancelled("等待 CPU 许可时任务已暂停或删除")
+                # 云端网络期不持许可：画面文字转写可同时跑；
+                # 若云端回退本地 CUDA 后又动态降级 CPU，通过同一回调切换持锁
+                cb = (_switch_cloud_fallback_to_cpu_gate
+                      if local_asr_dev == "cuda" else None)
+                return _measure(timings, "asr",
+                                lambda: _transcribe(on_device_fallback=cb))
+            initial_gate = gates.gpu if local_asr_dev == "cuda" else gates.cpu
+            if not initial_gate.acquire(module_should_stop):
+                raise ASRCancelled("等待计算许可时任务已暂停或删除")
+            held = {"gate": initial_gate}
+
+            def switch_to_cpu_gate():
+                if held["gate"] is gates.cpu:
+                    return
+                if held["gate"] is not None:
+                    held["gate"].release()
+                    held["gate"] = None
+                if not gates.cpu.acquire(module_should_stop):
+                    raise ASRCancelled("CUDA 回退 CPU 等待许可时任务已暂停或删除")
+                held["gate"] = gates.cpu
+
+            try:
                 stage = "本地模型准备中（首次运行可能下载）"
                 db.update(vid, stage=stage)
                 events.publish(vid, {"type": "stage", "stage": stage})
                 tracker = _start_whisper_tracker(vid, models_dir)
                 try:
-                    return _measure(timings, "asr", _transcribe)
+                    cb = switch_to_cpu_gate if local_asr_dev == "cuda" else None
+                    return _measure(timings, "asr", lambda: _transcribe(on_device_fallback=cb))
                 finally:
                     _stop_tracker(tracker)
+            finally:
+                if held["gate"] is not None:
+                    held["gate"].release()
+                    held["gate"] = None
 
         def run_diarization():
-            with gate.hold(module_should_stop) as granted:
+            with gates.cpu.hold(module_should_stop) as granted:
                 if not granted:
                     # 等许可期间被暂停/删除：明确返回取消，不能当成“分离结果为 0”继续
                     raise ASRCancelled("等待 CPU 许可时任务已暂停或删除")
                 seg_model = _resolve_model_path(dcfg["segmentation_model"], cfg)
                 emb_model = _resolve_model_path(dcfg["embedding_model"], cfg)
                 _verify_diarization_models(seg_model, emb_model)
-                engine = Diarizer(seg_model, emb_model,
-                                  float(dcfg.get("threshold", 0.5)))
+                engine = (Diarizer(seg_model, emb_model,
+                                   float(dcfg.get("threshold", 0.5)),
+                                   num_threads=dcfg.get("num_threads", 0))
+                          if _accepts_keyword(Diarizer, "num_threads")
+                          else Diarizer(seg_model, emb_model,
+                                        float(dcfg.get("threshold", 0.5))))
                 return _measure(timings, "diarize",
                                 lambda: engine.run(audio, should_cancel=module_should_stop))
 
@@ -2417,15 +2545,22 @@ def process(vid):
         ocr_on = visual_capable and ocr_current()
         if video_visual and ocr_on and sampled is None and frames_future is None:
             try:
+                sample_kwargs = {
+                    "fps": ocr_cfg.get("fps", 0.2),
+                    "max_frames": ocr_cfg.get("max_frames", 400),
+                    "max_width": ocr_cfg.get("max_width", 1280),
+                    "scene_detect": bool(ocr_cfg.get("scene_detect", False)),
+                    "scene_threshold": ocr_cfg.get("scene_threshold", 0.15),
+                    "should_stop": module_should_stop,
+                }
+                if _accepts_keyword(ocr_frames.sample_frames, "min_scene_interval"):
+                    sample_kwargs["min_scene_interval"] = ocr_cfg.get("min_scene_interval", 1.0)
+                if _accepts_keyword(ocr_frames.sample_frames, "hwaccel"):
+                    sample_kwargs["hwaccel"] = ocr_cfg.get("hwaccel", "none")
                 sampled = _measure(timings, "frames",
                                    lambda: ocr_frames.sample_frames(
                                        video, os.path.join(workdir, "frames"),
-                                       fps=ocr_cfg.get("fps", 0.2),
-                                       max_frames=ocr_cfg.get("max_frames", 400),
-                                       max_width=ocr_cfg.get("max_width", 1280),
-                                       scene_detect=bool(ocr_cfg.get("scene_detect", False)),
-                                       scene_threshold=ocr_cfg.get("scene_threshold", 0.3),
-                                       should_stop=module_should_stop))
+                                       **sample_kwargs))
             except Exception as e:
                 if not _frames_cancelled(e):
                     checkpoint()
@@ -2451,8 +2586,9 @@ def process(vid):
         ocr_result_holder = {"result": None}
 
         def run_ocr():
+            ocr_gate = gates.gpu if ocr_dev == "cuda" else gates.cpu
             ready_at = time.monotonic()
-            granted, queued_ms = gate.acquire_wait(module_should_stop)
+            granted, queued_ms = ocr_gate.acquire_wait(module_should_stop)
             if not granted:
                 # 等许可期间保持 pending；放弃时直接清成 cancelled，不写 running
                 _set_ocr_status(vid, "cancelled")
@@ -2475,28 +2611,40 @@ def process(vid):
                 return _measure(timings, "ocr", lambda: ocr_frames.run_ocr(
                     video, os.path.join(workdir, "frames"), ocr_cfg, **kwargs))
             finally:
-                gate.release()
+                ocr_gate.release()
 
         def run_vision():
-            # 画面语义的信息量加权选帧优先使用已完成的 OCR 块；OCR 未启用时
-            # 保持原有“视觉网络请求与本地计算重叠”的调度，不做无谓等待。
+            # 自适应视觉-OCR 协同：
+            # - wait_for_ocr="auto"（默认）：GPU OCR 仅需几秒，等其完成后把干净 OCR
+            #   文本喂给视觉模型做深度融合与纠偏；CPU OCR 较慢时不阻塞，立即用像素差分
+            #   + 场景聚类并发启动视觉。
+            # - wait_for_ocr=True/False：显式覆盖。
+            wait_mode = vision_cfg.get("wait_for_ocr", "auto")
+            should_wait_ocr = (
+                wait_mode is True
+                or (str(wait_mode).strip().lower() == "auto" and ocr_dev == "cuda")
+            )
             if (ocr_on and ocr_future is not None and not frames_cancelled
                     and frame_error is None):
-                try:
-                    ocr_result_holder["result"] = ocr_future.result()
-                except Exception:
-                    ocr_result_holder["result"] = None
+                if should_wait_ocr or ocr_future.done():
+                    try:
+                        ocr_result_holder["result"] = ocr_future.result()
+                    except Exception:
+                        ocr_result_holder["result"] = None
             kwargs = {"should_stop": module_should_stop}
             result = ocr_result_holder.get("result")
             blocks = result.get("blocks") if isinstance(result, dict) else None
+            effective_vision_cfg = dict(vision_cfg)
             if (blocks and _accepts_keyword(vision_understanding.run_vision,
                                             "ocr_blocks")):
                 kwargs["ocr_blocks"] = blocks
+            elif not blocks:
+                effective_vision_cfg.setdefault("pixel_weight", True)
             if _accepts_keyword(vision_understanding.run_vision, "video_id"):
                 kwargs["video_id"] = vid
             return _measure(timings, "vision",
                             lambda: vision_understanding.run_vision(
-                                sampled, vision_cfg, **kwargs))
+                                sampled, effective_vision_cfg, **kwargs))
 
         if frames_cancelled:
             pass                         # 状态已在取消分支落为 cancelled，本轮稍后让出

@@ -22,18 +22,35 @@ import wave
 import numpy as np
 
 
+def _default_num_threads():
+    return min(8, max(2, (os.cpu_count() or 4) // 2))
+
+
+def _parse_num_threads(raw=None):
+    if raw is None or str(raw).strip() == "":
+        return _default_num_threads()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return _default_num_threads()
+    return max(1, min(16, value)) if value > 0 else _default_num_threads()
+
+
 def main(argv):
-    if len(argv) != 6:
-        print("usage: diarize_cli.py <wav> <seg_model> <emb_model> <threshold> <out.json>",
+    if len(argv) not in (6, 7):
+        print("usage: diarize_cli.py <wav> <seg_model> <emb_model> <threshold> <out.json> [num_threads]",
               file=sys.stderr)
         return 2
     wav_path, seg_model, emb_model, thr, out_path = argv[1:6]
+    num_threads = _parse_num_threads(argv[6] if len(argv) == 7 else None)
 
     import sherpa_onnx as so
     cfg = so.OfflineSpeakerDiarizationConfig(
         segmentation=so.OfflineSpeakerSegmentationModelConfig(
-            pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg_model)),
-        embedding=so.SpeakerEmbeddingExtractorConfig(model=emb_model),
+            pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg_model),
+            num_threads=num_threads),
+        embedding=so.SpeakerEmbeddingExtractorConfig(
+            model=emb_model, num_threads=num_threads),
         clustering=so.FastClusteringConfig(num_clusters=-1, threshold=float(thr)),
         min_duration_on=0.3, min_duration_off=0.5)
     sd = so.OfflineSpeakerDiarization(cfg)

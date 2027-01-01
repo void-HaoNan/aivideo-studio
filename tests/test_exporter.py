@@ -240,6 +240,17 @@ class MarkdownExportTest(unittest.TestCase):
         self.assertTrue(text.endswith("\n"))
         self.assertFalse(text.endswith("\n\n"))
 
+    def test_markdown_preserves_multiline_ocr_and_keeps_single_line_unchanged(self):
+        timeline = {
+            "ocr": [
+                {"start": 1.0, "end": 5.0, "text": "单行画面文字", "score": 0.9},
+                {"start": 5.0, "end": 10.0, "text": "顶部标题\n左栏 | 右栏\n底部说明", "score": 0.95},
+            ],
+        }
+        text = exporter.export_markdown(VIDEO, timeline, {})
+        self.assertIn("- [00:01] 单行画面文字\n", text)
+        self.assertIn("- [00:05] 顶部标题\n  左栏 | 右栏\n  底部说明\n", text)
+
 
 if __name__ == "__main__":
     unittest.main()

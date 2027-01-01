@@ -1,10 +1,13 @@
 {
  "asr": {
   "backend": "local",
+  "audio_loudnorm": false,
   "local": {
    "model": "large-v3-turbo",
    "device": "cuda",
    "compute_type": "float16",
+   "batched": true,
+   "batch_size": 8,
    "language": null,
    "beam_size": 5,
    "vad": true,
@@ -24,6 +27,8 @@
    "enable_itn": true,
    "enable_punc": true,
    "enable_ddc": false,
+   "chunk_enabled": true,
+   "concurrency": 3,
    "poll_interval": 5,
    "timeout_sec": 1800
   }
@@ -34,8 +39,16 @@
  },
  "ocr": {
   "enabled": true,
+  "device": "auto",
+  "hwaccel": "none",
+  "use_cls": false,
   "fps": 0.2,
   "max_frames": 400,
+  "scene_threshold": 0.15,
+  "min_scene_interval": 1.0,
+  "det_limit_side_len_gpu": 1280,
+  "det_limit_side_len_cpu": 960,
+  "filter_watermarks": true,
   "min_confidence": 0.55,
   "min_text_len": 2,
   "similarity": 0.85,
@@ -46,9 +59,12 @@
   "enabled": false,
   "api_base": "",
   "model": "qwen3.8-omni-flash",
-  "max_frames": 24,
-  "max_batches": 6,
+  "max_frames": 32,
+  "max_batches": 8,
   "batch_size": 4,
+  "concurrency": 4,
+  "wait_for_ocr": "auto",
+  "scene_cluster": true,
   "max_retries": 1,
   "max_tokens": 4096,
   "timeout_sec": 120
@@ -60,6 +76,7 @@
   "enabled": false,
   "segmentation_model": "models/diarization/segmentation.onnx",
   "embedding_model": "models/diarization/embedding.onnx",
-  "threshold": 0.5
+  "threshold": 0.5,
+  "num_threads": 0
  }
 }

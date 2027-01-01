@@ -519,7 +519,9 @@ class ModelAndVisionTest(_TempPipelineBase):
             observed["blocks"] = ocr_blocks
             return {"status": "ok", "error": None, "blocks": []}
 
-        patches = self._common_patches(self._cfg()) + [
+        cfg = self._cfg()
+        cfg["vision"] = {"enabled": True, "wait_for_ocr": True}
+        patches = self._common_patches(cfg) + [
             mock.patch.object(pipeline.ocr_frames, "sample_frames",
                               return_value=([(1, 0.0, "f_00001.jpg")], 5.0, 60.0)),
             mock.patch.object(pipeline.ocr_frames, "run_ocr", new=fake_ocr),
@@ -528,6 +530,39 @@ class ModelAndVisionTest(_TempPipelineBase):
         ]
         self._run(vid, patches)
         self.assertEqual(observed.get("blocks"), blocks)
+        self.assertEqual(db.get(vid)["vision_status"], "ok")
+
+    def test_vision_auto_does_not_block_on_slow_cpu_ocr(self):
+        vid, _video, _workdir = self._task()
+        db.update(vid, asr_enabled=0, ocr_enabled=1, vision_enabled=1,
+                  diarization_enabled=0)
+        vision_started = threading.Event()
+        observed = {"saw_vision": False}
+
+        def slow_cpu_ocr(video, frames_dir, conf, should_stop=None, sampled=None,
+                         on_progress=None):
+            # 只有视觉先行启动并置位事件后，慢速 CPU OCR 才返回；若视觉死等 OCR 则超时
+            observed["saw_vision"] = vision_started.wait(timeout=1.0)
+            return {"status": "ok", "error": None, "blocks": []}
+
+        def fast_vision(sampled, conf, should_stop=None, ocr_blocks=None, video_id=None):
+            vision_started.set()
+            return {"status": "ok", "error": None, "blocks": []}
+
+        cfg = self._cfg()
+        cfg["vision"] = {"enabled": True, "wait_for_ocr": "auto"}
+        patches = self._common_patches(cfg) + [
+            mock.patch.object(pipeline.ocr_frames, "probe_ocr_device",
+                              return_value={"device": "cpu", "available": False, "reason": ""}),
+            mock.patch.object(pipeline.ocr_frames, "sample_frames",
+                              return_value=([(1, 0.0, "f_00001.jpg")], 5.0, 60.0)),
+            mock.patch.object(pipeline.ocr_frames, "run_ocr", new=slow_cpu_ocr),
+            mock.patch.object(pipeline.vision_understanding, "run_vision",
+                              new=fast_vision),
+        ]
+        self._run(vid, patches)
+        self.assertTrue(observed["saw_vision"],
+                        "CPU OCR 模式下 wait_for_ocr=auto 必须让视觉立即启动，不得死等 OCR")
         self.assertEqual(db.get(vid)["vision_status"], "ok")
 
 

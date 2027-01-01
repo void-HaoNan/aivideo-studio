@@ -94,6 +94,26 @@ class DiarizeCliTest(unittest.TestCase):
         ])
         self.assertFalse(os.path.exists(self.out + ".tmp"))
 
+    def test_diarize_cli_sets_num_threads_default_and_explicit(self):
+        captured = {}
+
+        def _capture_diar(cfg):
+            captured["cfg"] = cfg
+            return _FakeDiarization(cfg)
+
+        mod = _fake_module()
+        mod.OfflineSpeakerDiarization = _capture_diar
+        with mock.patch.dict(sys.modules, {"sherpa_onnx": mod}):
+            self.assertEqual(diarize_cli.main(self._args()), 0)
+        self.assertGreaterEqual(captured["cfg"]["segmentation"]["num_threads"], 2)
+        self.assertGreaterEqual(captured["cfg"]["embedding"]["num_threads"], 2)
+
+        captured.clear()
+        with mock.patch.dict(sys.modules, {"sherpa_onnx": mod}):
+            self.assertEqual(diarize_cli.main(self._args() + ["4"]), 0)
+        self.assertEqual(captured["cfg"]["segmentation"]["num_threads"], 4)
+        self.assertEqual(captured["cfg"]["embedding"]["num_threads"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

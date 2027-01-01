@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -360,6 +361,186 @@ class AuthErrorTest(unittest.TestCase):
                 (self.frames, 5.0, 10.0), self.conf)
         self.assertEqual(post.call_count, 3)     # max_retries=2 => 3 次
         self.assertEqual(result["status"], "failed")
+
+
+class VisionClusteringFusionAndConcurrencyTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="video-asr-vis-q-")
+        self.addCleanup(self.temp.cleanup)
+
+    def _save_scene(self, name, variant):
+        from PIL import ImageDraw
+        path = os.path.join(self.temp.name, name)
+        if variant == "A":
+            img = Image.new("RGB", (128, 128), (240, 240, 240))
+            d = ImageDraw.Draw(img)
+            d.rectangle((10, 10, 118, 45), fill=(30, 80, 160))
+            d.rectangle((15, 60, 110, 110), fill=(210, 220, 235))
+        else:
+            img = Image.new("RGB", (128, 128), (25, 25, 30))
+            d = ImageDraw.Draw(img)
+            d.ellipse((20, 20, 108, 108), fill=(220, 110, 40))
+        img.save(path, "JPEG", quality=92)
+        return path
+
+    def test_scene_clustering_merges_consecutive_similar_frames_preserving_cluster_span(self):
+        # A1,A2,A3 (0,5,10s) -> B1,B2 (15,20s) -> A4 (25s) 保留 A->B->A
+        paths = [
+            self._save_scene("f_00001.jpg", "A"),
+            self._save_scene("f_00002.jpg", "A"),
+            self._save_scene("f_00003.jpg", "A"),
+            self._save_scene("f_00004.jpg", "B"),
+            self._save_scene("f_00005.jpg", "B"),
+            self._save_scene("f_00006.jpg", "A"),
+        ]
+        frames = [(i + 1, float(i * 5), p) for i, p in enumerate(paths)]
+        ocr_blocks = [
+            {"start": 0.0, "end": 4.9, "text": "短"},
+            {"start": 5.0, "end": 9.9, "text": "这一帧的架构图文字最完整最清晰"},
+            {"start": 10.0, "end": 14.9, "text": "短"},
+            {"start": 15.0, "end": 24.9, "text": "界面演示页面"},
+        ]
+        sent = []
+
+        def fake_post(conf, batch, **kwargs):
+            obs = []
+            for _, _, p in batch:
+                name = os.path.basename(p)
+                sent.append(name)
+                obs.append({"frame": name, "text": f"画面描述-{name}", "verbatim": ""})
+            return vision_understanding._VisionReply(json.dumps({"observations": obs}), {})
+
+        conf = {"api_base": "https://vision.example.com/v1", "api_key": "key",
+                "model": "qwen3.8-omni-flash", "batch_size": 4, "max_retries": 0,
+                "scene_cluster": True}
+        with mock.patch.object(vision_understanding, "_post", side_effect=fake_post):
+            res = vision_understanding.run_vision((frames, 5.0, 30.0), conf,
+                                                  ocr_blocks=ocr_blocks)
+
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(sent), 3, f"期望 3 个独特连续场景簇，实际 {sent}")
+        self.assertEqual(sent[0], "f_00002.jpg", "A 簇应挑 OCR 文字最丰富的第 2 帧")
+        self.assertEqual(sent[2], "f_00006.jpg", "A->B->A 切回画面必须保留")
+        self.assertEqual(res["blocks"][0]["start"], 0.0, "块起始时间必须取簇首帧 0s 而非 5s")
+        self.assertEqual(res["blocks"][0]["end"], 15.0, "块结束时间必须衔接下一簇首帧 15s")
+
+    def test_scene_clustering_handles_unreadable_frame_without_dropping(self):
+        p1 = self._save_scene("f_00001.jpg", "A")
+        bad = os.path.join(self.temp.name, "f_00002.jpg")
+        with open(bad, "wb") as fh:
+            fh.write(b"corrupt-bytes")
+        p3 = self._save_scene("f_00003.jpg", "A")
+        frames = [(1, 0.0, p1), (2, 5.0, bad), (3, 10.0, p3)]
+        sent = []
+
+        def fake_post(conf, batch, **kwargs):
+            obs = []
+            for _, _, p in batch:
+                n = os.path.basename(p)
+                sent.append(n)
+                obs.append({"frame": n, "text": f"ok-{n}", "verbatim": ""})
+            return vision_understanding._VisionReply(json.dumps({"observations": obs}), {})
+
+        conf = {"api_base": "https://vision.example.com/v1", "api_key": "key",
+                "model": "qwen3.8-omni-flash", "batch_size": 4, "max_retries": 0,
+                "scene_cluster": True}
+        with mock.patch.object(vision_understanding, "_post", side_effect=fake_post):
+            res = vision_understanding.run_vision((frames, 5.0, 15.0), conf)
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("f_00002.jpg", sent, "损坏帧不得导致崩溃也不得被静默丢弃")
+
+    def test_ocr_context_injected_into_vision_payload(self):
+        p1 = self._save_scene("f_00001.jpg", "A")
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps({
+            "choices": [{"message": {"content": json.dumps({"observations": []})}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }).encode("utf-8")
+        conf = {"api_base": "https://vision.example.com/v1", "api_key": "key",
+                "timeout_sec": 5}
+        long_ocr = "架构图步骤" * 120
+        with mock.patch.object(vision_understanding.http_redirect, "open_same_origin",
+                               return_value=response) as opener:
+            vision_understanding._post(conf, [(1, 0.0, p1)],
+                                       ocr_context={"f_00001.jpg": long_ocr})
+        req = opener.call_args.args[0]
+        payload = json.loads(req.data.decode("utf-8"))
+        texts = [item["text"] for item in payload["messages"][0]["content"]
+                 if item.get("type") == "text"]
+        ocr_hints = [t for t in texts if t.startswith("OCR参考文字：")]
+        self.assertEqual(len(ocr_hints), 1)
+        self.assertLessEqual(len(ocr_hints[0]), 410)
+
+    def test_concurrent_batches_abort_on_401_and_interrupt_429_backoff(self):
+        frames = [(i + 1, float(i * 5), self._save_scene(f"f_{i+1:05d}.jpg", "A" if i % 2 == 0 else "B"))
+                  for i in range(4)]
+
+        def fake_post(conf, batch, **kwargs):
+            first_name = os.path.basename(batch[0][2])
+            if first_name == "f_00001.jpg":
+                raise urllib.error.HTTPError(
+                    "https://vision.example.com/v1/chat/completions",
+                    429, "Too Many Requests", {"Retry-After": "30"},
+                    io.BytesIO(b"rate limited"))
+            raise vision_understanding.VisionHTTPError(401, "鉴权失败 HTTP 401")
+
+        conf = {"api_base": "https://vision.example.com/v1", "api_key": "key",
+                "model": "qwen3.8-omni-flash", "batch_size": 1, "max_retries": 2,
+                "concurrency": 4, "scene_cluster": False}
+        started = time.monotonic()
+        with mock.patch.object(vision_understanding, "_post", side_effect=fake_post):
+            res = vision_understanding.run_vision((frames, 5.0, 20.0), conf)
+        elapsed = time.monotonic() - started
+        self.assertEqual(res["status"], "skipped")
+        self.assertLess(elapsed, 1.5, f"401 鉴权失败必须立即打断 429 的 30s 退避睡眠，实际耗时 {elapsed:.2f}s")
+
+    def test_stream_429_triggers_backoff_before_retry(self):
+        import llm_stream
+        p1 = self._save_scene("f_00001.jpg", "A")
+        frames = [(1, 0.0, p1)]
+        sleeps = []
+        calls = {"n": 0}
+
+        def fake_post(conf, batch, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise llm_stream.StreamHTTPError("rate limited", status=429)
+            return vision_understanding._VisionReply(
+                json.dumps({"observations": [{"frame": "f_00001.jpg", "text": "ok", "verbatim": ""}]}), {})
+
+        conf = {"api_base": "https://vision.example.com/v1", "api_key": "key",
+                "model": "qwen3.8-omni-flash", "stream": True, "batch_size": 1,
+                "max_retries": 1, "scene_cluster": False}
+        with mock.patch.object(vision_understanding, "_post", side_effect=fake_post), \
+                mock.patch.object(vision_understanding, "_sleep_cancelable",
+                                  side_effect=lambda s, _fn: sleeps.append(s) or True):
+            res = vision_understanding.run_vision((frames, 5.0, 5.0), conf)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(sleeps), 1)
+        self.assertGreater(sleeps[0], 0.0)
+
+    def test_fatal_401_on_later_batch_preserves_completed_batch_blocks(self):
+        frames = [
+            (1, 0.0, self._save_scene("f_00001.jpg", "A")),
+            (2, 5.0, self._save_scene("f_00002.jpg", "B")),
+        ]
+
+        def fake_post(conf, batch, **kwargs):
+            name = os.path.basename(batch[0][2])
+            if name == "f_00001.jpg":
+                return vision_understanding._VisionReply(
+                    json.dumps({"observations": [{"frame": name, "text": "首批结果", "verbatim": ""}]}), {})
+            raise vision_understanding.VisionHTTPError(401, "mid-run revoked")
+
+        conf = {"api_base": "https://vision.example.com/v1", "api_key": "key",
+                "model": "qwen3.8-omni-flash", "batch_size": 1, "max_retries": 0,
+                "concurrency": 1, "scene_cluster": False}
+        with mock.patch.object(vision_understanding, "_post", side_effect=fake_post):
+            res = vision_understanding.run_vision((frames, 5.0, 10.0), conf)
+        self.assertEqual(res["status"], "skipped")
+        self.assertEqual(len(res["blocks"]), 1)
+        self.assertEqual(res["blocks"][0]["text"], "首批结果")
 
 
 if __name__ == "__main__":

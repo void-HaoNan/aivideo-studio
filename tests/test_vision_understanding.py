@@ -62,8 +62,14 @@ class VisionUnderstandingTest(unittest.TestCase):
         payload = json.dumps({"observations": [
             {"frame": "f_00003.jpg", "text": "结尾结论", "verbatim": "结论"}
         ]}, ensure_ascii=False)
-        with mock.patch.object(vision_understanding, "_post",
-                               side_effect=[TimeoutError("timeout"), TimeoutError("timeout"), payload]):
+
+        def fake_post(conf, batch, **kwargs):
+            names = {os.path.basename(p) for _, _, p in batch}
+            if "f_00003.jpg" in names:
+                return payload
+            raise TimeoutError("timeout")
+
+        with mock.patch.object(vision_understanding, "_post", side_effect=fake_post):
             result = vision_understanding.run_vision(self.sampled, self.conf)
         self.assertEqual(result["status"], "partial")
         self.assertEqual([b["start"] for b in result["blocks"]], [80.0])

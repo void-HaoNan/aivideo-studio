@@ -21,6 +21,14 @@ for path in (ROOT, os.path.join(ROOT, "app")):
 
 import ocr_frames
 
+# Pre-import single-init C extensions lazily loaded by probe_ocr_device() so
+# mock.patch.dict(sys.modules, ...) never evicts them on exit.
+for _premod in ("numpy", "onnxruntime"):
+    try:
+        __import__(_premod)
+    except Exception:
+        pass
+
 
 class FakeProc:
     """最小化的 Popen 替身：支持 _run_process 所需的全部调用。"""
@@ -247,7 +255,7 @@ class ParallelWorkerTest(unittest.TestCase):
             return engine
 
         frames = [_frame(i, (i - 1) * 5.0) for i in range(1, 5)]
-        conf = {"max_frames": 400, "min_confidence": 0.55, "min_text_len": 2,
+        conf = {"device": "cpu", "max_frames": 400, "min_confidence": 0.55, "min_text_len": 2,
                 "similarity": 0.85, "num_threads": 2}
         if workers is not None:
             conf["max_workers"] = workers
@@ -318,7 +326,7 @@ class ParallelWorkerTest(unittest.TestCase):
             return engine
 
         frames = [_frame(i, (i - 1) * 5.0) for i in range(1, 5)]
-        conf = {"max_workers": 2, "num_threads": 2, "min_confidence": 0.55,
+        conf = {"device": "cpu", "max_workers": 2, "num_threads": 2, "min_confidence": 0.55,
                 "min_text_len": 2, "similarity": 0.85}
         with mock.patch.object(ocr_frames, "sample_frames", return_value=(frames, 5.0, 60.0)), \
                 mock.patch.dict(sys.modules, {"rapidocr_onnxruntime": _fake_ocr_module(factory)}):
@@ -986,6 +994,81 @@ class CancelFramesDoneTest(_FrameContentMixin, unittest.TestCase):
 
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(result["frames_done"], 0)
+
+
+class OcrGpuAndFallbackTest(_FrameContentMixin, unittest.TestCase):
+    def test_probe_ocr_device_respects_asr_device_cpu_when_ocr_auto(self):
+        fake_ort = types.SimpleNamespace(
+            get_available_providers=lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"])
+        fake_db = types.SimpleNamespace(get_setting=lambda key, default=None: "cpu")
+        with mock.patch.dict(sys.modules, {"onnxruntime": fake_ort, "db": fake_db}), \
+                mock.patch.object(ocr_frames, "_cuda_runtime_ready", return_value=(True, "")):
+            auto_res = ocr_frames.probe_ocr_device({"device": "auto"})
+            cuda_res = ocr_frames.probe_ocr_device({"device": "cuda"})
+            cpu_res = ocr_frames.probe_ocr_device({"device": "cpu"})
+
+        self.assertEqual(auto_res["device"], "cpu")
+        self.assertEqual(cuda_res["device"], "cuda")
+        self.assertEqual(cpu_res["device"], "cpu")
+
+    def test_gpu_ocr_uses_1280_max_single_cached_engine_and_disables_cls(self):
+        frames = [self._frame_file(1, b"gpu-a"), self._frame_file(2, b"gpu-b")]
+        created = []
+
+        def factory(**kwargs):
+            created.append(dict(kwargs))
+            return lambda path: ([["", "GPU文字", 0.95]], None)
+
+        fake_mod = _fake_ocr_module(factory)
+        with mock.patch.object(ocr_frames, "probe_ocr_device",
+                               return_value={"device": "cuda", "available": True, "reason": ""}), \
+                mock.patch.object(ocr_frames, "_GPU_ENGINE_CACHE", {}), \
+                mock.patch.dict(sys.modules, {"rapidocr_onnxruntime": fake_mod}):
+            r1 = ocr_frames.run_ocr("v.mp4", self.frames_dir, {"device": "auto", "max_workers": 4},
+                                    sampled=(frames, 5.0, 10.0))
+            r2 = ocr_frames.run_ocr("v.mp4", self.frames_dir, {"device": "auto", "max_workers": 4},
+                                    sampled=(frames, 5.0, 10.0))
+
+        self.assertEqual(r1["status"], "ok")
+        self.assertEqual(r1["device"], "cuda")
+        self.assertEqual(r2["device"], "cuda")
+        self.assertEqual(len(created), 1, "GPU 引擎必须常驻复用，第二次调用不重建")
+        self.assertTrue(created[0]["det_use_cuda"])
+        self.assertTrue(created[0]["rec_use_cuda"])
+        self.assertFalse(created[0]["use_cls"])
+        self.assertEqual(created[0]["det_limit_type"], "max")
+        self.assertEqual(created[0]["det_limit_side_len"], 1280)
+
+    def test_cpu_ocr_uses_960_max_and_gpu_init_failure_falls_back_to_cpu(self):
+        frames = [self._frame_file(1, b"fb-a")]
+        seen = []
+
+        def factory(**kwargs):
+            seen.append(dict(kwargs))
+            if kwargs.get("det_use_cuda"):
+                raise RuntimeError("CUDA provider init failed")
+            return lambda path: ([["", "回退文字", 0.9]], None)
+
+        with mock.patch.object(ocr_frames, "probe_ocr_device",
+                               return_value={"device": "cuda", "available": True, "reason": ""}), \
+                mock.patch.object(ocr_frames, "_GPU_ENGINE_CACHE", {}), \
+                mock.patch.dict(sys.modules, {"rapidocr_onnxruntime": _fake_ocr_module(factory)}):
+            result = ocr_frames.run_ocr("v.mp4", self.frames_dir,
+                                        {"device": "auto", "max_workers": 1},
+                                        sampled=(frames, 5.0, 5.0))
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["device"], "cpu")
+        self.assertIn("CUDA provider init failed", result.get("device_fallback_reason") or "")
+        cpu_kwargs = [kw for kw in seen if not kw.get("det_use_cuda")][0]
+        self.assertEqual(cpu_kwargs["det_limit_type"], "max")
+        self.assertEqual(cpu_kwargs["det_limit_side_len"], 960)
+
+    def test_env_check_gpu_includes_ocr_gpu_available_bool(self):
+        import env_check
+        info = env_check.check_environment({})
+        self.assertIn("ocr_gpu_available", info["gpu"])
+        self.assertIsInstance(info["gpu"]["ocr_gpu_available"], bool)
 
 
 if __name__ == "__main__":

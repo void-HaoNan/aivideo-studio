@@ -149,9 +149,9 @@ class VisionFrameBudgetTest(VisionBudgetTestBase):
         payload = json.dumps({"observations": []})
         with mock.patch.object(vision_understanding, "_post", return_value=payload) as post:
             result = vision_understanding.run_vision((frames, 5.0, 2000.0), self.conf())
-        self.assertLessEqual(post.call_count, 6)
+        self.assertLessEqual(post.call_count, vision_understanding.DEFAULT_MAX_BATCHES)
         names = self.sent_frames(post)
-        self.assertLessEqual(len(names), 24)
+        self.assertLessEqual(len(names), vision_understanding.DEFAULT_MAX_FRAMES)
         self.assertEqual(names[0], os.path.basename(frames[0][2]))
         self.assertEqual(names[-1], os.path.basename(frames[-1][2]))
         self.assertEqual(result["frames"], len(names))

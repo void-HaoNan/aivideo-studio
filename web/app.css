@@ -787,6 +787,7 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 @keyframes breathe{0%,100%{box-shadow:0 0 0 3px var(--ring)}50%{box-shadow:0 0 0 5px transparent}}
 .ts{font-variant-numeric:tabular-nums;color:var(--text-2);font-size:var(--fs-small);min-width:46px;padding-top:2px;font-weight:500;flex-shrink:0}
 .txt{min-width:0;max-width:100%;font-size:var(--fs-body);overflow-wrap:anywhere;word-break:break-word;line-height:1.6} /* 固定 14px，全窗口一致 */
+.visual-row .txt{white-space:pre-line}
 .spk{font-size:var(--fs-aux);color:var(--accent-fg);background:var(--accent);border-radius:5px;padding:0 6px;margin-right:var(--s2);display:inline-block;line-height:1.7;max-width:100%;overflow-wrap:anywhere;white-space:normal}
 
 /* ============ 6. AI 总结面板 ============ */

@@ -18,9 +18,14 @@ import base64
 import ctypes
 import glob
 import json
+import math
 import os
 import re
+import subprocess
 import sys
+import tempfile
+import wave
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -119,12 +124,24 @@ def _setup_cuda_dlls():
     nvidia_dir = os.path.join(_runtime_lib_base(), "nvidia")
     if not os.path.isdir(nvidia_dir):
         return
+    current_path = os.environ.get("PATH", "")
+    existing = {os.path.normcase(os.path.abspath(p))
+                for p in current_path.split(os.pathsep) if p}
+    prepend = []
     for bin_dir in glob.glob(os.path.join(nvidia_dir, "*", "bin")):
         try:
             os.add_dll_directory(bin_dir)
         except (AttributeError, OSError):
             pass
-        os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+        key = os.path.normcase(os.path.abspath(bin_dir))
+        if key not in existing:
+            existing.add(key)
+            prepend.append(bin_dir)
+    if prepend:
+        os.environ["PATH"] = (
+            os.pathsep.join(prepend) + os.pathsep + current_path
+            if current_path else os.pathsep.join(prepend)
+        )
 
 
 def _notify_status(on_status, message):
@@ -626,6 +643,7 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
 
 
 _MODEL_CACHE = {}          # (model_source, device, compute, dir) -> WhisperModel
+_BATCHED_CACHE = {}        # (id(model), id(BatchedPipelineCls)) -> BatchedInferencePipeline
 _MODEL_LOCK = threading.Lock()
 
 
@@ -673,7 +691,7 @@ def _resolve_local_model_source(model_name, models_dir):
 
 
 def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=None,
-                     on_status=None):
+                     on_status=None, on_device_fallback=None):
     """on_segment(seg, idx) 在每段产出时立即回调，用于实时推送。
 
     should_stop: 可选取消谓词，每消费一段前调用；返回真值时关闭段生成器并抛 ASRCancelled。
@@ -682,7 +700,9 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     _prepare_hf_env(conf, models_dir)
 
     try:
-        from faster_whisper import WhisperModel
+        import faster_whisper as _fw_mod
+        WhisperModel = _fw_mod.WhisperModel
+        BatchedInferencePipeline = getattr(_fw_mod, "BatchedInferencePipeline", None)
     except ImportError as e:
         raise ASRConfigError(f"未安装 faster-whisper: {e}")
 
@@ -801,6 +821,8 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             fallback_reason = f"CUDA 初始化失败：{e}"
             _notify_status(on_status,
                            "CUDA 初始化失败，已自动回退到 CPU（int8）继续转写")
+            if on_device_fallback is not None:
+                on_device_fallback()
             device, compute = "cpu", "int8"
             try:
                 model = _load_model(device, compute)
@@ -924,9 +946,57 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
         flush_pending()
         return segments
 
+    def _load_batched(mdl):
+        if BatchedInferencePipeline is None:
+            return None
+        bkey = (id(mdl), id(BatchedInferencePipeline))
+        with _MODEL_LOCK:
+            pipe = _BATCHED_CACHE.get(bkey)
+            if pipe is None:
+                pipe = BatchedInferencePipeline(model=mdl)
+                _BATCHED_CACHE[bkey] = pipe
+        return pipe
+
+    def _parse_batch_size():
+        raw = conf.get("batch_size", 8)
+        if isinstance(raw, bool):
+            return 8
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return 8
+        return max(1, min(32, val))
+
+    want_batched = (device == "cuda"
+                    and bool(conf.get("batched", True))
+                    and BatchedInferencePipeline is not None)
+    batch_size = _parse_batch_size() if want_batched else None
+    used_batched = False
+
+    def _run_transcribe_once(mdl, use_batched):
+        if use_batched:
+            pipe = _load_batched(mdl)
+            b_kwargs = {k: v for k, v in kwargs.items()
+                        if k not in ("vad_filter", "condition_on_previous_text")}
+            b_kwargs["batch_size"] = batch_size
+            seg_iter, inf = pipe.transcribe(model_input, **b_kwargs)
+            return _consume(seg_iter), inf
+        seg_iter, inf = mdl.transcribe(model_input, **kwargs)
+        return _consume(seg_iter), inf
+
     try:
-        seg_iter, info = model.transcribe(model_input, **kwargs)
-        segments = _consume(seg_iter)
+        if want_batched:
+            try:
+                segments, info = _run_transcribe_once(model, use_batched=True)
+                used_batched = True
+            except (ASRCancelled, _SegmentCallbackError):
+                raise
+            except Exception:
+                # 批处理异常先回退同 GPU 标准解码，失败再走 GPU→CPU 回退链
+                used_batched = False
+                segments, info = _run_transcribe_once(model, use_batched=False)
+        else:
+            segments, info = _run_transcribe_once(model, use_batched=False)
     except ASRCancelled:
         raise                       # 取消：原样上抛，不包装成请求错误
     except _SegmentCallbackError:
@@ -944,11 +1014,13 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
             fallback_reason = fallback_reason or f"转写失败（{device}/{compute}）：{e}"
             _notify_status(on_status,
                            f"转写失败（{device}/{compute}），已自动回退 CPU（int8）重试")
+            if on_device_fallback is not None:
+                on_device_fallback()
             device, compute = "cpu", "int8"
+            used_batched = False
             model = _load_model(device, compute)
             try:
-                seg_iter, info = model.transcribe(model_input, **kwargs)
-                segments = _consume(seg_iter)
+                segments, info = _run_transcribe_once(model, use_batched=False)
             except ASRCancelled:
                 raise
             except _SegmentCallbackError:
@@ -960,6 +1032,8 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
 
     meta = {"device": device, "compute_type": compute,
             "requested_device": requested_device,
+            "batched": used_batched,
+            "batch_size": batch_size if used_batched else None,
             "hotwords": None,
             "initial_prompt": terms_prompt or None,
             "vad": kwargs["vad_filter"],
@@ -996,9 +1070,195 @@ DOUBAO_LANGUAGES = (
     "yue-CN",
 )
 PENDING_CODES = {"20000001", "20000002"}
-# 无公网 URL 时整段音频 base64 直传：给一个硬上限，超限直接按配置错误
-# 走本地回退，避免长视频把内存和请求体撑爆。
+# 无公网 URL 时单次请求 base64 直传硬上限（20 MB）；跨切片总上限 120 MB / 2 小时。
 MAX_INLINE_AUDIO_BYTES = 20 * 1024 * 1024
+MAX_TOTAL_INLINE_AUDIO_BYTES = 120 * 1024 * 1024
+MAX_INLINE_DURATION_SEC = 7200.0
+DOUBAO_CHUNK_MIN_DURATION = 180.0
+DOUBAO_TARGET_CHUNK_SEC = 150.0
+DOUBAO_MAX_CHUNKS = 6
+DOUBAO_DEFAULT_CONCURRENCY = 3
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_DOUBAO_THROTTLE_CODES = {"45000010", "45000011", "45000012", "45000013"}
+
+
+def _probe_wav_info(audio_path):
+    """解析标准 16k/单声道/16-bit PCM WAV，返回 (nframes, rate, duration_sec) 或 None。"""
+    try:
+        with wave.open(audio_path, "rb") as wf:
+            if (wf.getnchannels() != 1 or wf.getframerate() != 16000
+                    or wf.getsampwidth() != 2 or wf.getcomptype() != "NONE"):
+                return None
+            nframes = wf.getnframes()
+            rate = wf.getframerate()
+            if nframes <= 0 or rate <= 0:
+                return None
+            return nframes, rate, nframes / float(rate)
+    except Exception:
+        return None
+
+
+def _find_wav_silence_splits(wav_path, target_chunk_sec=DOUBAO_TARGET_CHUNK_SEC,
+                             max_chunks=DOUBAO_MAX_CHUNKS, search_window=15.0):
+    """流式读取 16k PCM WAV 计算 100ms RMS 能量，在静音窗口中点切分时间段。
+
+    2 小时音频仅流式按 10 秒块读取，内存峰值 < 5 MB，零外部进程依赖。
+    返回 ``[(start_sec, end_sec), ...]``。
+    """
+    info = _probe_wav_info(wav_path)
+    if info is None:
+        return []
+    nframes, rate, duration = info
+    target = max(30.0, float(target_chunk_sec))
+    max_c = max(1, int(max_chunks))
+    chunk_count = max(1, min(max_c, int(math.ceil(duration / target))))
+    if chunk_count <= 1:
+        return [(0.0, round(duration, 3))]
+
+    step_sec = duration / chunk_count
+    targets = [step_sec * i for i in range(1, chunk_count)]
+    # 按 100ms 帧流式计算 RMS（仅保留轻量标量列表：2 小时仅 72000 个 float ≈ 0.5 MB）
+    frame_samples = rate // 10           # 100ms = 1600 samples
+    read_frames = rate * 10              # 每次读 10 秒
+    rms_values = []
+    with wave.open(wav_path, "rb") as wf:
+        leftover = b""
+        while True:
+            raw = wf.readframes(read_frames)
+            if not raw:
+                break
+            buf = leftover + raw
+            usable = (len(buf) // (frame_samples * 2)) * (frame_samples * 2)
+            leftover = buf[usable:]
+            if usable <= 0:
+                continue
+            if _np is not None:
+                arr = _np.frombuffer(buf[:usable], dtype="<i2").astype(_np.float32) / 32768.0
+                blocks = arr.reshape(-1, frame_samples)
+                rms = _np.sqrt(_np.mean(blocks * blocks, axis=1))
+                rms_values.extend(rms.tolist())
+            else:
+                import struct
+                n_blk = usable // (frame_samples * 2)
+                for b_i in range(n_blk):
+                    chunk_b = buf[b_i * frame_samples * 2:(b_i + 1) * frame_samples * 2]
+                    vals = struct.unpack(f"<{frame_samples}h", chunk_b)
+                    rms_values.append(
+                        (sum((v / 32768.0) ** 2 for v in vals) / frame_samples) ** 0.5)
+
+    if not rms_values:
+        return [(0.0, round(duration, 3))]
+
+    # 自适应静音阈值：取能量分布第 20 百分位与 0.015 中的较小者（最小 0.003）
+    sorted_rms = sorted(rms_values)
+    p20 = sorted_rms[min(len(sorted_rms) - 1, int(len(sorted_rms) * 0.2))]
+    silence_thr = max(0.003, min(0.015, p20 * 1.5 + 0.002))
+
+    cut_points = []
+    prev_cut = 0.0
+    total_bins = len(rms_values)
+    for t_target in targets:
+        lo = max(int((prev_cut + 5.0) * 10), int((t_target - search_window) * 10))
+        hi = min(total_bins - 1, int((t_target + search_window) * 10))
+        if hi <= lo:
+            cut_t = min(duration, max(prev_cut + 1.0, t_target))
+        else:
+            # 找窗口内最长连续静音段的中点；若无静音段，取最低 RMS 帧
+            best_len, best_mid = 0, None
+            run_start = None
+            for idx in range(lo, hi + 1):
+                if rms_values[idx] <= silence_thr:
+                    if run_start is None:
+                        run_start = idx
+                else:
+                    if run_start is not None:
+                        run_len = idx - run_start
+                        if run_len > best_len:
+                            best_len = run_len
+                            best_mid = (run_start + idx - 1) / 2.0
+                        run_start = None
+            if run_start is not None:
+                run_len = (hi + 1) - run_start
+                if run_len > best_len:
+                    best_len = run_len
+                    best_mid = (run_start + hi) / 2.0
+            if best_mid is not None and best_len >= 2:
+                cut_t = (best_mid + 0.5) / 10.0
+            else:
+                min_idx = min(range(lo, hi + 1), key=lambda i: rms_values[i])
+                cut_t = (min_idx + 0.5) / 10.0
+        cut_t = round(min(duration, max(prev_cut + 1.0, cut_t)), 3)
+        cut_points.append(cut_t)
+        prev_cut = cut_t
+
+    spans = []
+    cursor = 0.0
+    for cp in cut_points:
+        if cp > cursor:
+            spans.append((cursor, cp))
+            cursor = cp
+    if duration > cursor:
+        spans.append((cursor, round(duration, 3)))
+    return spans
+
+
+def _compress_wav_to_mp3(wav_path, start_sec=None, duration_sec=None, out_path=None):
+    """用本地 ffmpeg 把 WAV（或其时间段）转为 16k 单声道 64kbps MP3；失败返回 None。"""
+    if not out_path:
+        return None
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    if start_sec is not None and start_sec > 0:
+        cmd.extend(["-ss", f"{float(start_sec):.3f}"])
+    if duration_sec is not None and duration_sec > 0:
+        cmd.extend(["-t", f"{float(duration_sec):.3f}"])
+    cmd.extend(["-i", wav_path, "-ar", "16000", "-ac", "1", "-b:a", "64k", out_path])
+    kwargs = {"capture_output": True, "timeout": 120}
+    if os.name == "nt" and _CREATE_NO_WINDOW:
+        kwargs["creationflags"] = _CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(cmd, **kwargs)
+    except Exception:
+        return None
+    if proc.returncode != 0 or not os.path.isfile(out_path):
+        return None
+    try:
+        if os.path.getsize(out_path) <= 0:
+            return None
+    except OSError:
+        return None
+    return out_path
+
+
+def _slice_wav_file(wav_path, start_sec, end_sec, out_path):
+    """无 ffmpeg 时的兜底：直接用标准库 wave 切出 WAV 子片段。"""
+    with wave.open(wav_path, "rb") as src:
+        rate = src.getframerate()
+        params = src.getparams()
+        start_f = max(0, int(round(start_sec * rate)))
+        end_f = min(src.getnframes(), int(round(end_sec * rate)))
+        src.setpos(start_f)
+        remaining = max(0, end_f - start_f)
+        with wave.open(out_path, "wb") as dst:
+            dst.setnchannels(params.nchannels)
+            dst.setsampwidth(params.sampwidth)
+            dst.setframerate(rate)
+            block = rate * 10
+            while remaining > 0:
+                chunk = src.readframes(min(block, remaining))
+                if not chunk:
+                    break
+                dst.writeframes(chunk)
+                remaining -= len(chunk) // (params.nchannels * params.sampwidth)
+    return out_path
+
+
+def _doubao_poll_delays(max_interval):
+    """自适应轮询退避序列：前期 1.0/1.5/2.0/3.0s 快速探测，逐步收敛到 max_interval。"""
+    cap = max(2.0, float(max_interval))
+    for base in (1.0, 1.5, 2.0, 3.0):
+        yield min(base, cap)
+    while True:
+        yield cap
 
 
 def _post(url, payload, headers, timeout=60):
@@ -1067,54 +1327,10 @@ def _sleep_interruptibly(seconds, should_stop):
         time.sleep(min(step, remaining))
 
 
-def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None):
-    api_key = (conf.get("api_key") or "").strip()
-    if not api_key:
-        raise ASRConfigError(
-            "云端字幕转写缺少 API Key。三种处理方式：\n"
-            "  1) 在设置页填写云端字幕转写 API Key（DPAPI 加密存储）；\n"
-            "  2) 用环境变量 DOUBAO_API_KEY 注入后重试；\n"
-            "  3) 将字幕转写引擎改回 local（本地字幕转写）。"
-        )
-
-    url = (audio_public_url or conf.get("audio_public_url") or "").strip()
-    # 音频来源：URL 优先；无 URL 时读本地文件走 base64 直传（audio.data）
-    # 注意：官方文档把 url 写成必填，但接口实测接受 audio.data，无需公网 URL。
-    audio_field = None
-    if url:
-        audio_field = {"url": url}
-    else:
-        if not os.path.isfile(audio_path):
-            raise ASRConfigError(
-                "云端字幕转写既无公网 URL，本地音频文件也不存在。\n"
-                "  处理方式：\n"
-                "  1) 确认音频路径正确；\n"
-                "  2) 或在 asr.doubao.audio_public_url 填入公网 URL；\n"
-                f"  当前路径：{audio_path}"
-            )
-        try:
-            audio_size = os.path.getsize(audio_path)
-        except OSError as e:
-            raise ASRConfigError(f"读取音频失败：{e}")
-        if audio_size > MAX_INLINE_AUDIO_BYTES:
-            # 这是可修正的配置问题，不是网络故障：悄悄回退本地会让用户
-            # 误以为云端转写成功，因此必须把可操作错误原样交给调度层。
-            raise ASRConfigUnrecoverable(
-                f"音频文件过大（{audio_size / 1024 / 1024:.1f}MB），"
-                "无公网 URL 时云端字幕转写不再整段 base64 直传；"
-                "请配置 asr.doubao.audio_public_url，或改用本地字幕转写")
-        try:
-            with open(audio_path, "rb") as f:
-                audio_b64 = base64.b64encode(f.read()).decode("ascii")
-        except Exception as e:
-            raise ASRConfigError(f"读取音频失败：{e}")
-        audio_field = {"data": audio_b64}
-
-    headers = _doubao_headers(conf)
-    audio_payload = dict(audio_field, format="wav", rate=16000, bits=16, channel=1)
-    # 官方字段位于 audio.language；空值表示不指定语言，走官方默认（中英文及
-    # 上海话、闽南语、四川话、陕西话、粤语）；auto 改用 audio.enable_auto_lang。
-    language = str(conf.get("language") or "").strip()
+def _build_doubao_payload(audio_field, audio_format, conf, language):
+    audio_payload = dict(audio_field, format=audio_format, rate=16000, channel=1)
+    if audio_format == "wav":
+        audio_payload["bits"] = 16
     if language == DOUBAO_LANGUAGE_AUTO:
         audio_payload["enable_auto_lang"] = True
     elif language:
@@ -1132,29 +1348,51 @@ def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None
             "enable_ddc": bool(conf.get("enable_ddc", False)),
         },
     }
-    # 术语表与云端字幕转写的配合：豆包 bigmodel 不支持请求内直接传热词，
-    # 需在火山引擎控制台建词表后传 ID。boosting=提升识别概率，correct=结果替换（可纠 Cloud Code）。
     if conf.get("boosting_table_id"):
         payload["request"]["boosting_table_id"] = conf["boosting_table_id"]
     if conf.get("boosting_table_name"):
         payload["request"]["boosting_table_name"] = conf["boosting_table_name"]
     if conf.get("correct_table_id"):
         payload["request"]["correct_table_id"] = conf["correct_table_id"]
+    return payload
 
+
+def _submit_and_poll_doubao(payload, conf, should_stop=None, throttle_cb=None):
+    """提交单次豆包录音识别并自适应轮询直到完成；遇流控 429 自动退避重试。"""
+    headers = _doubao_headers(conf)
     if should_stop is not None and should_stop():
         raise ASRCancelled("云端字幕转写已取消")
-    t0 = time.time()
-    resp_headers, body = _post(SUBMIT_URL, payload, headers)
-    code = resp_headers.get("X-Api-Status-Code") or resp_headers.get("x-api-status-code") or ""
-    if code and code != OK_CODE and code not in PENDING_CODES:
-        raise ASRRequestError(f"云端字幕转写提交失败 [{code}] {resp_headers.get('X-Api-Message', '')} {body[:300]}")
 
-    # 轮询
-    interval = max(2, int(conf.get("poll_interval", 5)))
+    submit_retries = 3
+    for attempt in range(submit_retries):
+        try:
+            resp_headers, body = _post(SUBMIT_URL, payload, headers)
+        except ASRHTTPError as exc:
+            if exc.status == 429 and attempt + 1 < submit_retries:
+                if throttle_cb:
+                    throttle_cb()
+                _sleep_interruptibly(min(8.0, 2.0 ** (attempt + 1)), should_stop)
+                headers = _doubao_headers(conf)
+                continue
+            raise
+        code = resp_headers.get("X-Api-Status-Code") or resp_headers.get("x-api-status-code") or ""
+        if code in _DOUBAO_THROTTLE_CODES and attempt + 1 < submit_retries:
+            if throttle_cb:
+                throttle_cb()
+            _sleep_interruptibly(min(8.0, 2.0 ** (attempt + 1)), should_stop)
+            headers = _doubao_headers(conf)
+            continue
+        if code and code != OK_CODE and code not in PENDING_CODES:
+            raise ASRRequestError(
+                f"云端字幕转写提交失败 [{code}] {resp_headers.get('X-Api-Message', '')} {body[:300]}")
+        break
+
+    max_interval = max(2, int(conf.get("poll_interval", 5)))
+    delays = _doubao_poll_delays(max_interval)
     deadline = time.time() + int(conf.get("timeout_sec", 1800))
     result = None
     while time.time() < deadline:
-        _sleep_interruptibly(interval, should_stop)
+        _sleep_interruptibly(next(delays), should_stop)
         if should_stop is not None and should_stop():
             raise ASRCancelled("云端字幕转写已取消")
         try:
@@ -1163,10 +1401,11 @@ def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None
             if not e.transient:
                 # 401/403 等永久 4xx：配置/权限问题，重试只会拖到超时，立即失败回退本地
                 raise
+            if e.status == 429 and throttle_cb:
+                throttle_cb()
             print(f"  [doubao] 查询重试：{e}", file=sys.stderr)
             continue
         except ASRRequestError as e:
-            # 无状态码的请求错误视为网络瞬时故障（读超时、连接重置等）
             print(f"  [doubao] 查询重试：{e}", file=sys.stderr)
             continue
         q_code = q_headers.get("X-Api-Status-Code") or q_headers.get("x-api-status-code") or ""
@@ -1175,33 +1414,258 @@ def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None
             break
         if q_code in PENDING_CODES or not q_code:
             continue
-        raise ASRRequestError(f"云端字幕转写查询失败 [{q_code}] {q_headers.get('X-Api-Message', '')} {q_body[:300]}")
+        raise ASRRequestError(
+            f"云端字幕转写查询失败 [{q_code}] {q_headers.get('X-Api-Message', '')} {q_body[:300]}")
 
     if result is None:
         raise ASRRequestError(f"云端字幕转写超时（>{conf.get('timeout_sec', 1800)}s）")
+    return result
 
+
+def _parse_doubao_utterances(result, offset_sec=0.0):
     res = result.get("result") or {}
     utterances = res.get("utterances") or []
     segments = []
     for u in utterances:
         add = u.get("additions") or {}
         segments.append({
-            "start": round((u.get("start_time", 0) or 0) / 1000, 3),
-            "end": round((u.get("end_time", 0) or 0) / 1000, 3),
+            "start": round(((u.get("start_time", 0) or 0) / 1000.0) + offset_sec, 3),
+            "end": round(((u.get("end_time", 0) or 0) / 1000.0) + offset_sec, 3),
             "text": (u.get("text") or "").strip(),
             "speaker": add.get("speaker_id") or add.get("speaker"),
         })
+    duration = ((result.get("audio_info") or {}).get("duration") or 0) / 1000.0
+    return segments, duration
 
-    duration = ((result.get("audio_info") or {}).get("duration") or 0) / 1000
+
+def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None):
+    api_key = (conf.get("api_key") or "").strip()
+    if not api_key:
+        raise ASRConfigError(
+            "云端字幕转写缺少 API Key。三种处理方式：\n"
+            "  1) 在设置页填写云端字幕转写 API Key（DPAPI 加密存储）；\n"
+            "  2) 用环境变量 DOUBAO_API_KEY 注入后重试；\n"
+            "  3) 将字幕转写引擎改回 local（本地字幕转写）。"
+        )
+
+    language = str(conf.get("language") or "").strip()
+    url = (audio_public_url or conf.get("audio_public_url") or "").strip()
+    t0 = time.time()
+
+    if url:
+        payload = _build_doubao_payload({"url": url}, "wav", conf, language)
+        result = _submit_and_poll_doubao(payload, conf, should_stop=should_stop)
+        segments, duration = _parse_doubao_utterances(result, 0.0)
+        return {
+            "backend": "doubao",
+            "model": conf.get("resource_id", "volc.seedasr.auc"),
+            "language": language,
+            "duration": round(duration, 3),
+            "elapsed": round(time.time() - t0, 2),
+            "meta": {"ssd_version": str(conf.get("ssd_version")),
+                     "audio_source": url,
+                     "chunked": False,
+                     "chunk_count": 1,
+                     "audio_format": "wav"},
+            "segments": segments,
+        }
+
+    if not os.path.isfile(audio_path):
+        raise ASRConfigError(
+            "云端字幕转写既无公网 URL，本地音频文件也不存在。\n"
+            "  处理方式：\n"
+            "  1) 确认音频路径正确；\n"
+            "  2) 或在 asr.doubao.audio_public_url 填入公网 URL；\n"
+            f"  当前路径：{audio_path}"
+        )
+
+    wav_info = _probe_wav_info(audio_path)
+    if wav_info is None:
+        # 非标准 WAV / 离线单测假文件：沿用原有单段直传与 20MB 校验
+        try:
+            audio_size = os.path.getsize(audio_path)
+        except OSError as e:
+            raise ASRConfigError(f"读取音频失败：{e}")
+        if audio_size > MAX_INLINE_AUDIO_BYTES:
+            raise ASRConfigUnrecoverable(
+                f"音频文件过大（{audio_size / 1024 / 1024:.1f}MB），"
+                "无公网 URL 时云端字幕转写不再整段 base64 直传；"
+                "请配置 asr.doubao.audio_public_url，或改用本地字幕转写")
+        try:
+            with open(audio_path, "rb") as f:
+                audio_b64 = base64.b64encode(f.read()).decode("ascii")
+        except Exception as e:
+            raise ASRConfigError(f"读取音频失败：{e}")
+        payload = _build_doubao_payload({"data": audio_b64}, "wav", conf, language)
+        result = _submit_and_poll_doubao(payload, conf, should_stop=should_stop)
+        segments, duration = _parse_doubao_utterances(result, 0.0)
+        return {
+            "backend": "doubao",
+            "model": conf.get("resource_id", "volc.seedasr.auc"),
+            "language": language,
+            "duration": round(duration, 3),
+            "elapsed": round(time.time() - t0, 2),
+            "meta": {"ssd_version": str(conf.get("ssd_version")),
+                     "audio_source": f"base64:{os.path.basename(audio_path)}",
+                     "chunked": False,
+                     "chunk_count": 1,
+                     "audio_format": "wav"},
+            "segments": segments,
+        }
+
+    _, _, wav_duration = wav_info
+    if wav_duration > MAX_INLINE_DURATION_SEC:
+        raise ASRConfigUnrecoverable(
+            f"音频时长过长（{wav_duration / 60:.1f} 分钟，超过无公网 URL 直传上限 "
+            f"{MAX_INLINE_DURATION_SEC / 60:.0f} 分钟）；"
+            "请配置 asr.doubao.audio_public_url，或改用本地字幕转写")
+
+    chunk_enabled = bool(conf.get("chunk_enabled", True))
+    speaker_on = bool(conf.get("enable_speaker_info", False))
+    try:
+        min_chunk_dur = float(conf.get("chunk_min_duration", DOUBAO_CHUNK_MIN_DURATION))
+    except (TypeError, ValueError):
+        min_chunk_dur = DOUBAO_CHUNK_MIN_DURATION
+    do_chunk = chunk_enabled and (not speaker_on) and wav_duration >= min_chunk_dur
+
+    spans = (
+        _find_wav_silence_splits(
+            audio_path,
+            target_chunk_sec=float(conf.get("target_chunk_sec", DOUBAO_TARGET_CHUNK_SEC)),
+            max_chunks=int(conf.get("max_chunks", DOUBAO_MAX_CHUNKS)),
+        )
+        if do_chunk else [(0.0, wav_duration)]
+    )
+    if not spans:
+        spans = [(0.0, wav_duration)]
+    chunked = len(spans) > 1
+
+    try:
+        raw_conc = conf.get("concurrency", DOUBAO_DEFAULT_CONCURRENCY)
+        concurrency = (DOUBAO_DEFAULT_CONCURRENCY if isinstance(raw_conc, bool)
+                       else max(1, min(5, int(raw_conc))))
+    except (TypeError, ValueError):
+        concurrency = DOUBAO_DEFAULT_CONCURRENCY
+
+    # 准备各段编码音频并先做体积安全校验（任一片 >20MB 或总计 >120MB 均在发起网络前报错）
+    prepared = []   # [(start_sec, end_sec, audio_format, payload_bytes)]
+    total_bytes = 0
+    with tempfile.TemporaryDirectory(prefix="aivideo-doubao-") as tmpdir:
+        try:
+            raw_size = os.path.getsize(audio_path)
+        except OSError as e:
+            raise ASRConfigError(f"读取音频失败：{e}")
+        for idx, (s0, s1) in enumerate(spans):
+            if should_stop is not None and should_stop():
+                raise ASRCancelled("云端字幕转写已取消")
+            use_mp3 = chunked or raw_size > 1024 * 1024
+            enc_path = None
+            enc_fmt = "wav"
+            if use_mp3:
+                mp3_out = os.path.join(tmpdir, f"chunk_{idx:02d}.mp3")
+                enc_path = _compress_wav_to_mp3(
+                    audio_path,
+                    start_sec=s0 if chunked else None,
+                    duration_sec=(s1 - s0) if chunked else None,
+                    out_path=mp3_out,
+                )
+                if enc_path:
+                    enc_fmt = "mp3"
+            if not enc_path:
+                if chunked:
+                    wav_out = os.path.join(tmpdir, f"chunk_{idx:02d}.wav")
+                    enc_path = _slice_wav_file(audio_path, s0, s1, wav_out)
+                else:
+                    enc_path = audio_path
+                enc_fmt = "wav"
+            try:
+                size = os.path.getsize(enc_path)
+            except OSError as e:
+                raise ASRConfigError(f"读取音频失败：{e}")
+            if size > MAX_INLINE_AUDIO_BYTES:
+                raise ASRConfigUnrecoverable(
+                    f"音频文件过大（第 {idx + 1} 段 {size / 1024 / 1024:.1f}MB），"
+                    "无公网 URL 时云端字幕转写单段不得超过 20MB；"
+                    "请配置 asr.doubao.audio_public_url，或改用本地字幕转写")
+            total_bytes += size
+            if total_bytes > MAX_TOTAL_INLINE_AUDIO_BYTES:
+                raise ASRConfigUnrecoverable(
+                    f"音频直传总大小过大（{total_bytes / 1024 / 1024:.1f}MB > 120MB），"
+                    "请配置 asr.doubao.audio_public_url，或改用本地字幕转写")
+            with open(enc_path, "rb") as fh:
+                data_bytes = fh.read()
+            prepared.append((s0, s1, enc_fmt, data_bytes))
+
+    # 并发提交与轮询；遇流控自动压低有效并发
+    abort_evt = threading.Event()
+    effective_stop = lambda: abort_evt.is_set() or (should_stop is not None and bool(should_stop()))
+    throttle_lock = threading.Lock()
+    throttle_gate = threading.BoundedSemaphore(concurrency)
+    throttle_state = {"dropped": 0}
+
+    def on_throttle():
+        with throttle_lock:
+            if throttle_state["dropped"] < concurrency - 1:
+                if throttle_gate.acquire(blocking=False):
+                    throttle_state["dropped"] += 1
+
+    def run_chunk(item):
+        try:
+            s0, _s1, fmt, data_bytes = item
+            b64 = base64.b64encode(data_bytes).decode("ascii")
+            payload = _build_doubao_payload({"data": b64}, fmt, conf, language)
+            with throttle_gate:
+                res = _submit_and_poll_doubao(
+                    payload, conf, should_stop=effective_stop, throttle_cb=on_throttle)
+            return _parse_doubao_utterances(res, offset_sec=s0)
+        except BaseException:
+            abort_evt.set()
+            raise
+
+    all_segments = []
+    total_dur = 0.0
+    if len(prepared) == 1:
+        segs, dur = run_chunk(prepared[0])
+        all_segments = segs
+        total_dur = dur or wav_duration
+    else:
+        chunk_results = [None] * len(prepared)
+        first_error = None
+        with ThreadPoolExecutor(max_workers=min(concurrency, len(prepared))) as pool:
+            fut_to_idx = {pool.submit(run_chunk, item): i
+                          for i, item in enumerate(prepared)}
+            for fut in as_completed(fut_to_idx):
+                i = fut_to_idx[fut]
+                try:
+                    chunk_results[i] = fut.result()
+                except BaseException as exc:
+                    if first_error is None:
+                        first_error = exc
+                    abort_evt.set()
+                    for other in fut_to_idx:
+                        if other is not fut:
+                            other.cancel()
+        if first_error is not None:
+            raise first_error
+        for segs, dur in chunk_results:
+            all_segments.extend(segs)
+            total_dur += dur
+        all_segments.sort(key=lambda s: (s["start"], s["end"]))
+        total_dur = wav_duration or total_dur
+
+    audio_fmt_used = prepared[0][2] if prepared else "wav"
     return {
         "backend": "doubao",
         "model": conf.get("resource_id", "volc.seedasr.auc"),
         "language": language,
-        "duration": round(duration, 3),
+        "duration": round(total_dur, 3),
         "elapsed": round(time.time() - t0, 2),
         "meta": {"ssd_version": str(conf.get("ssd_version")),
-                 "audio_source": url or f"base64:{os.path.basename(audio_path)}"},
-        "segments": segments,
+                 "audio_source": f"base64:{os.path.basename(audio_path)}",
+                 "chunked": chunked,
+                 "chunk_count": len(prepared),
+                 "audio_format": audio_fmt_used},
+        "segments": all_segments,
     }
 
 
@@ -1232,7 +1696,7 @@ def _inject_cloud_key(asr_conf):
 
 def transcribe(audio_path, asr_conf, models_dir, audio_public_url=None, on_segment=None,
                effective_backend=None, should_stop=None, local_context=None,
-               on_status=None):
+               on_status=None, on_device_fallback=None):
     """
     统一字幕转写调度。
     - effective_backend: 由上层根据设置解析出的实际后端（local/doubao）；不传则用 asr_conf.backend。
@@ -1260,7 +1724,8 @@ def transcribe(audio_path, asr_conf, models_dir, audio_public_url=None, on_segme
         with _local_permit():
             return transcribe_local(audio_path, _local_conf(asr_conf), models_dir,
                                     on_segment=on_segment, should_stop=should_stop,
-                                    on_status=on_status)
+                                    on_status=on_status,
+                                    on_device_fallback=on_device_fallback)
 
     def _fallback_to_local(error):
         """云端失败固定回退本地字幕转写；本地失败不在这里处理，避免二次回退。"""

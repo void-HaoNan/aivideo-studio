@@ -143,6 +143,7 @@ class ParallelPipelineTest(unittest.TestCase):
     # ---------------------------------------------------------------- CPU 许可
     def test_cpu_heavy_modules_never_run_at_the_same_time(self):
         self.cfg["diarization"]["auto_name"] = True
+        db.save_settings({"asr_device": "cpu"})
         db.update(self.vid, asr_enabled=1, ocr_enabled=1,
                   vision_enabled=1, diarization_enabled=1)
         tracker = ActivityTracker()
@@ -554,6 +555,7 @@ class ParallelPipelineTest(unittest.TestCase):
             mock.patch.object(pipeline, "extract_audio"),
             mock.patch.object(pipeline, "transcribe"),
             mock.patch.object(pipeline.ocr_frames, "sample_frames", side_effect=frames),
+            mock.patch.object(pipeline.ocr_frames, "create_engine", return_value=mock.Mock()),
             mock.patch.object(pipeline.ocr_frames, "run_ocr", return_value={
                 "status": "ok", "error": None, "blocks": [
                     {"start": 0.0, "end": 0.0, "text": "动图文字",
@@ -1561,6 +1563,167 @@ with tempfile.TemporaryDirectory(prefix="video-asr-no-douyin-") as base:
         self.assertEqual(row["asr_enabled"], 1)
         self.assertEqual(row["status"], "done")
         self.assertIn("未检测到音轨", row["error"])
+
+    def test_gpu_asr_overlaps_cpu_ocr_and_diarization(self):
+        db.update(self.vid, asr_enabled=1, ocr_enabled=1,
+                  vision_enabled=0, diarization_enabled=1)
+        tracker = ActivityTracker()
+        asr_entered = threading.Event()
+        ocr_entered = threading.Event()
+
+        def fake_transcribe(*args, **kwargs):
+            with tracker.activity("asr"):
+                asr_entered.set()
+                ocr_entered.wait(5.0)
+                time.sleep(0.05)
+            return {"backend": "local",
+                    "segments": [{"start": 0.0, "end": 1.0, "text": "GPU字幕"}]}
+
+        def fake_ocr(*args, **kwargs):
+            asr_entered.wait(5.0)
+            with tracker.activity("ocr"):
+                ocr_entered.set()
+                time.sleep(0.05)
+            return {"status": "ok", "error": None, "blocks": []}
+
+        def fake_diar(*args, **kwargs):
+            with tracker.activity("diarize"):
+                time.sleep(0.05)
+            return [{"start": 0.0, "end": 1.0, "speaker": "0"}]
+
+        patches = self._common() + [
+            mock.patch.object(pipeline, "_resolve_local_asr_device", return_value="cuda"),
+            mock.patch.object(pipeline.ocr_frames, "probe_ocr_device",
+                              return_value={"device": "cpu", "available": False, "reason": ""}),
+            mock.patch.object(pipeline, "transcribe", side_effect=fake_transcribe),
+            mock.patch.object(pipeline.ocr_frames, "run_ocr", side_effect=fake_ocr),
+            mock.patch.object(pipeline.Diarizer, "run", side_effect=fake_diar),
+        ]
+        self._run(patches)
+
+        self.assertIn(frozenset({"asr", "ocr"}), tracker.overlap_pairs,
+                      "CUDA ASR 与 CPU OCR 必须并发重叠")
+        self.assertNotIn(frozenset({"ocr", "diarize"}), tracker.overlap_pairs,
+                         "CPU OCR 与 CPU 说话人分离仍须在 cpu_gate 串行")
+
+    def test_gpu_asr_and_gpu_ocr_serialize_on_gpu_gate(self):
+        db.update(self.vid, asr_enabled=1, ocr_enabled=1,
+                  vision_enabled=0, diarization_enabled=1)
+        tracker = ActivityTracker()
+        gpu_entered = threading.Event()
+        diar_entered = threading.Event()
+
+        def fake_transcribe(*args, **kwargs):
+            with tracker.activity("asr"):
+                gpu_entered.set()
+                diar_entered.wait(5.0)
+                time.sleep(0.08)
+            return {"backend": "local",
+                    "segments": [{"start": 0.0, "end": 1.0, "text": "GPU字幕"}]}
+
+        def fake_ocr(*args, **kwargs):
+            with tracker.activity("ocr"):
+                time.sleep(0.08)
+            return {"status": "ok", "error": None, "blocks": []}
+
+        def fake_diar(*args, **kwargs):
+            gpu_entered.wait(5.0)
+            with tracker.activity("diarize"):
+                diar_entered.set()
+                time.sleep(0.05)
+            return [{"start": 0.0, "end": 1.0, "speaker": "0"}]
+
+        patches = self._common() + [
+            mock.patch.object(pipeline, "_resolve_local_asr_device", return_value="cuda"),
+            mock.patch.object(pipeline.ocr_frames, "probe_ocr_device",
+                              return_value={"device": "cuda", "available": True, "reason": ""}),
+            mock.patch.object(pipeline, "transcribe", side_effect=fake_transcribe),
+            mock.patch.object(pipeline.ocr_frames, "run_ocr", side_effect=fake_ocr),
+            mock.patch.object(pipeline.Diarizer, "run", side_effect=fake_diar),
+        ]
+        self._run(patches)
+
+        self.assertNotIn(frozenset({"asr", "ocr"}), tracker.overlap_pairs,
+                         "GPU ASR 与 GPU OCR 必须在 gpu_gate 上串行防 8GB OOM")
+        self.assertIn(frozenset({"asr", "diarize"}), tracker.overlap_pairs,
+                      "GPU ASR 与 CPU 说话人分离必须并发重叠")
+
+    def test_gpu_asr_dynamic_cpu_fallback_switches_from_gpu_to_cpu_gate(self):
+        db.update(self.vid, asr_enabled=1, ocr_enabled=1,
+                  vision_enabled=0, diarization_enabled=0)
+        tracker = ActivityTracker()
+        ocr_running = threading.Event()
+        asr_switching = threading.Event()
+
+        def fake_transcribe(*args, on_device_fallback=None, **kwargs):
+            self.assertIsNotNone(on_device_fallback, "CUDA 本地转写必须注入动态切锁回调")
+            ocr_running.wait(5.0)
+            asr_switching.set()
+            on_device_fallback()
+            with tracker.activity("asr_cpu"):
+                time.sleep(0.05)
+            return {"backend": "local",
+                    "segments": [{"start": 0.0, "end": 1.0, "text": "回退CPU字幕"}]}
+
+        def fake_ocr(*args, **kwargs):
+            with tracker.activity("ocr"):
+                ocr_running.set()
+                asr_switching.wait(5.0)
+                time.sleep(0.08)
+            return {"status": "ok", "error": None, "blocks": []}
+
+        patches = self._common() + [
+            mock.patch.object(pipeline, "_resolve_local_asr_device", return_value="cuda"),
+            mock.patch.object(pipeline.ocr_frames, "probe_ocr_device",
+                              return_value={"device": "cpu", "available": False, "reason": ""}),
+            mock.patch.object(pipeline, "transcribe", side_effect=fake_transcribe),
+            mock.patch.object(pipeline.ocr_frames, "run_ocr", side_effect=fake_ocr),
+        ]
+        self._run(patches)
+
+        self.assertNotIn(frozenset({"asr_cpu", "ocr"}), tracker.overlap_pairs,
+                         "CUDA 动态回退 CPU 后必须改持 cpu_gate，不得与 CPU OCR 重叠")
+        self.assertEqual(db.get(self.vid)["status"], "done")
+
+    def test_cloud_fallback_to_cuda_then_cpu_switches_gpu_to_cpu_gate(self):
+        db.update(self.vid, asr_enabled=1, ocr_enabled=1,
+                  vision_enabled=0, diarization_enabled=0)
+        tracker = ActivityTracker()
+        ocr_running = threading.Event()
+        asr_switching = threading.Event()
+
+        def fake_transcribe(*args, local_context=None, on_device_fallback=None, **kwargs):
+            self.assertIsNotNone(local_context)
+            self.assertIsNotNone(on_device_fallback,
+                                 "云端回退本地 CUDA 时同样必须注入动态切锁回调")
+            with local_context():
+                ocr_running.wait(5.0)
+                asr_switching.set()
+                on_device_fallback()
+                with tracker.activity("asr_cpu"):
+                    time.sleep(0.05)
+            return {"backend": "local", "fallback_from": "doubao",
+                    "segments": [{"start": 0.0, "end": 1.0, "text": "云端二级回退CPU"}]}
+
+        def fake_ocr(*args, **kwargs):
+            with tracker.activity("ocr"):
+                ocr_running.set()
+                asr_switching.wait(5.0)
+                time.sleep(0.08)
+            return {"status": "ok", "error": None, "blocks": []}
+
+        patches = self._common(backend="doubao") + [
+            mock.patch.object(pipeline, "_resolve_local_asr_device", return_value="cuda"),
+            mock.patch.object(pipeline.ocr_frames, "probe_ocr_device",
+                              return_value={"device": "cpu", "available": False, "reason": ""}),
+            mock.patch.object(pipeline, "transcribe", side_effect=fake_transcribe),
+            mock.patch.object(pipeline.ocr_frames, "run_ocr", side_effect=fake_ocr),
+        ]
+        self._run(patches)
+
+        self.assertNotIn(frozenset({"asr_cpu", "ocr"}), tracker.overlap_pairs,
+                         "云端回退本地 CUDA 再降级 CPU 后不得与 CPU OCR 重叠")
+        self.assertEqual(db.get(self.vid)["status"], "done")
 
 
 if __name__ == "__main__":

@@ -749,5 +749,181 @@ class CloudRedirectSafetyTest(_DispatchTestBase):
         self.assertNotIn("content-length", seen[0])
 
 
+class DoubaoSpeedupAndChunkingTest(_DispatchTestBase):
+    @staticmethod
+    def _write_synthetic_wav(path, duration_sec, silence_ranges=()):
+        import wave, numpy as np
+        sr = 16000
+        total = int(duration_sec * sr)
+        with wave.open(path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            block_sec = 5
+            block_samples = block_sec * sr
+            t_cur = 0
+            while t_cur < total:
+                n = min(block_samples, total - t_cur)
+                sec_start = t_cur / sr
+                sec_end = (t_cur + n) / sr
+                # 语音段高能量，静音窗口零振幅
+                arr = np.full(n, 8000, dtype=np.int16)
+                for s0, s1 in silence_ranges:
+                    ov0 = max(sec_start, s0)
+                    ov1 = min(sec_end, s1)
+                    if ov1 > ov0:
+                        i0 = int((ov0 - sec_start) * sr)
+                        i1 = int((ov1 - sec_start) * sr)
+                        arr[i0:i1] = 0
+                wf.writeframes(arr.tobytes())
+                t_cur += n
+
+    def test_doubao_adaptive_poll_intervals_start_fast_and_cap_at_config(self):
+        sleeps = []
+        calls = {"n": 0}
+
+        def fake_post(url, payload, headers, timeout=60):
+            if url == asr_backends.SUBMIT_URL:
+                return {"X-Api-Status-Code": asr_backends.OK_CODE}, "{}"
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return {"X-Api-Status-Code": "20000001"}, "{}"
+            body = json.dumps({"audio_info": {"duration": 1000},
+                               "result": {"utterances": []}})
+            return {"X-Api-Status-Code": asr_backends.OK_CODE}, body
+
+        with mock.patch.object(asr_backends, "_post", side_effect=fake_post), \
+                mock.patch.object(asr_backends, "_sleep_interruptibly",
+                                  side_effect=lambda sec, _stop: sleeps.append(sec)):
+            asr_backends.transcribe_doubao(self.audio, self._doubao_conf(poll_interval=5))
+        self.assertGreaterEqual(len(sleeps), 3)
+        self.assertEqual(sleeps[:3], [1.0, 1.5, 2.0])
+
+    def test_doubao_streaming_silence_splitter_cuts_inside_silence_window(self):
+        wav = os.path.join(self.temp.name, "long400.wav")
+        self._write_synthetic_wav(wav, 400.0, silence_ranges=[(130.0, 138.0), (262.0, 272.0)])
+        splits = asr_backends._find_wav_silence_splits(
+            wav, target_chunk_sec=150.0, max_chunks=6, search_window=15.0)
+        self.assertEqual(len(splits), 3)
+        self.assertAlmostEqual(splits[0][0], 0.0, places=2)
+        self.assertTrue(130.0 <= splits[0][1] <= 138.0, f"首切点应在静音窗内：{splits}")
+        self.assertTrue(262.0 <= splits[1][1] <= 272.0, f"次切点应在静音窗内：{splits}")
+        self.assertAlmostEqual(splits[-1][1], 400.0, places=1)
+
+    def test_doubao_long_audio_chunks_concurrently_and_offsets_timestamps(self):
+        wav = os.path.join(self.temp.name, "long360.wav")
+        self._write_synthetic_wav(wav, 360.0, silence_ranges=[(118.0, 122.0), (238.0, 242.0)])
+        submits = []
+
+        def fake_compress(wav_path, start_sec=None, duration_sec=None, out_path=None):
+            with open(out_path, "wb") as fh:
+                fh.write(b"MP3DATA" + f"{start_sec:.1f}".encode("ascii"))
+            return out_path
+
+        def fake_post(url, payload, headers, timeout=60):
+            if url == asr_backends.SUBMIT_URL:
+                submits.append(payload["audio"]["format"])
+                return {"X-Api-Status-Code": asr_backends.OK_CODE}, "{}"
+            body = json.dumps({
+                "audio_info": {"duration": 10000},
+                "result": {"utterances": [
+                    {"start_time": 1000, "end_time": 3000, "text": "切片内容"}
+                ]},
+            })
+            return {"X-Api-Status-Code": asr_backends.OK_CODE}, body
+
+        with mock.patch.object(asr_backends, "_compress_wav_to_mp3", side_effect=fake_compress), \
+                mock.patch.object(asr_backends, "_post", side_effect=fake_post), \
+                mock.patch.object(asr_backends, "_sleep_interruptibly"):
+            res = asr_backends.transcribe_doubao(
+                wav, self._doubao_conf(chunk_enabled=True, concurrency=3))
+
+        self.assertTrue(res["meta"]["chunked"])
+        self.assertEqual(res["meta"]["chunk_count"], 3)
+        self.assertEqual(res["meta"]["audio_format"], "mp3")
+        self.assertEqual(len(submits), 3)
+        starts = [seg["start"] for seg in res["segments"]]
+        self.assertEqual(starts, sorted(starts))
+        self.assertAlmostEqual(starts[0], 1.0, places=1)
+        self.assertGreater(starts[1], 118.0)
+        self.assertGreater(starts[2], 238.0)
+
+    def test_doubao_speaker_info_enabled_never_chunks(self):
+        wav = os.path.join(self.temp.name, "spk360.wav")
+        self._write_synthetic_wav(wav, 360.0, silence_ranges=[(148.0, 152.0)])
+        submits = []
+
+        def fake_compress(wav_path, start_sec=None, duration_sec=None, out_path=None):
+            with open(out_path, "wb") as fh:
+                fh.write(b"MP3SINGLE")
+            return out_path
+
+        def fake_post(url, payload, headers, timeout=60):
+            if url == asr_backends.SUBMIT_URL:
+                submits.append(payload)
+                return {"X-Api-Status-Code": asr_backends.OK_CODE}, "{}"
+            body = json.dumps({"audio_info": {"duration": 360000},
+                               "result": {"utterances": []}})
+            return {"X-Api-Status-Code": asr_backends.OK_CODE}, body
+
+        with mock.patch.object(asr_backends, "_compress_wav_to_mp3", side_effect=fake_compress), \
+                mock.patch.object(asr_backends, "_post", side_effect=fake_post), \
+                mock.patch.object(asr_backends, "_sleep_interruptibly"):
+            res = asr_backends.transcribe_doubao(
+                wav, self._doubao_conf(chunk_enabled=True, enable_speaker_info=True))
+
+        self.assertEqual(len(submits), 1, "开启说话人分离时绝不可切分音频")
+        self.assertFalse(res["meta"]["chunked"])
+        self.assertEqual(res["meta"]["chunk_count"], 1)
+
+    def test_doubao_uncompressible_oversized_chunk_raises_unrecoverable(self):
+        wav = os.path.join(self.temp.name, "huge.wav")
+        self._write_synthetic_wav(wav, 200.0)
+        with mock.patch.object(asr_backends, "_probe_wav_info",
+                               return_value=(16000 * 8000, 16000, 8000.0)), \
+                mock.patch.object(asr_backends, "_post") as post, \
+                mock.patch.object(asr_backends, "transcribe_local") as local:
+            with self.assertRaises(asr_backends.ASRConfigUnrecoverable):
+                asr_backends.transcribe(
+                    wav, {"backend": "doubao", "doubao": self._doubao_conf()}, "models")
+        post.assert_not_called()
+        local.assert_not_called()
+
+    def test_doubao_chunk_failure_aborts_sibling_chunk_immediately(self):
+        import base64
+        import time
+        wav = os.path.join(self.temp.name, "abort360.wav")
+        self._write_synthetic_wav(wav, 360.0, silence_ranges=[(118.0, 122.0), (238.0, 242.0)])
+        chunk0_started = threading.Event()
+        chunk0_idx = {"req_id": None}
+
+        def fake_compress(wav_path, start_sec=None, duration_sec=None, out_path=None):
+            with open(out_path, "wb") as fh:
+                fh.write(f"CHUNK-{start_sec:.1f}".encode("ascii"))
+            return out_path
+
+        def fake_post(url, payload, headers, timeout=60):
+            if url == asr_backends.SUBMIT_URL:
+                raw = base64.b64decode(payload["audio"]["data"]).decode("ascii")
+                if raw == "CHUNK-0.0":
+                    chunk0_idx["req_id"] = headers["X-Api-Request-Id"]
+                    chunk0_started.set()
+                    return {"X-Api-Status-Code": asr_backends.OK_CODE}, "{}"
+                chunk0_started.wait(2.0)
+                raise asr_backends.ASRHTTPError(401, "HTTP 401: denied")
+            # chunk 0 持续 pending，如果 abort_evt 未在 worker 失败时置位则会一直等超时
+            return {"X-Api-Status-Code": "20000001"}, "{}"
+
+        started = time.monotonic()
+        with mock.patch.object(asr_backends, "_compress_wav_to_mp3", side_effect=fake_compress), \
+                mock.patch.object(asr_backends, "_post", side_effect=fake_post):
+            with self.assertRaises(asr_backends.ASRHTTPError):
+                asr_backends.transcribe_doubao(
+                    wav, self._doubao_conf(chunk_enabled=True, concurrency=3,
+                                           poll_interval=2, timeout_sec=4))
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 1.8, f"切片 1 失败必须立即中止切片 0 轮询，实际耗时 {elapsed:.2f}s")
+
+
 if __name__ == "__main__":
     unittest.main()
