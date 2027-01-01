@@ -41,6 +41,7 @@
   <symbol id="i-volume-2" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></symbol>
   <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></symbol>
   <symbol id="i-volume-x" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
 </svg>
 <!-- 液态玻璃品牌标识着色：独立 svg（不能放进 overflow:hidden 的 sprite，否则 Chromium 不应用）。
      feColorMatrix 把 brand.svg 的蓝色徽章底映射到当前强调色，values 由 applyTheme 计算 -->
@@ -146,12 +147,17 @@
 <div class="settings glass-panel" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <h3 id="settingsTitle">设置 <button id="settingsClose" aria-label="关闭设置"><svg class="ico"><use href="#i-close"/></svg></button></h3>
 
-  <div class="settings-nav" id="settingsNav" role="tablist" aria-label="设置分类">
+  <div class="settings-body">
+  <div class="settings-nav" id="settingsNav" role="tablist" aria-label="设置分类" aria-orientation="vertical">
     <button class="settings-tab on" id="settingsTab-process" type="button" role="tab" aria-selected="true" aria-controls="settingsSection-process" data-section="process" tabindex="0">常规</button>
     <button class="settings-tab" id="settingsTab-models" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-models" data-section="models" tabindex="-1">模型与 API</button>
+    <button class="settings-tab" id="settingsTab-platforms" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-platforms" data-section="platforms" tabindex="-1">平台账号</button>
     <button class="settings-tab" id="settingsTab-system" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-system" data-section="system" tabindex="-1">本机环境</button>
+    <button class="settings-tab" id="settingsTab-storage" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-storage" data-section="storage" tabindex="-1">存储与更新</button>
     <button class="settings-tab" id="settingsTab-account" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-account" data-section="account" tabindex="-1">赞助与插件</button>
   </div>
+
+  <div class="settings-panels" id="settingsPanels">
 
   <section class="settings-section" id="settingsSection-process" role="tabpanel" aria-labelledby="settingsTab-process" data-section="process">
     <div class="sec accent sec-base">处理方式</div>
@@ -228,8 +234,8 @@
   </section>
 
   <section class="settings-section" id="settingsSection-models" role="tabpanel" aria-labelledby="settingsTab-models" data-section="models" hidden>
-    <details class="settings-detail" id="settingsDetailSummary" open>
-      <summary><span class="settings-detail-title">AI 总结模型</span><span class="settings-detail-badge" id="settingsBadgeSummary"></span><span class="sub">服务商、模型、API 地址与密钥；测试连接不保存设置，但会发起一次真实 API 请求，可能产生少量费用</span></summary>
+    <details class="settings-detail" id="settingsDetailSummary">
+      <summary><span class="settings-detail-title">AI 总结模型</span><span class="settings-detail-badge" id="settingsBadgeSummary"></span><span class="sub">服务商、模型与 API 密钥（默认收起，点击配置）</span></summary>
       <div class="field-row">
         <div class="field"><label for="setProvider">服务商</label><select id="setProvider" name="provider"></select></div>
         <div class="field"><label for="setModel">模型</label><select id="setModel" name="model"></select></div>
@@ -336,59 +342,10 @@
     </details>
   </section>
 
-  <section class="settings-section" id="settingsSection-system" role="tabpanel" aria-labelledby="settingsTab-system" data-section="system" hidden>
-    <div class="sec accent sec-env">运行环境</div>
-    <div class="card">
-      <div class="setting-row"><span>本机能力体检</span><button class="btn ghost" id="envRefresh" type="button">重新检测</button></div>
-      <div class="env-status" id="envStatus" role="status" aria-live="polite">正在检测运行环境…</div>
-    </div>
-
-    <div class="sec accent sec-base">应用更新</div>
-    <div class="card">
-      <div class="setting-row"><span>当前版本 <strong id="appVersionCurrent">…</strong></span><button class="btn ghost" id="appUpdateCheck" type="button">检查更新</button></div>
-      <div class="env-status" id="appUpdateStatus" role="status" aria-live="polite">点击「检查更新」查询最新版本。</div>
-      <div class="update-box" id="appUpdateBox" hidden>
-        <button class="btn" id="appUpdateDownload" type="button">一键更新</button>
-        <progress class="dl-bar" id="appUpdateProgress" max="100" value="0" aria-label="更新下载进度"></progress>
-        <div class="hintline" id="appUpdateProgressText" role="status"></div>
-        <a class="hintline" id="appUpdateNotes" href="#" target="_blank" rel="noopener noreferrer" hidden>查看更新说明</a>
-      </div>
-      <div class="setting-row"><label class="switch" for="setAutoUpdate">自动更新（空闲时自动下载并升级）<input type="checkbox" id="setAutoUpdate" name="auto_update_enabled" /></label><button class="hint-icon" type="button" data-tip="开启后启动时检查新版本，无任务运行时自动下载并静默升级；有任务在跑时推迟到空闲。默认关闭，需手动确认。" aria-label="自动更新说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
-    </div>
-
-    <div class="sec accent sec-base">本地模型状态</div>
-    <div class="card">
-      <div class="model-info"><span>本地字幕转写模型</span><span class="sub">Whisper large-v3-turbo（约 1.6 GB）</span><button class="hint-icon" type="button" data-tip="可提前预下载本地 Whisper 模型，避免首个视频任务等待下载；下载后完全离线运行。" aria-label="本地字幕模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
-      <div class="dia-box" id="whisperBox">
-        <p class="hintline" id="whisperHint">正在检查本地字幕转写模型…</p>
-        <div class="field-inline">
-          <button class="btn ghost" id="whisperDownload" type="button" hidden>预下载本地模型</button>
-          <button class="btn ghost" id="whisperCancel" type="button" hidden>取消下载</button>
-        </div>
-        <progress class="dl-bar" id="whisperProgressBar" max="100" value="0" aria-label="本地字幕模型下载进度" hidden></progress>
-        <div class="hintline" id="whisperProgressText" role="status"></div>
-      </div>
-      <div class="model-info"><span>说话人分离模型</span><span class="sub">本地模型 · 说话人下载</span><button class="hint-icon" type="button" data-tip="说话人分离模型下载后在本机运行，不上传音频。" aria-label="说话人模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
-      <div class="dia-box" id="diaBox" hidden>
-        <p class="hintline" id="diaHint">说话人分离模型尚未下载。</p>
-        <div class="switch-row"><label class="switch" for="diaConsent">我已阅读并同意模型许可（MIT / Apache-2.0）<input type="checkbox" id="diaConsent" /></label></div>
-        <button class="btn ghost" id="diaDownload" type="button">下载说话人模型</button>
-        <progress class="dl-bar" id="diaProgressBar" max="100" value="0" aria-label="说话人分离模型下载进度"></progress>
-        <div class="hintline" id="diaProgressText" role="status"></div>
-      </div>
-    </div>
-
-    <div class="sec accent sec-base">存储</div>
-    <div class="card">
-      <div class="storage-box">
-        <div class="env-status" id="storageStats" role="status">正在统计磁盘占用…</div>
-        <button class="btn ghost" id="storageCleanup" type="button">清理已完成任务的原视频、音频与抽帧（保留字幕与总结）</button>
-      </div>
-    </div>
-
+  <section class="settings-section" id="settingsSection-platforms" role="tabpanel" aria-labelledby="settingsTab-platforms" data-section="platforms" hidden>
     <div class="sec accent sec-base">平台账号</div>
     <div class="card account-card" id="accountCard">
-      <p class="hintline">抖音与 B站通道都调用你本机已安装的 CLI；本软件只读调用，不代登录、不读取凭据文件。</p>
+      <p class="hintline">只读调用本机官方 CLI，不代登录、不保存密码。</p>
       <div class="account-row" id="accountRow-douyin">
         <div class="account-head">
           <span class="account-name">抖音</span>
@@ -429,12 +386,63 @@
         <div class="account-install" id="accountInstall-bili" hidden></div>
       </div>
     </div>
+  </section>
+
+  <section class="settings-section" id="settingsSection-system" role="tabpanel" aria-labelledby="settingsTab-system" data-section="system" hidden>
+    <div class="sec accent sec-env">本机能力体检</div>
+    <div class="card env-card">
+      <div class="setting-row"><span class="env-summary-head">硬件与核心组件 <span class="env-summary-pill" id="envSummaryPill"></span></span><button class="btn ghost" id="envRefresh" type="button">重新检测</button></div>
+      <div class="env-status" id="envStatus" role="status" aria-live="polite">正在检测运行环境…</div>
+    </div>
+
+    <div class="sec accent sec-base">本地离线模型</div>
+    <div class="card local-models-card">
+      <div class="model-info"><span>本地字幕模型</span><span class="sub">Whisper large-v3-turbo（约 1.6 GB）</span><button class="hint-icon" type="button" data-tip="提前预下载本地 Whisper 模型，首个视频无需等待下载；下载后完全离线运行。" aria-label="本地字幕模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="dia-box" id="whisperBox">
+        <p class="hintline" id="whisperHint">正在检查本地字幕转写模型…</p>
+        <div class="field-inline">
+          <button class="btn ghost" id="whisperDownload" type="button" hidden>预下载本地模型</button>
+          <button class="btn ghost" id="whisperCancel" type="button" hidden>取消下载</button>
+        </div>
+        <progress class="dl-bar" id="whisperProgressBar" max="100" value="0" aria-label="本地字幕模型下载进度" hidden></progress>
+        <div class="hintline" id="whisperProgressText" role="status"></div>
+      </div>
+      <div class="model-info"><span>说话人分离模型</span><span class="sub">本机离线运行 · MIT / Apache-2.0</span><button class="hint-icon" type="button" data-tip="说话人分离模型下载后在本机运行，不上传音频。" aria-label="说话人模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="dia-box" id="diaBox" hidden>
+        <p class="hintline" id="diaHint">说话人分离模型尚未下载。</p>
+        <div class="switch-row"><label class="switch" for="diaConsent">我已阅读并同意模型许可（MIT / Apache-2.0）<input type="checkbox" id="diaConsent" /></label></div>
+        <button class="btn ghost" id="diaDownload" type="button">下载说话人模型</button>
+        <progress class="dl-bar" id="diaProgressBar" max="100" value="0" aria-label="说话人分离模型下载进度"></progress>
+        <div class="hintline" id="diaProgressText" role="status"></div>
+      </div>
+    </div>
 
     <div class="sec accent sec-base">设置向导</div>
     <div class="card">
-      <div class="setting-row"><span>首次使用向导</span><button class="btn ghost" id="setupWizardReopen" type="button">重新打开向导</button></div>
-      <p class="hintline" id="setupWizardStatus" role="status">正在读取确认状态…</p>
-      <p class="hintline">首次启动会要求确认隐私与版权声明；桌面端需要时可重新打开向导。</p>
+      <div class="setting-row"><span>首次使用向导 <span class="hintline inline-status" id="setupWizardStatus" role="status"></span></span><button class="btn ghost" id="setupWizardReopen" type="button">重新打开向导</button></div>
+    </div>
+  </section>
+
+  <section class="settings-section" id="settingsSection-storage" role="tabpanel" aria-labelledby="settingsTab-storage" data-section="storage" hidden>
+    <div class="sec accent sec-base">磁盘存储</div>
+    <div class="card">
+      <div class="storage-box">
+        <div class="env-status" id="storageStats" role="status">正在统计磁盘占用…</div>
+        <button class="btn ghost" id="storageCleanup" type="button">清理已完成任务的原视频、音频与抽帧（保留字幕与总结）</button>
+      </div>
+    </div>
+
+    <div class="sec accent sec-base">应用更新</div>
+    <div class="card">
+      <div class="setting-row"><span>当前版本 <strong id="appVersionCurrent">…</strong></span><button class="btn ghost" id="appUpdateCheck" type="button">检查更新</button></div>
+      <div class="env-status" id="appUpdateStatus" role="status" aria-live="polite">点击「检查更新」查询最新版本。</div>
+      <div class="update-box" id="appUpdateBox" hidden>
+        <button class="btn" id="appUpdateDownload" type="button">一键更新</button>
+        <progress class="dl-bar" id="appUpdateProgress" max="100" value="0" aria-label="更新下载进度"></progress>
+        <div class="hintline" id="appUpdateProgressText" role="status"></div>
+        <a class="hintline" id="appUpdateNotes" href="#" target="_blank" rel="noopener noreferrer" hidden>查看更新说明</a>
+      </div>
+      <div class="setting-row"><label class="switch" for="setAutoUpdate">空闲时自动下载并静默升级<input type="checkbox" id="setAutoUpdate" name="auto_update_enabled" /></label><button class="hint-icon" type="button" data-tip="开启后启动时检查新版本，无任务运行时自动下载并静默升级；有任务在跑时推迟到空闲。默认关闭，需手动确认。" aria-label="自动更新说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
     </div>
   </section>
 
@@ -479,6 +487,8 @@
       <p class="hintline stop-path" id="extensionStopPath">插件配对本机服务。从右下角托盘退出，或从开始菜单点击「视频信息提取台 停止服务」。关闭浏览器窗口不会停止后台服务。</p>
     </div>
   </section>
+  </div>
+  </div>
 
   <div class="set-sticky"><button class="btn" id="setSave">保存设置</button></div>
 </div>
@@ -490,11 +500,11 @@
 
 <main>
   <section class="panel left glass-panel" aria-label="任务列表">
-    <h2>任务 <span class="sub" id="taskCount"></span><button class="icon-btn danger" id="deleteAllBtn" type="button" title="一键删除所有任务" aria-label="一键删除所有任务" hidden><svg class="ico sm"><use href="#i-trash"/></svg></button></h2>
-    <button class="global-search-btn" id="globalSearchBtn" type="button"><svg class="ico sm"><use href="#i-search"/></svg> 全局搜索 <span class="kbd">Ctrl+K</span></button>
+    <h2><span class="left-title-group">任务 <span class="sub" id="taskCount"></span></span><span class="left-head-actions"><button class="global-search-btn compact" id="globalSearchBtn" type="button" title="全局搜索 (Ctrl+K)"><svg class="ico sm"><use href="#i-search"/></svg> 搜索 <span class="kbd">Ctrl+K</span></button><button class="icon-btn danger" id="deleteAllBtn" type="button" title="一键删除所有任务" aria-label="一键删除所有任务" hidden><svg class="ico sm"><use href="#i-trash"/></svg></button></span></h2>
     <div class="task-filters">
-      <input id="taskSearch" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索任务…" aria-label="搜索任务" />
-      <div class="task-filter-row"><select id="platformFilter" aria-label="按平台筛选"><option value="all">全部平台</option></select><select id="statusFilter" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">进行中</option><option value="done">已完成</option><option value="failed">失败</option><option value="paused">已暂停</option><option value="awaiting_confirm">待确认</option><option value="interrupted">已中断</option></select></div>
+      <input id="taskSearch" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="筛选任务…" aria-label="搜索任务" />
+      <select id="platformFilter" aria-label="按平台筛选"><option value="all">全部平台</option></select>
+      <select id="statusFilter" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">进行中</option><option value="done">已完成</option><option value="failed">失败</option><option value="paused">已暂停</option><option value="awaiting_confirm">待确认</option><option value="interrupted">已中断</option></select>
     </div>
     <div class="scroll" id="list" role="list"><div class="empty">暂无任务</div></div>
   </section>
@@ -539,14 +549,13 @@
         <div class="tab" id="tab-ocr" data-tab="ocr" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="画面转写：画面文字与画面语义" title="画面转写：画面文字与画面语义">画面转写</div>
         <div class="tab" id="tab-ent" data-tab="ent" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="关键实体：从总结中提取" title="关键实体：从总结中提取">关键实体</div>
       </div>
-      <div class="task-metrics-bar" id="taskMetricsBar" hidden></div>
       <div class="task-warn-banner" id="taskWarnBanner" role="status" hidden></div>
       <div class="speaker-bar" id="speakerBar" hidden><div class="speaker-tabs" id="speakerTabs" role="tablist" aria-label="按说话人筛选"></div><button class="speaker-rename" id="renameSpeaker" type="button" hidden>改名</button></div>
       <div class="visual-filter-bar" id="visualFilterBar" role="group" aria-label="画面内容筛选" hidden>
-        <button type="button" class="vf-pill on" data-vf="all" aria-pressed="true">全部画面</button>
-        <button type="button" class="vf-pill" data-vf="ocr" aria-pressed="false">仅画面文字</button>
-        <button type="button" class="vf-pill" data-vf="visual" aria-pressed="false">仅画面语义</button>
-        <button type="button" class="vf-pill" data-vf="fused" aria-pressed="false">语音+画面融合</button>
+        <button type="button" class="vf-pill on" data-vf="ocr" aria-pressed="true">画面文字</button>
+        <button type="button" class="vf-pill" data-vf="visual" aria-pressed="false">画面语义</button>
+        <button type="button" class="vf-pill" data-vf="fused" aria-pressed="false">语音+画面</button>
+        <button type="button" class="vf-pill vf-expand-all" id="visualExpandAllBtn" aria-pressed="false">全部展开</button>
         <button type="button" class="vf-pill vf-scope" id="visualScopeToggle" aria-pressed="false" hidden>仅当前素材</button>
       </div>
       <div class="pane-search-row">
@@ -633,7 +642,7 @@
   </div>
 </dialog>
 
-<dialog class="app-dialog" id="accountConfirmDialog" aria-labelledby="accountConfirmTitle" aria-describedby="accountConfirmMessage">
+<dialog class="app-dialog glass-panel" id="accountConfirmDialog" aria-labelledby="accountConfirmTitle" aria-describedby="accountConfirmMessage">
   <h2 id="accountConfirmTitle">切换账号</h2>
   <p class="dialog-description" id="accountConfirmMessage">退出将清除本机该平台登录态。</p>
   <div class="dialog-actions">
@@ -642,14 +651,14 @@
   </div>
 </dialog>
 
-<dialog class="app-dialog wide" id="entityOverviewDialog" aria-labelledby="entityOverviewTitle">
+<dialog class="app-dialog wide glass-panel" id="entityOverviewDialog" aria-labelledby="entityOverviewTitle">
   <h2 id="entityOverviewTitle">实体总览</h2>
   <p class="dialog-description">汇总全部已处理视频识别出的实体，按类型归类去重。点击链接图标可打开主页，点击视频标题可跳转到对应任务。</p>
   <div class="entity-overview-body" id="entityOverviewBody"><div class="empty">正在汇总…</div></div>
   <div class="dialog-actions"><button class="btn ghost" id="entityOverviewClose" type="button">关闭</button></div>
 </dialog>
 
-<dialog class="app-dialog" id="reprocessDialog" aria-labelledby="reprocessTitle">
+<dialog class="app-dialog glass-panel" id="reprocessDialog" aria-labelledby="reprocessTitle">
   <form id="reprocessForm">
     <h2 id="reprocessTitle">重新处理</h2>
     <p class="dialog-description">处理期间旧结果有备份，失败时自动恢复；成功后旧结果将被新结果替换。本次配置只应用于当前任务。</p>
@@ -694,7 +703,7 @@
   </form>
 </dialog>
 
-<dialog class="app-dialog" id="engineNoticeDialog" aria-labelledby="engineNoticeTitle" aria-describedby="engineNoticeBody">
+<dialog class="app-dialog glass-panel" id="engineNoticeDialog" aria-labelledby="engineNoticeTitle" aria-describedby="engineNoticeBody">
   <h2 id="engineNoticeTitle">字幕转写引擎说明</h2>
   <p class="dialog-description" id="engineNoticeBody"></p>
   <div class="dialog-actions">
@@ -711,7 +720,7 @@
   </div>
 </dialog>
 
-<dialog class="app-dialog wide" id="batchDialog" aria-labelledby="batchTitle">
+<dialog class="app-dialog wide glass-panel" id="batchDialog" aria-labelledby="batchTitle">
   <form id="batchForm">
     <h2 id="batchTitle">批量导入</h2>
     <p class="dialog-description">每行粘贴一条链接，或把本地视频/音频/图片文件拖到下方区域；单次最多 50 条。</p>
@@ -737,7 +746,7 @@
   </form>
 </dialog>
 
-<dialog class="app-dialog wide" id="globalSearchDialog" aria-labelledby="globalSearchTitle">
+<dialog class="app-dialog wide glass-panel" id="globalSearchDialog" aria-labelledby="globalSearchTitle">
   <form id="globalSearchForm">
     <h2 id="globalSearchTitle">全局搜索</h2>
     <div class="field-inline">
@@ -770,8 +779,8 @@
   <div class="media-lightbox-counter" id="mediaLightboxCounter" role="status" aria-live="polite">1/1</div>
 </dialog>
 
-<!-- 左侧任务行耗时详情浮卡：挂在 body 顶层，悬停任务状态/耗时即时呈现完整阶段明细 -->
-<div class="job-metrics-popover glass-pop" id="jobMetricsPopover" role="tooltip" hidden aria-hidden="true"></div>
+<!-- 左侧任务卡片操作菜单：点击右上角 ··· 或右键卡片弹出，挂在 body 顶层不裁切、零悬停遮挡 -->
+<div class="job-action-menu glass-pop" id="jobActionMenu" role="menu" aria-label="任务操作" hidden></div>
 
 <script src="/presets.js"></script>
 <script src="app.js"></script>

@@ -431,79 +431,194 @@ function metricsDetailRowsHtml(m){
   }
   return parts.join("");
 }
-let taskMetricsExpanded=false;
-let taskMetricsVid=null;
-function renderTaskMetricsBar(){
-  const box=$("#taskMetricsBar");
-  if(!box)return;
-  const v=data&&data.video;
-  if(!v){ box.hidden=true; box.innerHTML=""; return; }
-  if(taskMetricsVid!==v.id){ taskMetricsVid=v.id; taskMetricsExpanded=false; }
+function fmtCompactMs(ms){
+  const sec=Number(ms)/1000;
+  if(!Number.isFinite(sec)||sec<=0)return "";
+  if(sec<60) return `${(Math.max(0.1,Math.round(sec*10)/10)).toFixed(sec>=10?1:1)}s`;
+  const m=Math.floor(sec/60), s=Math.round(sec%60);
+  return s>0?`${m}m${s}s`:`${m}m`;
+}
+function extractFrameProgress(stageText){
+  const m=String(stageText||"").match(/(\d+\s*\/\s*\d+\s*帧)/);
+  return m?m[1].replace(/\s+/g,""):"";
+}
+function buildJobModeTiles(v){
+  const timings=(v&&v.stage_timings&&typeof v.stage_timings==="object")?v.stage_timings:{};
+  const opts=(v&&v.task_options&&typeof v.task_options==="object")?v.task_options:{};
+  const status=String(v&&v.status||"");
+  const stageStr=String(v&&v.stage||"");
+  const isActive=ACTIVE.includes(status);
+  const num=k=>{const n=Number(timings[k]); return Number.isFinite(n)&&n>0?n:0;};
+  const isImageOnly=String(v&&v.content_kind||"")==="image";
+
+  // 1. 字幕
+  const asrMs=num("asr")||num("live_asr");
+  let asr={key:"asr",label:"字幕",tone:"asr",state:"off",value:"—"};
+  if(asrMs>0) asr={...asr,state:"done",value:fmtCompactMs(asrMs)};
+  else if(isImageOnly||opts.asr_enabled===false) asr={...asr,state:"off",value:"—"};
+  else if(isActive&&/transcrib|asr|字幕|语音/i.test(stageStr)) asr={...asr,state:"running",value:"转写中"};
+  else if(status==="failed") asr={...asr,state:"failed",value:"失败"};
+  else if(isActive||status==="pending"||status==="paused"||status==="awaiting_confirm") asr={...asr,state:"pending",value:status==="paused"?"已暂停":"等待中"};
+  else if(status==="done") asr={...asr,state:"done",value:"已完成"};
+
+  // 2. 画面文字
+  const ocrMs=num("ocr")||num("image_ocr");
+  const os=String(v&&v.ocr_status||"");
+  let ocr={key:"ocr",label:"画面文字",tone:"ocr",state:"off",value:"—"};
+  if(os==="failed") ocr={...ocr,state:"failed",value:"失败"};
+  else if(os==="running"||(isActive&&/ocr|画面文字|抽帧/i.test(stageStr)))
+    ocr={...ocr,state:"running",value:extractFrameProgress(stageStr)||"识别中"};
+  else if(ocrMs>0) ocr={...ocr,state:"done",value:fmtCompactMs(ocrMs)};
+  else if(os==="ok"||os==="partial") ocr={...ocr,state:"done",value:"已完成"};
+  else if(os==="skipped"||os==="cancelled"||opts.ocr_enabled===false) ocr={...ocr,state:"off",value:"—"};
+  else if(os==="pending"||(isActive&&opts.ocr_enabled===true)) ocr={...ocr,state:"pending",value:"等待中"};
+
+  // 3. 画面语义
+  const visMs=num("vision")||num("image_vision");
+  const vs=String(v&&v.vision_status||"");
+  let vision={key:"vision",label:"画面语义",tone:"vision",state:"off",value:"—"};
+  if(vs==="failed") vision={...vision,state:"failed",value:"失败"};
+  else if(vs==="running"||(isActive&&/vision|画面语义|视觉/i.test(stageStr))) vision={...vision,state:"running",value:"理解中"};
+  else if(visMs>0) vision={...vision,state:"done",value:fmtCompactMs(visMs)};
+  else if(vs==="ok"||vs==="partial") vision={...vision,state:"done",value:"已完成"};
+  else if(vs==="skipped"||vs==="cancelled"||opts.vision_enabled===false||!vs) vision={...vision,state:"off",value:"—"};
+  else if(vs==="pending"||(isActive&&opts.vision_enabled===true)) vision={...vision,state:"pending",value:"等待中"};
+
+  // 4. 说话人
+  const diaMs=num("diarize");
+  const diaOn=opts.diarization_enabled===true||v&&v.diarization_enabled===true;
+  let diarize={key:"diarize",label:"说话人",tone:"diarize",state:"off",value:"—"};
+  if(diaMs>0) diarize={...diarize,state:"done",value:fmtCompactMs(diaMs)};
+  else if(isActive&&/diariz|说话人/i.test(stageStr)) diarize={...diarize,state:"running",value:"分离中"};
+  else if(diaOn) diarize={...diarize,state:status==="done"?"done":"pending",value:status==="done"?"已完成":"等待中"};
+
+  return [asr,ocr,vision,diarize];
+}
+function jobModeGridHtml(v){
+  const tiles=buildJobModeTiles(v);
+  return `<div class="job-mode-grid" aria-label="处理方式与耗时">${tiles.map(t=>`
+    <div class="job-mode-tile is-${t.state} tone-${t.tone}" data-mode="${t.key}">
+      <span class="job-mode-label">${t.label}</span>
+      <span class="job-mode-val">${t.state==="running"?'<i class="job-mode-dot" aria-hidden="true"></i>':""}${esc(t.value)}</span>
+    </div>`).join("")}</div>`;
+}
+function jobTimeButtonHtml(v, expanded){
   const m=buildTaskMetrics(v);
-  if(!m||(!m.stages.length&&!m.isActive&&!m.totalText&&!m.warnings.length)){
-    box.hidden=true; box.innerHTML=""; return;
-  }
-  const primary=m.stages.filter(s=>s.primary);
-  const shown=primary.length?primary:m.stages.slice(0,4);
-  const pillsHtml=shown.map(s=>`<span class="tm-pill tone-${s.tone}">${esc(s.label)}${s.badge?` <span class="tm-pill-tag">${esc(s.badge)}</span>`:""} <b>${esc(s.secText)}</b>${s.speed?` · ${esc(s.speed)}`:""}</span>`).join("");
-  const headTotal=m.isActive
-    ?`<span class="tm-total">${esc(STATUS[m.status]||"处理中")}${m.progress!=null?` ${Math.round(Number(m.progress)||0)}%`:""}${m.totalText?` · ⏱ ${esc(m.totalText)}`:""}</span>${m.stage?`<span class="tm-speed live">${esc(m.stage)}</span>`:""}`
-    :`<span class="tm-total">${m.totalText?`⏱ 总耗时 ${esc(m.totalText)}`:esc(STATUS[m.status]||"")}</span>${m.overallSpeed?`<span class="tm-speed">${esc(m.overallSpeed)}</span>`:""}`;
-  box.hidden=false;
-  box.innerHTML=`<div class="tm-summary" id="taskMetricsSummary" role="button" tabindex="0" aria-expanded="${String(taskMetricsExpanded)}" aria-controls="taskMetricsDetail">
-      ${headTotal}
-      <div class="tm-pills">${pillsHtml}</div>
-      <button type="button" class="tm-toggle" id="taskMetricsToggle" aria-expanded="${String(taskMetricsExpanded)}">${taskMetricsExpanded?"收起 ▴":"明细 ▾"}</button>
-    </div>
-    <div class="tm-detail" id="taskMetricsDetail"${taskMetricsExpanded?"":" hidden"}>${metricsDetailRowsHtml(m)}</div>`;
-  const toggle=()=>{ taskMetricsExpanded=!taskMetricsExpanded; renderTaskMetricsBar(); };
-  const sumEl=box.querySelector("#taskMetricsSummary");
-  const btnEl=box.querySelector("#taskMetricsToggle");
-  if(btnEl)btnEl.onclick=e=>{ e.stopPropagation(); toggle(); };
-  if(sumEl){
-    sumEl.onclick=()=>toggle();
-    sumEl.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); toggle(); } };
-  }
+  const hasDetail=!!(m&&(m.stages.length||m.warnings.length));
+  const st=_parseTs(v.started_at);
+  const isLive=ACTIVE.includes(v.status)&&!!st;
+  const totalLabel=m&&m.totalText?m.totalText:"";
+  const speedShort=m&&m.overallSpeed?m.overallSpeed.replace(/\s*实时$/,""):"";
+  if(!totalLabel&&!hasDetail) return "";
+  return `<button type="button" class="job-time-btn${isLive?" live":""}" data-toggle-stage="${esc(v.id)}"
+    aria-expanded="${String(!!expanded)}" title="${hasDetail?"点击展开/收起全阶段耗时明细":"本次处理总耗时"}">
+    ${totalLabel?`<span class="chip-elapsed${isLive?" live":""}"${isLive?` data-start="${esc(v.started_at)}"`:""}>⏱ ${esc(totalLabel)}</span>`:""}
+    ${speedShort?`<span class="job-speed">${esc(speedShort)}</span>`:""}
+    ${hasDetail?`<span class="job-time-caret" aria-hidden="true">${expanded?"▴":"▾"}</span>`:""}
+  </button>`;
 }
 const jobItemsById=new Map();
-function hideJobMetricsPopover(){
-  const pop=$("#jobMetricsPopover");
-  if(pop){ pop.hidden=true; pop.setAttribute("aria-hidden","true"); }
+const expandedJobStages=new Set();
+let activeJobMenuId=null;
+function closeJobActionMenu(){
+  activeJobMenuId=null;
+  const menu=$("#jobActionMenu");
+  if(menu){ menu.hidden=true; menu.innerHTML=""; }
 }
-function showJobMetricsPopover(id, anchor){
-  const pop=$("#jobMetricsPopover");
+function openJobActionMenu(id, x, y){
   const raw=jobItemsById.get(String(id));
-  if(!pop||!raw||!anchor)return;
+  const menu=$("#jobActionMenu");
+  if(!raw||!menu)return;
   const v=statusVideoForList(raw);
+  const canPause=ACTIVE.includes(v.status), isPaused=v.status==="paused";
+  const canReprocess=["done","failed","interrupted","awaiting_confirm"].includes(v.status);
+  const srcUrl=externalUrl(v.source);
   const m=buildTaskMetrics(v);
-  if(!m||(!m.stages.length&&!m.totalText&&!m.warnings.length&&!m.isActive)){ hideJobMetricsPopover(); return; }
-  const statusChip=`<span class="chip ${esc(v.status||"")}">${esc(STATUS[v.status]||v.status||"")}</span>`;
-  pop.innerHTML=`<div class="jmp-head"><span class="jmp-title">${esc(v.title||v.source||"")}</span>${statusChip}</div>${metricsDetailRowsHtml(m)}`;
-  pop.hidden=false;
-  pop.setAttribute("aria-hidden","false");
+  const hasDetail=!!(m&&(m.stages.length||m.warnings.length));
+  const isExp=expandedJobStages.has(String(v.id));
+  const items=[];
+  if(canPause||isPaused){
+    items.push(`<button type="button" class="job-menu-item" role="menuitem" data-act="pause" data-id="${esc(v.id)}"><svg class="ico"><use href="#${isPaused?"i-play":"i-pause"}"/></svg> ${isPaused?"继续任务":"暂停任务"}</button>`);
+  }
+  if(canReprocess){
+    items.push(`<button type="button" class="job-menu-item" role="menuitem" data-act="reprocess" data-id="${esc(v.id)}"><svg class="ico"><use href="#i-refresh"/></svg> 重新处理（可换引擎）</button>`);
+  }
+  if(hasDetail){
+    items.push(`<button type="button" class="job-menu-item" role="menuitem" data-act="toggle-stage" data-id="${esc(v.id)}"><svg class="ico"><use href="#i-list"/></svg> ${isExp?"收起阶段明细":"展开阶段明细"}</button>`);
+  }
+  if(srcUrl){
+    items.push(`<a class="job-menu-item job-link" role="menuitem" href="${esc(srcUrl)}" target="_blank" rel="noopener noreferrer"><svg class="ico"><use href="#i-link"/></svg> 打开原始页面</a>`);
+  }
+  items.push(`<button type="button" class="job-menu-item" role="menuitem" data-act="reveal" data-id="${esc(v.id)}"><svg class="ico"><use href="#i-folder"/></svg> 打开所在文件夹</button>`);
+  items.push('<div class="job-menu-sep" role="separator"></div>');
+  items.push(`<button type="button" class="job-menu-item danger" role="menuitem" data-act="del" data-id="${esc(v.id)}"><svg class="ico"><use href="#i-trash"/></svg> 删除任务</button>`);
+  menu.innerHTML=items.join("");
+  menu.hidden=false;
+  activeJobMenuId=String(v.id);
   try{
-    const rect=anchor.getBoundingClientRect();
     const vw=window.innerWidth||1280, vh=window.innerHeight||800;
-    const pw=pop.offsetWidth||320, ph=pop.offsetHeight||180;
-    let left=rect.right+10;
-    if(left+pw>vw-12) left=Math.max(12,rect.left-pw-10);
-    let top=rect.top-8;
-    if(top+ph>vh-12) top=Math.max(12,vh-ph-12);
-    if(top<12) top=12;
-    pop.style.left=Math.round(left)+"px";
-    pop.style.top=Math.round(top)+"px";
+    const mw=menu.offsetWidth||184, mh=menu.offsetHeight||180;
+    const left=Math.min(Math.max(8,x),Math.max(8,vw-mw-8));
+    const top=Math.min(Math.max(8,y),Math.max(8,vh-mh-8));
+    menu.style.left=Math.round(left)+"px";
+    menu.style.top=Math.round(top)+"px";
   }catch(e){}
+  menu.querySelectorAll("button.job-menu-item").forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const act=btn.dataset.act, tid=btn.dataset.id;
+      closeJobActionMenu();
+      if(act==="toggle-stage"){ toggleJobStageDetail(tid); return; }
+      jobAction(act,tid);
+    };
+  });
+  menu.querySelectorAll("a.job-menu-item").forEach(a=>{
+    a.onclick=e=>{ e.stopPropagation(); closeJobActionMenu(); };
+  });
+}
+function toggleJobStageDetail(id){
+  const key=String(id);
+  if(expandedJobStages.has(key)) expandedJobStages.delete(key);
+  else expandedJobStages.add(key);
+  const row=findJobRow(key);
+  const raw=jobItemsById.get(key);
+  if(!row||!raw)return;
+  const v=statusVideoForList(raw);
+  const isExp=expandedJobStages.has(key);
+  const detail=row.querySelector(".job-stage-detail");
+  if(detail){
+    detail.hidden=!isExp;
+    detail.innerHTML=isExp?metricsDetailRowsHtml(buildTaskMetrics(v)):"";
+  }
+  const tbtn=row.querySelector(".job-time-btn");
+  if(tbtn){
+    tbtn.setAttribute("aria-expanded",String(isExp));
+    const caret=tbtn.querySelector(".job-time-caret");
+    if(caret) caret.textContent=isExp?"▴":"▾";
+  }
 }
 if($("#list")){
-  $("#list").addEventListener("scroll",hideJobMetricsPopover,{passive:true});
-  $("#list").addEventListener("mouseleave",hideJobMetricsPopover);
+  $("#list").addEventListener("scroll",closeJobActionMenu,{passive:true});
 }
-document.addEventListener("keydown",e=>{ if(e&&e.key==="Escape")hideJobMetricsPopover(); });
+document.addEventListener("click",e=>{
+  if(!activeJobMenuId)return;
+  if(e.target&&e.target.closest&&(e.target.closest("#jobActionMenu")||e.target.closest(".job-menu-btn")))return;
+  closeJobActionMenu();
+});
+document.addEventListener("keydown",e=>{ if(e&&e.key==="Escape")closeJobActionMenu(); });
 function updateCurrentTaskRowStatus(opts={}){
   if(!data||!data.video)return;
   const v=Object.assign({},data.video,{id:data.video.id||current});
-  applyJobLiveStatus(v,findJobRow(v.id),opts.announce===true);
-  renderTaskMetricsBar();
+  const row=findJobRow(v.id);
+  applyJobLiveStatus(v,row,opts.announce===true);
+  if(row){
+    const grid=row.querySelector(".job-mode-grid");
+    if(grid)grid.outerHTML=jobModeGridHtml(v);
+    if(expandedJobStages.has(String(v.id))){
+      const detail=row.querySelector(".job-stage-detail");
+      if(detail)detail.innerHTML=metricsDetailRowsHtml(buildTaskMetrics(v));
+    }
+  }
 }
 function statusVideoForList(v){
   if(data&&data.video&&String(v.id)===String(current))
@@ -1214,8 +1329,11 @@ function activateSettingsTab(tab,opts={}){
   const target=tab&&tabs.includes(tab)?tab:
     tabs.find(item=>item.id===settingsActiveTabId)||
     tabs.find(item=>item.getAttribute("aria-selected")==="true")||tabs[0];
-  // 用户切换分类时回到面板顶部，避免从长页面中部开始浏览新分类
-  if(target.id!==settingsActiveTabId){ const host=$("#settings"); if(host)host.scrollTop=0; }
+  // 用户切换分类时回到右侧内容顶部，避免从长页面中部开始浏览新分类
+  if(target.id!==settingsActiveTabId){
+    const panels=$("#settingsPanels"); if(panels)panels.scrollTop=0;
+    const host=$("#settings"); if(host)host.scrollTop=0;
+  }
   settingsActiveTabId=target.id;
   tabs.forEach(item=>{
     const on=item===target;
@@ -1233,8 +1351,8 @@ function activateSettingsTab(tab,opts={}){
 function syncSettingsSaveBarVisibility(){
   const bar=document.querySelector("#settings .set-sticky");
   if(!bar)return;
-  const onAccount=settingsActiveTabId==="settingsTab-account";
-  bar.hidden=onAccount&&!settingsDirty;
+  const noSaveTab=settingsActiveTabId==="settingsTab-account"||settingsActiveTabId==="settingsTab-platforms";
+  bar.hidden=noSaveTab&&!settingsDirty;
 }
 function initSettingsTabs(){
   const tabs=settingsTabs(); if(!tabs.length)return;
@@ -2446,8 +2564,7 @@ function clearDeletedTaskView(reason){
   $("#speakerBar").hidden=true; $("#speakerTabs").innerHTML=""; $("#renameSpeaker").hidden=true;
   framesState={vid:null,items:[]}; modelDownloadNote="";
   resetQaRuntime(true); renderQa();
-  hideFramePreview(); hideJobMetricsPopover(); syncExportControls();
-  const tmBar=$("#taskMetricsBar"); if(tmBar){ tmBar.hidden=true; tmBar.innerHTML=""; }
+  hideFramePreview(); closeJobActionMenu(); syncExportControls();
 }
 async function submitDelete(){
   const id=deleteTarget;
@@ -2656,74 +2773,91 @@ async function loadList(){
   if(canPatch){
     d.items.forEach((v,i)=>{
       const el=existing[i];
-      const chip=el.querySelector('.chip-elapsed');
-      if(chip)chip.outerHTML=elapsedChip(v);
-      applyJobLiveStatus(statusVideoForList(v),el,false);
-      const bar=el.querySelector('.bar i'); if(bar)bar.style.width=`${v.progress||0}%`;
+      const sv=statusVideoForList(v);
+      const isExp=expandedJobStages.has(String(v.id));
+      const oldTimeBtn=el.querySelector(".job-time-btn");
+      const nextTimeHtml=jobTimeButtonHtml(sv,isExp);
+      if(oldTimeBtn){
+        if(nextTimeHtml) oldTimeBtn.outerHTML=nextTimeHtml;
+        else oldTimeBtn.remove();
+      }else if(nextTimeHtml){
+        const rightSlot=el.querySelector(".job-top-right");
+        if(rightSlot) rightSlot.insertAdjacentHTML("afterbegin",nextTimeHtml);
+      }
+      const grid=el.querySelector(".job-mode-grid");
+      if(grid) grid.outerHTML=jobModeGridHtml(sv);
+      applyJobLiveStatus(sv,el,false);
+      const bar=el.querySelector(".bar i"); if(bar)bar.style.width=`${v.progress||0}%`;
+      if(isExp){
+        const detail=el.querySelector(".job-stage-detail");
+        if(detail)detail.innerHTML=metricsDetailRowsHtml(buildTaskMetrics(sv));
+      }
+      const tbtn=el.querySelector(".job-time-btn");
+      if(tbtn)tbtn.onclick=e=>{ e.stopPropagation(); toggleJobStageDetail(v.id); };
     });
     syncJobActive(box);
   }else box.innerHTML=d.items.map(v=>{
-    const canPause=ACTIVE.includes(v.status), isPaused=v.status==='paused';
-    const canReprocess=['done','failed','interrupted','awaiting_confirm'].includes(v.status);
-    const srcUrl=externalUrl(v.source);   // 本地文件任务为空，不显示原链接
-    const statusText=jobLiveStatus(statusVideoForList(v));
-    const sourceLink=srcUrl?`<a class="job-act job-link" href="${esc(srcUrl)}" target="_blank" rel="noopener noreferrer"
-          title="打开原始页面" aria-label="打开原始页面（新标签）">
-          <svg class="ico"><use href="#i-link"/></svg></a>`:'';
-    const actions=`
-      <div class="job-acts">
-        ${canReprocess?`<button class="job-act reprocess" data-act="reprocess" data-id="${v.id}"
-          title="重新处理（可换引擎）" aria-label="重新处理">
-          <svg class="ico"><use href="#i-refresh"/></svg></button>`:''}
-        <button class="job-act ${isPaused?'paused':''}" data-act="pause" data-id="${v.id}"
-          title="${isPaused?'继续任务':'暂停任务'}" aria-label="${isPaused?'继续任务':'暂停任务'}"
-          ${canPause||isPaused?'':'disabled'}>
-          <svg class="ico"><use href="#${isPaused?'i-play':'i-pause'}"/></svg></button>
-        ${sourceLink}
-        <button class="job-act" data-act="reveal" data-id="${v.id}"
-          title="打开所在文件夹" aria-label="打开所在文件夹">
-          <svg class="ico"><use href="#i-folder"/></svg></button>
-        <button class="job-act danger" data-act="del" data-id="${v.id}"
-          title="删除任务及结果" aria-label="删除任务">
-          <svg class="ico"><use href="#i-trash"/></svg></button>
-      </div>`;
-    return `<div class="job" data-id="${v.id}" data-status="${v.status}" data-queue-position="${v.queue_position||''}" data-cover="${esc(v.cover_path||'')}" role="listitem" tabindex="0"
+    const sv=statusVideoForList(v);
+    const canPause=ACTIVE.includes(v.status), isPaused=v.status==="paused";
+    const statusText=jobLiveStatus(sv);
+    const isExp=expandedJobStages.has(String(v.id));
+    const metaSub=[platformLabel(v.platform),v.duration?fmt(v.duration):""].filter(Boolean).join(" · ");
+    const quickPause=(canPause||isPaused)?`<button type="button" class="job-act ${isPaused?"paused":""}" data-act="pause" data-id="${v.id}"
+      title="${isPaused?"继续任务":"暂停任务"}" aria-label="${isPaused?"继续任务":"暂停任务"}">
+      <svg class="ico"><use href="#${isPaused?"i-play":"i-pause"}"/></svg></button>`:"";
+    const stageDetailHtml=isExp?metricsDetailRowsHtml(buildTaskMetrics(sv)):"";
+    return `<div class="job" data-id="${v.id}" data-status="${v.status}" data-queue-position="${v.queue_position||""}" data-cover="${esc(v.cover_path||"")}" role="listitem" tabindex="0"
          aria-label="打开任务 ${esc(v.title||v.source)}">
-      <div class="job-cover"><img src="/api/videos/${v.id}/cover?v=${encodeURIComponent(v.cover_path||'placeholder')}" alt="" loading="lazy" /></div>
-      <div class="job-main">
-        <div class="t" title="${esc(v.title||v.source)}">${esc(v.title||v.source)}</div>
-        <div class="m"><span class="chip ${v.status}">${STATUS[v.status]||v.status}</span>${queueChip(v)}
-          <span>${esc(platformLabel(v.platform))}</span><span>${v.duration?fmt(v.duration):''}</span>${elapsedChip(v)}</div>
-        <div class="job-live" title="${esc(statusText)}" aria-live="off">${esc(statusText)}</div>
-        ${v.status==='done'?'':`<div class="bar"><i style="width:${v.progress||0}%"></i></div>`}
-        ${actions}
+      <div class="job-top">
+        <div class="job-meta-left">
+          <span class="chip ${v.status}">${STATUS[v.status]||v.status}</span>${queueChip(v)}
+          <span class="job-meta-sub">${esc(metaSub)}</span>
+        </div>
+        <div class="job-top-right">
+          ${jobTimeButtonHtml(sv,isExp)}
+          ${quickPause}
+          <button type="button" class="job-act job-menu-btn" data-menu-id="${v.id}" title="更多操作（或右键卡片）" aria-label="更多操作" aria-haspopup="menu">
+            <svg class="ico"><use href="#i-more"/></svg>
+          </button>
+        </div>
       </div>
+      <div class="job-mid">
+        <div class="job-cover"><img src="/api/videos/${v.id}/cover?v=${encodeURIComponent(v.cover_path||"placeholder")}" alt="" loading="lazy" /></div>
+        <div class="job-main">
+          <div class="t" title="${esc(v.title||v.source)}">${esc(v.title||v.source)}</div>
+          <div class="job-live" title="${esc(statusText)}" aria-live="off"${statusText&&ACTIVE.includes(v.status)?"":" hidden"}>${esc(statusText)}</div>
+        </div>
+      </div>
+      ${jobModeGridHtml(sv)}
+      ${v.status==="done"?"":`<div class="bar"><i style="width:${v.progress||0}%"></i></div>`}
+      <div class="job-stage-detail"${isExp?"":" hidden"}>${stageDetailHtml}</div>
     </div>`;
   }).join("");
   syncJobActive(box);
   box.querySelectorAll(".job").forEach(el=>{
-    el.onclick=()=>{ hideJobMetricsPopover(); select(el.dataset.id).catch(e=>toast("打开任务失败："+e.message,"warn")); };
+    el.onclick=()=>{ closeJobActionMenu(); select(el.dataset.id).catch(e=>toast("打开任务失败："+e.message,"warn")); };
     el.onkeydown=e=>{if(e.target!==el)return;if(e.key==="Enter"||e.key===" "){e.preventDefault();
-      hideJobMetricsPopover();
+      closeJobActionMenu();
       select(el.dataset.id).catch(err=>toast("打开任务失败："+err.message,"warn"));}};
-    const liveEl=el.querySelector(".job-live");
-    if(liveEl){
-      liveEl.onmouseenter=()=>showJobMetricsPopover(el.dataset.id,el);
-      liveEl.onmouseleave=()=>hideJobMetricsPopover();
-    }
-    const elapsedEl=el.querySelector(".chip-elapsed");
-    if(elapsedEl){
-      elapsedEl.onmouseenter=()=>showJobMetricsPopover(el.dataset.id,el);
-      elapsedEl.onmouseleave=()=>hideJobMetricsPopover();
-    }
+    el.oncontextmenu=e=>{
+      e.preventDefault();
+      openJobActionMenu(el.dataset.id,e.clientX,e.clientY);
+    };
   });
-  // 操作按钮：阻止冒泡，避免触发行选中（原链接是 <a>，单独绑定，不能进 jobAction）
-  box.querySelectorAll("button.job-act").forEach(btn=>{
-    btn.onclick=e=>{e.stopPropagation(); jobAction(btn.dataset.act,btn.dataset.id);};
+  box.querySelectorAll("button.job-time-btn").forEach(btn=>{
+    btn.onclick=e=>{ e.stopPropagation(); toggleJobStageDetail(btn.dataset.toggleStage); };
   });
-  // 原链接：新标签打开原页面；阻止冒泡，点到链接不改变当前任务
-  box.querySelectorAll(".job-link").forEach(a=>{
-    a.onclick=e=>{e.stopPropagation();};
+  box.querySelectorAll("button.job-menu-btn").forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const id=btn.dataset.menuId;
+      if(activeJobMenuId===String(id)){ closeJobActionMenu(); return; }
+      const rect=btn.getBoundingClientRect();
+      openJobActionMenu(id,rect.right-184,rect.bottom+4);
+    };
+  });
+  box.querySelectorAll("button.job-act[data-act]").forEach(btn=>{
+    btn.onclick=e=>{ e.stopPropagation(); closeJobActionMenu(); jobAction(btn.dataset.act,btn.dataset.id); };
   });
   // CSP 清理：封面加载失败只降透明度，保留元素，不在模板里写内联 onerror
   box.querySelectorAll(".job-cover img").forEach(img=>{
@@ -2812,8 +2946,7 @@ function clearSelectedTaskView(){
   $("#speakerBar").hidden=true; $("#speakerTabs").innerHTML=""; $("#renameSpeaker").hidden=true;
   framesState={vid:null,items:[]}; modelDownloadNote="";
   resetQaRuntime(true); renderQa();
-  hideFramePreview(); hideJobMetricsPopover(); syncExportControls();
-  const tmBar=$("#taskMetricsBar"); if(tmBar){ tmBar.hidden=true; tmBar.innerHTML=""; }
+  hideFramePreview(); closeJobActionMenu(); syncExportControls();
   showPlayerPh("视频准备中…");
 }
 async function select(id, opts={}){
@@ -3636,7 +3769,6 @@ function renderAssetPreview(){
 function render(){
   syncTabSelection();          // 高亮/aria/占位符始终跟随 tab，重绘不得留下旧视图高亮
   updateCurrentTaskRowStatus();
-  renderTaskMetricsBar();
   if(!data)return;
   renderAssetPreview();
   renderDescription();
@@ -3936,7 +4068,13 @@ function nearestFrame(t, frameName){
   }
   return best;
 }
+const visualExpandedKeys=new Set();
+let visualExpandAll=false;
+function visualRowKey(b){
+  return `${b._kind||"ocr"}:${b._i!=null?b._i:""}:${b.frame||""}:${b.start!=null?b.start:""}`;
+}
 function visualRowHtml(b){
+  const opts=arguments[1]||{};
   const source=b._kind==="visual"?"画面语义":"画面文字";
   const assetIndex=assetIndexForItem(b);
   const image=assetIndex!==null;
@@ -3962,20 +4100,36 @@ function visualRowHtml(b){
     previewAttr=` data-frame="${esc(thumb.url)}"${Number.isFinite(previewEnd)?` data-frame-end="${previewEnd}"`:""}`;
   }
   const hasStart=b.start!==null&&b.start!==undefined&&b.start!==""&&Number.isFinite(Number(b.start));
-  const position=image?`data-asset-index="${assetIndex}"`:(hasStart?`data-t="${b.start}"`:"");
+  const endAttr=Number.isFinite(previewEnd)?` data-end="${previewEnd}"`:"";
+  const position=image?`data-asset-index="${assetIndex}"`:(hasStart?`data-t="${b.start}"${endAttr}`:"");
   const tsText=image?assetLabel:(hasStart?fmt(b.start):"—");
   const ts=image?`<span class="asset-ref">${esc(assetLabel)}</span>`:
     (hasStart?fmt(b.start):'<span class="asset-ref">—</span>');
-  const capSnippet=String(b.text||"").replace(/\s+/g," ").trim().slice(0,90);
+  const rawText=String(b.text||"");
+  const capSnippet=rawText.replace(/\s+/g," ").trim().slice(0,90);
   const thumbCaption=`${tsText} · ${source}${capSnippet?`：${capSnippet}`:""}`;
-  const leftCol=thumbImgSrc
-    ?`<div class="visual-thumb-col"><button type="button" class="visual-thumb" data-lightbox-src="${esc(thumbImgSrc)}" data-lightbox-ts="${esc(tsText)}" data-lightbox-caption="${esc(thumbCaption)}" title="点击放大查看画面" aria-label="点击放大查看 ${esc(tsText)} 画面"><img src="${esc(thumbImgSrc)}" alt="${esc(thumbLabel||tsText)}" loading="lazy" /><span class="visual-thumb-zoom" aria-hidden="true"><svg class="ico sm"><use href="#i-maximize"/></svg></span></button><div class="ts">${ts}</div></div>`
+  const rowKey=visualRowKey(b);
+  const isLong=rawText.length>90||rawText.split("\n").length>4;
+  const isExpanded=visualExpandAll||visualExpandedKeys.has(rowKey);
+  const expandBtn=isLong?`<button type="button" class="visual-expand-btn" data-expand-key="${esc(rowKey)}" aria-expanded="${String(isExpanded)}">${isExpanded?"收起 ▴":"展开全部 ▾"}</button>`:"";
+  const thumbBtn=thumbImgSrc
+    ?`<button type="button" class="visual-thumb" data-lightbox-src="${esc(thumbImgSrc)}" data-lightbox-ts="${esc(tsText)}" data-lightbox-caption="${esc(thumbCaption)}" title="点击放大查看画面" aria-label="点击放大查看 ${esc(tsText)} 画面"><img src="${esc(thumbImgSrc)}" alt="${esc(thumbLabel||tsText)}" loading="lazy" /><span class="visual-thumb-zoom" aria-hidden="true"><svg class="ico sm"><use href="#i-maximize"/></svg></span></button>`
+    :"";
+  const textBody=`<div class="txt"><div class="visual-meta"><span class="src-tag src-${b._kind}">${source}</span>${frame}</div><span class="visual-text${isLong&&!isExpanded?" clamped":""}">${esc(rawText)}</span>${verbatim?`<span class="visual-verbatim">${verbatim}</span>`:""}${expandBtn}</div>`;
+  if(opts.fused){
+    return `<div class="row fused-visual-row" ${position} data-src="${b._kind}"${previewAttr}>
+      <div class="ts">${ts}</div>
+      <div class="fused-visual-card">${thumbBtn}${textBody}</div>
+    </div>`;
+  }
+  const leftCol=thumbBtn
+    ?`<div class="visual-thumb-col">${thumbBtn}<div class="ts">${ts}</div></div>`
     :`<div class="ts">${ts}</div>`;
-  return `<div class="row visual-row${thumbImgSrc?" has-thumb":""}" ${position} data-src="${b._kind}"${previewAttr}>
+  return `<div class="row visual-row${thumbBtn?" has-thumb":""}" ${position} data-src="${b._kind}"${previewAttr}>
     ${leftCol}
-    <div class="txt"><div class="visual-meta"><span class="src-tag src-${b._kind}">${source}</span>${frame}</div><span class="visual-text">${esc(b.text)}</span>${verbatim?`<span class="visual-verbatim">${verbatim}</span>`:""}</div></div>`;
+    ${textBody}</div>`;
 }
-let visualFilterMode="all";
+let visualFilterMode="ocr";
 let visualScopeAll=false;
 function fusedTimeline(scope){
   const items=[];
@@ -3989,10 +4143,11 @@ function fusedTimeline(scope){
 function fusedRowHtml(item){
   if(item._kind==="asr"){
     if(isDynamicSubtitle(item)) return dynamicSubtitleRowHtml(item, item._i);
-    return `<div class="row" data-t="${item.start}"><div class="ts">${fmt(item.start)}</div>
+    const endAttr=Number.isFinite(Number(item.end))?` data-end="${Number(item.end)}"`:"";
+    return `<div class="row" data-t="${item.start}"${endAttr}><div class="ts">${fmt(item.start)}</div>
       <div class="txt"><span class="src-tag">语音</span>${item.speaker!==null&&item.speaker!==undefined?`<span class="spk" data-speaker-id="${esc(String(item.speaker))}" title="点击改名">${esc(speakerLabel(item.speaker))}</span>`:""}${esc(item.text)}</div></div>`;
   }
-  return visualRowHtml(item);
+  return visualRowHtml(item,{fused:true});
 }
 // 画面类错误前缀去重：后端错误可能已带新旧术语的失败前缀，前端不再重复拼接
 const VISUAL_ERROR_RENAMES = [
@@ -4041,24 +4196,49 @@ function renderVisualView(){
   }
   const scope=(multiSlide&&visualScopeAll)?{kind:"all",key:"all"}:carouselScope();
   const vfBar=$("#visualFilterBar");
-  if(vfBar)vfBar.hidden=false;
+  const allVisual=visualTimeline().filter(item=>visualInCurrentScope(item,scope));
+  const ocrItems=allVisual.filter(it=>it._kind==="ocr");
+  const visItems=allVisual.filter(it=>it._kind==="visual");
+  const fusedItems=fusedTimeline(scope);
+  if(visualFilterMode!=="ocr"&&visualFilterMode!=="visual"&&visualFilterMode!=="fused"){
+    visualFilterMode="ocr";
+  }
+  if(vfBar){
+    vfBar.hidden=false;
+    const labels={
+      ocr:`画面文字 (${ocrItems.length})`,
+      visual:`画面语义 (${visItems.length})`,
+      fused:`语音+画面 (${fusedItems.length})`
+    };
+    vfBar.querySelectorAll(".vf-pill[data-vf]").forEach(btn=>{
+      const m=btn.dataset.vf;
+      if(labels[m]) btn.textContent=labels[m];
+      const on=m===visualFilterMode;
+      btn.classList.toggle("on",on);
+      btn.setAttribute("aria-pressed",String(on));
+    });
+    const expAllBtn=$("#visualExpandAllBtn");
+    if(expAllBtn){
+      expAllBtn.textContent=visualExpandAll?"全部收起":"全部展开";
+      expAllBtn.classList.toggle("on",visualExpandAll);
+      expAllBtn.setAttribute("aria-pressed",String(visualExpandAll));
+    }
+  }
   if(visualFilterMode==="fused"){
-    const merged=fusedTimeline(scope);
-    if(merged.length) parts.push(merged.map(fusedRowHtml).join(""));
+    if(fusedItems.length) parts.push(fusedItems.map(fusedRowHtml).join(""));
     else if(!parts.length) parts.push('<div class="empty">暂无语音或画面内容</div>');
   }else{
-    let timeline=visualTimeline().filter(item=>visualInCurrentScope(item,scope));
-    if(visualFilterMode==="ocr") timeline=timeline.filter(it=>it._kind==="ocr");
-    else if(visualFilterMode==="visual") timeline=timeline.filter(it=>it._kind==="visual");
-    if(timeline.length) parts.push(timeline.map(visualRowHtml).join(""));
+    const timeline=visualFilterMode==="visual"?visItems:ocrItems;
+    if(timeline.length) parts.push(timeline.map(it=>visualRowHtml(it)).join(""));
     else if(!parts.length){
-      const empty=scope.kind==="asset"?"当前素材暂无画面文字或画面语义":
-        (scope.kind==="video"?"当前主视频暂无画面文字或画面语义":"暂无画面文字或画面语义");
+      const empty=visualFilterMode==="visual"
+        ?"暂无画面语义内容（未开启画面语义或当前素材无结果）"
+        :(scope.kind==="asset"?"当前素材暂无画面文字":(scope.kind==="video"?"当前主视频暂无画面文字":"暂无画面文字"));
       parts.push(`<div class="empty">${empty}</div>`);
     }
   }
   setPaneContent("ocr",paneFrame(parts.join("")),pane=>{
-    bindRows(); bindFramePreview(pane);
+    bindRows(); bindFramePreview(pane); syncPaneBuffers();
     const quickOcr=pane.querySelector("#quickRunOcrBtn");
     if(quickOcr)quickOcr.onclick=async()=>{
       await openReprocessDialog(current);
@@ -4912,25 +5092,51 @@ $("#player").addEventListener("seeking",()=>{followSuppressedUntil=Number.POSITI
 $("#player").addEventListener("seeked",()=>{followSuppressedUntil=performance.now()+1000;});
 $("#player").addEventListener("timeupdate",()=>{
   const player=$("#player");
-  if(tab!=="asr"||!data||searchActive)return;
-  const t=player.currentTime; let activeIdx=null;
-  // 动态字幕的 start/end 是附属视频片段内时间，不属于主视频时间轴
-  data.segments.forEach((s,i)=>{
-    if(isDynamicSubtitle(s))return;
-    if(s.start<=t&&t<=s.end+0.3)activeIdx=s.idx??i;
-  });
-  document.querySelectorAll("#pane .row").forEach(el=>
-    el.classList.toggle("on",Number(el.dataset.i)===activeIdx));
+  if((tab!=="asr"&&tab!=="ocr")||!data||searchActive)return;
+  const t=player.currentTime;
+  if(tab==="asr"){
+    let activeIdx=null;
+    // 动态字幕的 start/end 是附属视频片段内时间，不属于主视频时间轴
+    data.segments.forEach((s,i)=>{
+      if(isDynamicSubtitle(s))return;
+      if(s.start<=t&&t<=s.end+0.3)activeIdx=s.idx??i;
+    });
+    document.querySelectorAll("#pane .row").forEach(el=>
+      el.classList.toggle("on",Number(el.dataset.i)===activeIdx));
+    if(player.paused||player.seeking||!followEnabled||
+       performance.now()<followSuppressedUntil||activeIdx===lastActiveIdx)return;
+    lastActiveIdx=activeIdx;
+    centerActiveSubtitle();
+    return;
+  }
+  // 画面转写（画面文字 / 画面语义 / 语音+画面融合）同步跟播高亮与自动居中滚动
+  const rows=[...document.querySelectorAll("#pane .row[data-t]")];
+  let activeEl=null;
+  for(const el of rows){
+    const start=Number(el.dataset.t);
+    if(!Number.isFinite(start))continue;
+    const endRaw=el.dataset.end??el.dataset.frameEnd;
+    const end=endRaw!==undefined&&endRaw!==""?Number(endRaw):NaN;
+    if(Number.isFinite(end)&&start<=t&&t<=end+0.3){ activeEl=el; }
+  }
+  if(!activeEl){
+    for(const el of rows){
+      const start=Number(el.dataset.t);
+      if(Number.isFinite(start)&&start<=t+0.15) activeEl=el;
+    }
+  }
+  document.querySelectorAll("#pane .row").forEach(el=>el.classList.toggle("on",el===activeEl));
+  const activeKey=activeEl?`ocr:${rows.indexOf(activeEl)}:${activeEl.dataset.t}`:null;
   if(player.paused||player.seeking||!followEnabled||
-     performance.now()<followSuppressedUntil||activeIdx===lastActiveIdx)return;
-  lastActiveIdx=activeIdx;
+     performance.now()<followSuppressedUntil||activeKey===lastActiveIdx)return;
+  lastActiveIdx=activeKey;
   centerActiveSubtitle();
 });
 $("#pane").addEventListener("scroll",()=>{
   refreshFramePreview();
   if(viewState[tab]) viewState[tab].scrollTop=$("#pane").scrollTop||0;
   if(followScroll)return;
-  if(tab!=="asr"||searchActive){ $("#followCurrent").hidden=true; return; }
+  if((tab!=="asr"&&tab!=="ocr")||searchActive){ $("#followCurrent").hidden=true; return; }
   followEnabled=false; $("#followCurrent").hidden=false;
 });
 $("#followCurrent").onclick=()=>{
@@ -8175,8 +8381,9 @@ function searchDraft(){
 /* ---- 运行环境体检 / 存储清理 / 说话人模型 ---- */
 let envLoaded=false, storageLoaded=false, diaLoaded=false, diaTimer=null;
 let searchProvidersLoaded=false;
-function envRow(key,value,cls){
-  return `<div class="env-row"><span class="k">${key}</span><span class="v ${cls||""}">${value}</span></div>`;
+function envChipHtml(key,value,cls,titleText){
+  const tip=titleText?` title="${esc(titleText)}"`:"";
+  return `<div class="env-chip ${cls||""}"${tip}><span class="env-chip-head"><i class="env-dot" aria-hidden="true"></i><span class="env-chip-k">${esc(key)}</span></span><span class="env-chip-v">${value}</span></div>`;
 }
 function renderEnvironment(env){
   const box=$("#envStatus"); if(!box)return;
@@ -8184,8 +8391,9 @@ function renderEnvironment(env){
     box.innerHTML='<span class="env-err">环境检测结果不可用</span>';
     return;
   }
-  const rows=[];
-  const FFMPEG_NOTE=" · 音视频处理组件";
+  let okCount=0, totalCount=0;
+  const track=(cls)=>{ totalCount++; if(cls==="env-ok")okCount++; };
+
   const gpu=env.gpu||{};
   const gpuRequested=String(gpu.requested_device||"auto");
   const gpuEffective=String(gpu.effective_device||(gpu.cuda_available?"cuda":"cpu"));
@@ -8193,71 +8401,86 @@ function renderEnvironment(env){
   const gpuReason=String(gpu.fallback_reason||"");
   const gpuName=esc(gpu.device_name||"NVIDIA GPU");
   const gpuCount=Number(gpu.device_count)||1;
-  let gpuValue, gpuCls;
+  let gpuValue, gpuCls, gpuTip="";
   if(!gpu.requested_device){
-    gpuValue=gpu.cuda_available
-      ? `可用 · ${gpuName}（${gpuCount} 个）`
-      : `不可用 · 回退 CPU/${esc(gpu.recommended_compute||"int8")}${gpuReason?`（${esc(gpuReason)}）`:""}`;
+    gpuValue=gpu.cuda_available?`${gpuName}${gpuCount>1?`×${gpuCount}`:""}`:`CPU/${esc(gpu.recommended_compute||"int8")}`;
     gpuCls=gpu.cuda_available?"env-ok":"env-warn";
+    gpuTip=gpuReason;
   }else if(gpu.usable===false){
-    gpuValue=`不可用${gpuReason?`（${esc(gpuReason)}）`:""} · 已强制 GPU，转写会报错`;
+    gpuValue="GPU 不可用";
     gpuCls="env-err";
+    gpuTip=`已强制 GPU，转写将报错${gpuReason?`：${gpuReason}`:""}`;
   }else if(gpuEffective==="cuda"){
-    gpuValue=`可用 · ${gpuName}（${gpuCount} 个） · 使用 GPU/${esc(gpuCompute)}`;
+    gpuValue=`${gpuName} · ${esc(gpuCompute)}`;
     gpuCls="env-ok";
   }else if(gpuRequested==="cpu"){
-    gpuValue=(gpu.cuda_available?`可用 · ${gpuName} · `:"不可用 · ")+
-      `已选择 CPU，使用 CPU/${esc(gpuCompute)}`;
+    gpuValue=`CPU/${esc(gpuCompute)}`;
     gpuCls="env-ok";
+    gpuTip=`已选择 CPU，使用 CPU/${esc(gpuCompute)}`;
   }else{
-    gpuValue=`不可用${gpuReason?`（${esc(gpuReason)}）`:""} · 使用 CPU/${esc(gpuCompute)}`;
+    gpuValue=`CPU/${esc(gpuCompute)}`;
     gpuCls=gpu.status==="error"?"env-err":"env-warn";
+    gpuTip=`不可用${gpuReason?`（${gpuReason}）`:""} · 使用 CPU/${esc(gpuCompute)}`;
   }
-  rows.push(envRow("GPU / CUDA", gpuValue, gpuCls));
+  track(gpuCls);
+
   const ocrEff=String(gpu.ocr_effective_device||(gpu.ocr_gpu_available&&gpuRequested!=="cpu"?"cuda":"cpu"));
   const ocrSide=Number(gpu.ocr_det_limit_side_len)||(ocrEff==="cuda"?1280:960);
-  const ocrGpuReady=!!gpu.ocr_gpu_available;
-  const ocrVal=ocrEff==="cuda"
-    ? `GPU 加速已启用（${ocrSide}px 高清）`
-    : (ocrGpuReady&&gpuRequested==="cpu"
-      ? `CPU 模式（${ocrSide}px，因已选择 CPU 设备）`
-      : `CPU 模式（${ocrSide}px，未启用 GPU OCR）`);
-  rows.push(envRow("画面文字 OCR", ocrVal, ocrEff==="cuda"?"env-ok":"env-warn"));
+  const ocrCls=ocrEff==="cuda"?"env-ok":"env-warn";
+  const ocrVal=ocrEff==="cuda"?`GPU ${ocrSide}px`:`CPU ${ocrSide}px`;
+  track(ocrCls);
+
   const ocrSub=$("#ocrRuntimeSub");
   if(ocrSub){
     ocrSub.dataset.device=ocrEff==="cuda"?`GPU ${ocrSide}px`:`CPU ${ocrSide}px`;
     ocrSub.textContent=`本地 ONNX · 当前 ${ocrSub.dataset.device}`;
   }
   updateSettingsSectionBadges();
+
+  const hwChips=[
+    envChipHtml("GPU / CUDA", gpuValue, gpuCls, gpuTip),
+    envChipHtml("画面文字 OCR", ocrVal, ocrCls, ocrEff==="cuda"?"GPU 高清推理":"CPU 模式")
+  ];
+
   const ffmpeg=env.ffmpeg||{};
-  rows.push(envRow("ffmpeg",
-    ffmpeg.ok?`${esc(ffmpeg.version||"已安装")}${FFMPEG_NOTE}`:"未找到",
-    ffmpeg.ok?"env-ok":"env-warn"));
+  const ffCls=ffmpeg.ok?"env-ok":"env-warn";
+  track(ffCls);
+  const depChips=[
+    envChipHtml("ffmpeg", ffmpeg.ok?esc(ffmpeg.version||"可用"):"未找到", ffCls, "音视频处理组件")
+  ];
   [["ffprobe","ffprobe"],["curl","curl"],["yt_dlp","yt-dlp"],["edge","Edge"]].forEach(([key,name])=>{
     const item=env[key]||{};
-    rows.push(envRow(name,item.ok?"可用":"未找到",item.ok?"env-ok":"env-warn"));
+    const cls=item.ok?"env-ok":"env-warn";
+    track(cls);
+    depChips.push(envChipHtml(name, item.ok?"可用":"未找到", cls));
   });
+
   const whisper=Array.isArray(env.whisper_models)?env.whisper_models:[];
   const whisperReady=whisper.length>0&&whisper.every(m=>m.complete);
-  rows.push(envRow("本地 Whisper",
-    whisper.length?whisper.map(m=>`${esc(m.name||"")}${m.complete?"":"（不完整）"}`).join(" · "):"未检测到已下载模型",
-    whisperReady?"env-ok":"env-warn"));
+  const wCls=whisperReady?"env-ok":"env-warn";
+  track(wCls);
   const diarization=Array.isArray(env.diarization_models)?env.diarization_models:[];
-  const diaState=m=>{
-    if(!m.exists)return "（缺失）";
-    if(m.sha256_ok===false)return "（校验失败，请重新下载）";
-    if(m.sha256_ok===true)return "（校验通过）";
-    return "";
-  };
   const diaCorrupt=diarization.some(m=>m.exists&&m.sha256_ok===false);
-  rows.push(envRow("说话人模型",
-    env.diarization_ready?"已就绪":(diarization.length
-      ?diarization.map(m=>`${esc(m.name||m.filename||"")}${diaState(m)}`).join(" · ")
-      :"未检测到"),
-    env.diarization_ready?"env-ok":(diaCorrupt?"env-err":"env-warn")));
+  const dCls=env.diarization_ready?"env-ok":(diaCorrupt?"env-err":"env-warn");
+  track(dCls);
+  const modelChips=[
+    envChipHtml("本地 Whisper", whisper.length?(whisperReady?"已就绪":"不完整"):"未下载", wCls, whisper.map(m=>m.name||"").join(" · ")),
+    envChipHtml("说话人模型", env.diarization_ready?"已就绪":(diaCorrupt?"校验失败":"未下载"), dCls)
+  ];
+
+  const summaryPill=$("#envSummaryPill");
+  if(summaryPill){
+    summaryPill.textContent=`${okCount}/${totalCount} 就绪`;
+    summaryPill.classList.toggle("warn",okCount<totalCount);
+  }
+
   const paths=env.paths||{};
-  if(paths.models)rows.push(envRow("模型目录",esc(paths.models)));
-  box.innerHTML=rows.join("");
+  const pathHtml=paths.models?`<div class="env-path-line">模型目录：${esc(paths.models)}</div>`:"";
+  box.innerHTML=
+    `<div class="env-grid">${hwChips.join("")}</div>`+
+    `<div class="env-group-label">核心依赖组件</div><div class="env-grid deps">${depChips.join("")}</div>`+
+    `<div class="env-group-label">本地模型</div><div class="env-grid">${modelChips.join("")}</div>`+
+    pathHtml;
   envLoaded=true;
 }
 function renderStorage(storage){
@@ -8266,19 +8489,32 @@ function renderStorage(storage){
     box.innerHTML='<span class="env-warn">磁盘统计不可用</span>';
     return;
   }
-  const rows=[
-    envRow("原视频",fmtBytes(storage.videos_bytes)),
-    envRow("音频",fmtBytes(storage.audio_bytes)),
-    envRow("抽帧",fmtBytes(storage.frames_bytes)),
-    envRow("封面",fmtBytes(storage.cover_bytes)),
-    envRow("数据库",fmtBytes(storage.db_bytes)),
-    envRow("模型",fmtBytes(storage.models_bytes)),
-    envRow("合计",fmtBytes(storage.total_bytes))
+  const total=Math.max(1,Number(storage.total_bytes)||0);
+  const models=Number(storage.models_bytes)||0;
+  const videos=Number(storage.videos_bytes)||0;
+  const media=(Number(storage.audio_bytes)||0)+(Number(storage.frames_bytes)||0);
+  const other=(Number(storage.cover_bytes)||0)+(Number(storage.db_bytes)||0);
+  const pct=v=>v>0?Math.max(2,Math.round((v/total)*100)):0;
+  const barHtml=`<div class="storage-bar" aria-hidden="true">`+
+    `<span class="storage-seg models" style="width:${pct(models)}%"></span>`+
+    `<span class="storage-seg videos" style="width:${pct(videos)}%"></span>`+
+    `<span class="storage-seg media" style="width:${pct(media)}%"></span>`+
+    `<span class="storage-seg other" style="width:${pct(other)}%"></span>`+
+    `</div>`;
+  const chip=(k,v,cls)=>`<span class="storage-chip${cls?` ${cls}`:""}">${k} <b>${esc(v)}</b></span>`;
+  const chips=[
+    chip("合计",fmtBytes(storage.total_bytes)),
+    chip("模型",fmtBytes(storage.models_bytes)),
+    chip("原视频",fmtBytes(storage.videos_bytes)),
+    chip("音频",fmtBytes(storage.audio_bytes)),
+    chip("抽帧",fmtBytes(storage.frames_bytes)),
+    chip("封面",fmtBytes(storage.cover_bytes)),
+    chip("数据库",fmtBytes(storage.db_bytes))
   ];
-  if(Number(storage.reclaimable_bytes)>0)
-    rows.push(envRow("可清理",
-      `${fmtBytes(storage.reclaimable_bytes)}（${Number(storage.completed_tasks)||0} 个已完成任务）`,"env-warn"));
-  box.innerHTML=rows.join("");
+  if(Number(storage.reclaimable_bytes)>0){
+    chips.push(chip("可清理",`${fmtBytes(storage.reclaimable_bytes)}（${Number(storage.completed_tasks)||0} 个已完成任务）`,"reclaim"));
+  }
+  box.innerHTML=barHtml+`<div class="storage-chips">${chips.join("")}</div>`;
   storageLoaded=true;
 }
 async function loadEnvironment(){
@@ -10292,15 +10528,28 @@ if($("#visualFilterBar"))$("#visualFilterBar").addEventListener("click",e=>{
     renderVisualView();
     return;
   }
-  visualFilterMode=btn.dataset.vf||"all";
-  $("#visualFilterBar").querySelectorAll(".vf-pill:not(.vf-scope)").forEach(el=>{
-    const on=el===btn;
-    el.classList.toggle("on",on);
-    el.setAttribute("aria-pressed",String(on));
-  });
+  if(btn.id==="visualExpandAllBtn"){
+    visualExpandAll=!visualExpandAll;
+    if(!visualExpandAll) visualExpandedKeys.clear();
+    renderVisualView();
+    return;
+  }
+  visualFilterMode=btn.dataset.vf||"ocr";
+  lastActiveIdx=null;
   renderVisualView();
 });
 $("#pane").addEventListener("click",e=>{
+  const expBtn=e.target&&e.target.closest?e.target.closest(".visual-expand-btn"):null;
+  if(expBtn){
+    e.stopPropagation();
+    const key=expBtn.dataset.expandKey;
+    if(key){
+      if(visualExpandedKeys.has(key)) visualExpandedKeys.delete(key);
+      else visualExpandedKeys.add(key);
+      renderVisualView();
+    }
+    return;
+  }
   const spk=e.target&&e.target.closest?e.target.closest(".spk[data-speaker-id]"):null;
   if(!spk)return;
   e.stopPropagation();

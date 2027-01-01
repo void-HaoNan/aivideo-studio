@@ -1,0 +1,53 @@
+{
+  "ok": true,
+  "steps": [
+    {
+      "name": "bundle",
+      "ok": true
+    },
+    {
+      "name": "locate",
+      "ok": true
+    },
+    {
+      "name": "skill",
+      "ok": true
+    },
+    {
+      "name": "audit",
+      "ok": true
+    },
+    {
+      "name": "start",
+      "ok": true
+    },
+    {
+      "name": "health",
+      "ok": true
+    },
+    {
+      "name": "self_check",
+      "ok": true
+    },
+    {
+      "name": "stop",
+      "ok": true
+    }
+  ],
+  "root": "D:\\AI-video",
+  "dist": "D:\\AI-video\\dist\\AIVideoStudio",
+  "data_dir": "C:\\Users\\21903\\AppData\\Local\\Temp\\aivideo_gate_lqquv3w7",
+  "port": 8123,
+  "exe": "D:\\AI-video\\dist\\AIVideoStudio\\AIVideoStudio.exe",
+  "dist_audit": {
+    "ok": true,
+    "summary": {
+      "total": 41,
+      "passed": 41,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "url": "http://127.0.0.1:8123/healthz",
+  "self_check": "gate-report-2.1.1.json.self-check.json"
+}

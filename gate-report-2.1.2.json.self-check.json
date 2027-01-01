@@ -1,0 +1,47 @@
+{
+  "ok": true,
+  "frozen": true,
+  "executable": "D:\\AI-video\\dist\\AIVideoStudio\\AIVideoStudio.exe",
+  "imports": {
+    "av": {
+      "ok": true,
+      "version": "16.1.0"
+    },
+    "faster_whisper": {
+      "ok": true,
+      "version": "1.2.1"
+    },
+    "onnxruntime": {
+      "ok": true,
+      "version": "1.32.0"
+    },
+    "rapidocr_onnxruntime": {
+      "ok": true,
+      "version": ""
+    }
+  },
+  "tools": {
+    "ffmpeg": {
+      "ok": true,
+      "path": "D:\\AI-video\\dist\\AIVideoStudio\\_internal\\ffmpeg.EXE"
+    },
+    "ffprobe": {
+      "ok": true,
+      "path": "D:\\AI-video\\dist\\AIVideoStudio\\_internal\\ffprobe.EXE"
+    },
+    "yt-dlp": {
+      "ok": true,
+      "path": "D:\\AI-video\\dist\\AIVideoStudio\\yt-dlp.EXE"
+    }
+  },
+  "rapidocr": {
+    "ok": true,
+    "config": "D:\\AI-video\\dist\\AIVideoStudio\\_internal\\rapidocr_onnxruntime\\config.yaml",
+    "models": 3,
+    "model_files": [
+      "ch_PP-OCRv4_det_infer.onnx",
+      "ch_PP-OCRv4_rec_infer.onnx",
+      "ch_ppocr_mobile_v2.0_cls_infer.onnx"
+    ]
+  }
+}
