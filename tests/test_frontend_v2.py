@@ -6510,8 +6510,7 @@ class FrontendV2Test(unittest.TestCase):
         r = self.run_scenario("v2_env_storage", cfg)
         self.assertIn("GPU / CUDA", r["envText"])
         self.assertIn("CPU/int8", r["envText"])
-        self.assertIn("音视频处理组件", r["envText"],
-                      "ffmpeg 行应显示统一组件说明")
+        self.assertIn("ffmpeg", r["envText"])
         self.assertNotIn("GPL", r["envText"],
                          "环境行不得再展示 GPL 许可建议")
         self.assertNotIn("LGPL", r["envText"],

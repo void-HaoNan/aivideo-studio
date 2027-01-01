@@ -380,6 +380,64 @@ class AppUpdateApiTest(unittest.TestCase):
                 self.main.system_app_update_install()
         self.assertEqual(caught.exception.status_code, 409)
 
+    def test_patch_asset_preferred_when_gpu_runtime_exists_and_same_minor(self):
+        import hashlib
+        import zipfile
+
+        release = {
+            "tag_name": "v2.1.4",
+            "html_url": "https://example.com/release",
+            "published_at": "2027-01-02T00:00:00Z",
+            "assets": [
+                {"name": "AIVideoStudio-Setup-2.1.4.exe",
+                 "browser_download_url": "https://example.com/setup.exe",
+                 "size": 1400000000},
+                {"name": "AIVideoStudio-Patch-2.1.4.zip",
+                 "browser_download_url": "https://example.com/patch.zip",
+                 "size": 27000000},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "_internal", "nvidia"), exist_ok=True)
+            self.assertTrue(app_update._can_use_patch("2.1.4", "2.1.3", frozen=True, install_dir=tmp))
+            self.assertFalse(app_update._can_use_patch("2.2.0", "2.1.3", frozen=True, install_dir=tmp))
+            info_patch = app_update.parse_release(release, "2.1.3", prefer_patch=True)
+            self.assertEqual(info_patch["update_mode"], "patch")
+            self.assertEqual(info_patch["asset_name"], "AIVideoStudio-Patch-2.1.4.zip")
+
+            # 缺失 GPU 运行库底座时自动回退完整安装器
+            empty_dir = os.path.join(tmp, "cpu_only")
+            os.makedirs(os.path.join(empty_dir, "_internal"), exist_ok=True)
+            self.assertFalse(app_update._can_use_patch("2.1.4", "2.1.3", frozen=True, install_dir=empty_dir))
+            info_full = app_update.parse_release(release, "2.1.3", prefer_patch=False)
+            self.assertEqual(info_full["update_mode"], "full")
+            self.assertEqual(info_full["asset_name"], "AIVideoStudio-Setup-2.1.4.exe")
+
+            # 验证补丁包 SHA-256 校验与解压
+            zip_path = os.path.join(tmp, "AIVideoStudio-Patch-2.1.4.zip")
+            raw = b"updated-web-content"
+            manifest = {
+                "version": "2.1.4",
+                "files": [{"path": "_internal/web/app.js", "size": len(raw),
+                           "sha256": hashlib.sha256(raw).hexdigest()}],
+            }
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("patch-manifest.json", json.dumps(manifest))
+                zf.writestr("payload/_internal/web/app.js", raw)
+            payload_dir = app_update._extract_and_verify_patch(zip_path, os.path.join(tmp, "stage"))
+            with open(os.path.join(payload_dir, "_internal", "web", "app.js"), "rb") as fh:
+                self.assertEqual(fh.read(), raw)
+
+    def test_local_model_status_endpoint_returns_ready_flag(self):
+        with mock.patch.object(self.main.model_manager, "local_transcription_model_status",
+                               return_value={"ready": True, "model": "large-v3-turbo",
+                                             "repo": "r", "path": "/tmp/m", "size_bytes": 1600}):
+            res = self.main.local_model_status()
+        self.assertTrue(res["installed"])
+        self.assertTrue(res["ready"])
+        self.assertEqual(res["model"], "large-v3-turbo")
+        self.assertIn("progress", res)
+
 
 if __name__ == "__main__":
     unittest.main()

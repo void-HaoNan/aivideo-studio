@@ -8403,6 +8403,16 @@ function envChipHtml(key,value,cls,titleText,extraCls){
   const extra=extraCls?` ${extraCls}`:"";
   return `<div class="env-chip env-row ${cls||""}${extra}"${tip}><span class="env-chip-head"><i class="env-dot" aria-hidden="true"></i><span class="env-chip-k k">${esc(key)}</span></span><span class="env-chip-v v ${cls||""}">${value}</span></div>`;
 }
+function shortFfmpegVer(raw){
+  const s=String(raw||"").trim();
+  const m=s.match(/(\d+\.\d+(?:\.\d+)?)/);
+  return m?`v${m[1]}`:(s?"可用":"未找到");
+}
+function shortWhisperName(raw){
+  let s=String(raw||"").trim();
+  s=s.replace(/^models--[^-]+--/i,"").replace(/^faster-whisper-/i,"");
+  return s||"已就绪";
+}
 function renderEnvironment(env){
   const box=$("#envStatus"); if(!box)return;
   if(!env||!Object.keys(env).length){
@@ -8421,24 +8431,25 @@ function renderEnvironment(env){
   const gpuCount=Number(gpu.device_count)||1;
   let gpuValue, gpuCls, gpuTip="";
   if(!gpu.requested_device){
-    gpuValue=gpu.cuda_available?`${gpuName}${gpuCount>1?`×${gpuCount}`:""}`:`使用 CPU/${esc(gpu.recommended_compute||"int8")}`;
+    gpuValue=gpu.cuda_available?`GPU/${esc(gpuCompute)}`:`CPU/${esc(gpu.recommended_compute||"int8")}`;
     gpuCls=gpu.cuda_available?"env-ok":"env-warn";
-    gpuTip=gpuReason;
+    gpuTip=gpu.cuda_available?`${gpuName}${gpuCount>1?`×${gpuCount}`:""}`:gpuReason;
   }else if(gpu.usable===false){
-    gpuValue="已强制 GPU（不可用）";
+    gpuValue="GPU 不可用";
     gpuCls="env-err";
     gpuTip=`已强制 GPU，转写将报错${gpuReason?`：${gpuReason}`:""}`;
   }else if(gpuEffective==="cuda"){
-    gpuValue=`${gpuName} · 使用 GPU/${esc(gpuCompute)}`;
+    gpuValue=`GPU/${esc(gpuCompute)}`;
     gpuCls="env-ok";
+    gpuTip=`${gpuName}${gpuCount>1?`×${gpuCount}`:""} · 使用 GPU/${gpuCompute}`;
   }else if(gpuRequested==="cpu"){
-    gpuValue=`使用 CPU/${esc(gpuCompute)}`;
+    gpuValue=`CPU/${esc(gpuCompute)}`;
     gpuCls="env-ok";
-    gpuTip=`已选择 CPU，使用 CPU/${esc(gpuCompute)}`;
+    gpuTip=`已选择 CPU，使用 CPU/${gpuCompute}`;
   }else{
-    gpuValue=`使用 CPU/${esc(gpuCompute)}`;
+    gpuValue=`CPU/${esc(gpuCompute)}`;
     gpuCls=gpu.status==="error"?"env-err":"env-warn";
-    gpuTip=`不可用${gpuReason?`（${gpuReason}）`:""} · 使用 CPU/${esc(gpuCompute)}`;
+    gpuTip=`不可用${gpuReason?`（${gpuReason}）`:""} · 使用 CPU/${gpuCompute}`;
   }
   track(gpuCls);
 
@@ -8457,15 +8468,16 @@ function renderEnvironment(env){
 
   const hwChips=[
     envChipHtml("GPU / CUDA", gpuValue, gpuCls, gpuTip),
-    envChipHtml("画面文字 OCR", ocrVal, ocrCls, ocrEff==="cuda"?"GPU 高清推理":"CPU 模式")
+    envChipHtml("画面 OCR", ocrVal, ocrCls, ocrEff==="cuda"?"GPU 高清推理":"CPU 模式")
   ];
 
   const FFMPEG_NOTE=" · 音视频处理组件";
   const ffmpeg=env.ffmpeg||{};
   const ffCls=ffmpeg.ok?"env-ok":"env-warn";
   track(ffCls);
+  const ffTip=ffmpeg.ok?`${ffmpeg.version||"可用"}${FFMPEG_NOTE}`:"未找到音视频处理组件";
   const depChips=[
-    envChipHtml("ffmpeg", ffmpeg.ok?`${esc(ffmpeg.version||"可用")}${FFMPEG_NOTE}`:"未找到", ffCls, "音视频处理组件", "span-full")
+    envChipHtml("ffmpeg", ffmpeg.ok?esc(shortFfmpegVer(ffmpeg.version)):"未找到", ffCls, ffTip)
   ];
   [["ffprobe","ffprobe"],["curl","curl"],["yt_dlp","yt-dlp"],["edge","Edge"]].forEach(([key,name])=>{
     const item=env[key]||{};
@@ -8478,8 +8490,11 @@ function renderEnvironment(env){
   const whisperReady=whisper.length>0&&whisper.every(m=>m.complete);
   const wCls=whisperReady?"env-ok":"env-warn";
   track(wCls);
-  const whisperVal=whisper.length
-    ? whisper.map(m=>`${esc(m.name||"")}${m.complete?"":"（不完整）"}`).join(" · ")
+  const whisperFull=whisper.length
+    ? whisper.map(m=>`${m.name||""}${m.complete?"":"（不完整）"}`).join(" · ")
+    : "未下载";
+  const whisperShort=whisper.length
+    ? whisper.map(m=>`${esc(shortWhisperName(m.name))}${m.complete?"":"（不完整）"}`).join(" / ")
     : "未下载";
   const diarization=Array.isArray(env.diarization_models)?env.diarization_models:[];
   const diaState=m=>{
@@ -8491,12 +8506,13 @@ function renderEnvironment(env){
   const diaCorrupt=diarization.some(m=>m.exists&&m.sha256_ok===false);
   const dCls=env.diarization_ready?"env-ok":(diaCorrupt?"env-err":"env-warn");
   track(dCls);
-  const diaVal=env.diarization_ready?"已就绪":(diarization.length
-    ? diarization.map(m=>`${esc(m.name||m.filename||"")}${diaState(m)}`).join(" · ")
+  const diaFull=env.diarization_ready?"已就绪":(diarization.length
+    ? diarization.map(m=>`${m.name||m.filename||""}${diaState(m)}`).join(" · ")
     : "未下载");
+  const diaShort=env.diarization_ready?"已就绪":(diaCorrupt?"校验失败":"未下载");
   const modelChips=[
-    envChipHtml("本地 Whisper", whisperVal, wCls, whisperVal),
-    envChipHtml("说话人模型", diaVal, dCls, diaVal)
+    envChipHtml("Whisper", whisperShort, wCls, whisperFull),
+    envChipHtml("说话人模型", diaShort, dCls, diaFull)
   ];
 
   const summaryPill=$("#envSummaryPill");
@@ -8506,7 +8522,7 @@ function renderEnvironment(env){
   }
 
   const paths=env.paths||{};
-  const pathHtml=paths.models?`<div class="env-path-line">模型目录：${esc(paths.models)}</div>`:"";
+  const pathHtml=paths.models?`<div class="env-path-line" title="${esc(paths.models)}">模型目录：${esc(paths.models)}</div>`:"";
   box.innerHTML=
     `<div class="env-grid">${hwChips.join("")}</div>`+
     `<div class="env-group-label">核心依赖组件</div><div class="env-grid deps">${depChips.join("")}</div>`+
@@ -8695,8 +8711,12 @@ function renderLocalWhisperStatus(payload){
 }
 async function loadLocalWhisperStatus(){
   if(!$("#whisperBox"))return;
-  try{ renderLocalWhisperStatus(await api("/api/models/local")); }
-  catch(e){}
+  try{
+    renderLocalWhisperStatus(await api("/api/models/local"));
+  }catch(e){
+    const hint=$("#whisperHint");
+    if(hint)hint.textContent="检查本地字幕模型状态失败，请点击上方「重新检测」重试。";
+  }
 }
 async function downloadLocalWhisperModel(){
   const btn=$("#whisperDownload"); if(btn)btn.disabled=true;
@@ -8791,7 +8811,9 @@ function renderAppUpdate(status){
   const prog=status.progress||{};
   const busy=prog.state==="downloading"||prog.state==="installing";
   if(status.update_available){
-    if(statusEl)statusEl.textContent=`发现新版本 v${status.latest}（当前 v${status.current}）。`;
+    const modeTag=status.update_mode==="patch"?"增量补丁":"完整安装包";
+    const sizeText=status.asset_size?` · ${fmtBytes(status.asset_size)}`:"";
+    if(statusEl)statusEl.textContent=`发现新版本 v${status.latest}（${modeTag}${sizeText}，当前 v${status.current}）。`;
     if(box)box.hidden=false;
     if(notes){ notes.hidden=!status.notes_url; notes.href=status.notes_url||"#"; }
   }else{

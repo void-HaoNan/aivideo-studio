@@ -89,6 +89,7 @@ def build_project(root=ROOT, runner=subprocess.run, env=None):
     build_env = dict(os.environ if env is None else env)
     build_env[build_checks.ENV_REQUIRE_SOURCE_OFFER] = "1"
     build_env[build_checks.ENV_REQUIRE_PYSIDE6] = "1"
+    build_env.setdefault("AIVIDEO_CPU_ONLY", "0")
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm",
                "--clean", spec]
     runner(command, cwd=os.path.abspath(root), env=build_env, check=True)

@@ -6,14 +6,18 @@
 同一套进度契约。安装器为 Inno Setup，静默升级并关闭运行中的应用；触发安装后
 由调用方优雅停机。所有网络与子进程操作都可注入替身，便于无网络/无安装测试。
 """
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 import runtime_paths
 
@@ -25,6 +29,8 @@ REPO_PAGE = "https://github.com/void-HaoNan/aivideo-studio"
 FETCH_TIMEOUT = 10
 ASSET_PREFIX = "AIVideoStudio-Setup-"
 ASSET_SUFFIX = ".exe"
+PATCH_PREFIX = "AIVideoStudio-Patch-"
+PATCH_SUFFIX = ".zip"
 CREATE_NO_WINDOW = 0x08000000
 
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -80,12 +86,16 @@ def fetch_latest_page(timeout=FETCH_TIMEOUT, opener=None):
     if not match:
         raise ValueError("GitHub 页面未返回版本标签")
     tag = match.group(1)
-    name = f"{ASSET_PREFIX}{tag.lstrip('vV')}{ASSET_SUFFIX}"
-    download_url = f"{REPO_PAGE}/releases/download/{tag}/{name}"
-    size = _head_size(download_url, timeout, open_url)
-    assets = [] if size is None else [{
-        "name": name, "browser_download_url": download_url, "size": size,
-    }]
+    ver = tag.lstrip("vV")
+    assets = []
+    for prefix, suffix in ((ASSET_PREFIX, ASSET_SUFFIX), (PATCH_PREFIX, PATCH_SUFFIX)):
+        name = f"{prefix}{ver}{suffix}"
+        download_url = f"{REPO_PAGE}/releases/download/{tag}/{name}"
+        size = _head_size(download_url, timeout, open_url)
+        if size is not None:
+            assets.append({
+                "name": name, "browser_download_url": download_url, "size": size,
+            })
     return {"tag_name": tag, "html_url": final_url,
             "published_at": "", "assets": assets}
 
@@ -103,29 +113,76 @@ def _head_size(url, timeout, open_url):
         return 0
 
 
-def _pick_asset(release):
-    """从 release 资产里挑 Windows 安装包（AIVideoStudio-Setup-*.exe）。"""
+def _install_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return ""
+
+
+def _has_gpu_runtime(install_dir=None):
+    """检查当前安装目录是否已具备完整的 GPU/CUDA 运行库底座。"""
+    root = install_dir if install_dir is not None else _install_dir()
+    if not root:
+        return False
+    internal = os.path.join(root, "_internal")
+    if os.path.isdir(os.path.join(internal, "nvidia")):
+        return True
+    try:
+        for name in os.listdir(internal):
+            low = name.lower()
+            if low.startswith(("cublas64_", "cudnn", "cudart64_")) and low.endswith(".dll"):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _can_use_patch(latest, current, frozen=None, install_dir=None):
+    """同 minor 系列且本机底座完整时优先走 ~26MB 轻量增量补丁包；否则走完整安装器。"""
+    is_frozen = getattr(sys, "frozen", False) if frozen is None else bool(frozen)
+    if not is_frozen:
+        return False
+    lv, cv = parse_version(latest), parse_version(current)
+    if not (lv and cv and lv > cv and lv[:2] == cv[:2]):
+        return False
+    return _has_gpu_runtime(install_dir)
+
+
+def _pick_asset(release, prefer_patch=False):
+    """从 release 资产挑选轻量补丁包（AIVideoStudio-Patch-*.zip）或完整安装器。"""
+    patch_asset = None
+    setup_asset = None
     for asset in release.get("assets") or []:
         name = str(asset.get("name") or "")
-        if name.startswith(ASSET_PREFIX) and name.endswith(ASSET_SUFFIX):
-            return {
-                "name": name,
-                "url": str(asset.get("browser_download_url") or ""),
-                "size": int(asset.get("size") or 0),
-            }
-    return None
+        item = {
+            "name": name,
+            "url": str(asset.get("browser_download_url") or ""),
+            "size": int(asset.get("size") or 0),
+        }
+        if name.startswith(PATCH_PREFIX) and name.endswith(PATCH_SUFFIX):
+            patch_asset = dict(item, mode="patch")
+        elif name.startswith(ASSET_PREFIX) and name.endswith(ASSET_SUFFIX):
+            setup_asset = dict(item, mode="full")
+    if prefer_patch and patch_asset and patch_asset["url"]:
+        return patch_asset
+    if setup_asset and setup_asset["url"]:
+        return setup_asset
+    return patch_asset
 
 
-def parse_release(release, current_version):
+def parse_release(release, current_version, prefer_patch=None):
     """把 release JSON 收敛成前端可用的更新信息（纯函数，可单测）。"""
     release = release if isinstance(release, dict) else {}
     latest = str(release.get("tag_name") or "").lstrip("vV")
-    asset = _pick_asset(release)
+    want_patch = (_can_use_patch(latest, current_version)
+                  if prefer_patch is None else bool(prefer_patch))
+    asset = _pick_asset(release, prefer_patch=want_patch)
     available = bool(asset and asset["url"] and is_newer(latest, current_version))
     return {
         "current": str(current_version or ""),
         "latest": latest,
         "update_available": available,
+        "update_mode": asset["mode"] if asset else "full",
         "asset_name": asset["name"] if asset else "",
         "asset_url": asset["url"] if asset else "",
         "asset_size": asset["size"] if asset else 0,
@@ -285,8 +342,59 @@ INSTALL_FLAGS = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
                  "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
 
 
+def _extract_and_verify_patch(zip_path, stage_dir):
+    """校验补丁包 patch-manifest.json 中所有文件 SHA-256 并解压 payload/ 到暂存目录。"""
+    if os.path.isdir(stage_dir):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    os.makedirs(stage_dir, exist_ok=True)
+    payload_root = os.path.abspath(os.path.join(stage_dir, "payload"))
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        try:
+            manifest = json.loads(zf.read("patch-manifest.json").decode("utf-8"))
+        except Exception as exc:
+            raise ValueError(f"增量补丁包缺少有效清单：{exc}") from exc
+        files = manifest.get("files") if isinstance(manifest, dict) else None
+        if not isinstance(files, list) or not files:
+            raise ValueError("增量补丁包文件清单为空")
+        for entry in files:
+            rel = str(entry.get("path") or "").replace("\\", "/").lstrip("/")
+            expected_sha = str(entry.get("sha256") or "").lower()
+            if not rel or ".." in rel.split("/"):
+                raise ValueError(f"增量补丁路径非法：{rel}")
+            raw = zf.read(f"payload/{rel}")
+            actual_sha = hashlib.sha256(raw).hexdigest().lower()
+            if expected_sha and actual_sha != expected_sha:
+                raise ValueError(f"增量补丁文件校验失败：{rel}")
+            dest = os.path.abspath(os.path.join(payload_root, *rel.split("/")))
+            if os.path.commonpath([payload_root, dest]) != payload_root:
+                raise ValueError(f"增量补丁目标越界：{rel}")
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as out:
+                out.write(raw)
+    return payload_root
+
+
+def _spawn_patch_updater(payload_dir, target_dir, stage_dir, spawn=None):
+    """生成并启动静默覆盖脚本：等旧进程退出 → 覆盖业务文件 → 重启应用 → 清理暂存。"""
+    bat_path = os.path.join(stage_dir, "_apply_patch_auto.cmd")
+    exe_path = os.path.join(target_dir, "AIVideoStudio.exe")
+    script = (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "timeout /t 2 /nobreak >nul\r\n"
+        f'xcopy /E /Y /I /Q "{payload_dir}\\*" "{target_dir}\\" >nul\r\n'
+        f'if exist "{exe_path}" start "" "{exe_path}"\r\n'
+        f'rmdir /S /Q "{stage_dir}" >nul 2>&1\r\n'
+    )
+    with open(bat_path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(script)
+    launcher = spawn or _default_spawn
+    launcher("cmd.exe", ["/c", bat_path])
+    return bat_path
+
+
 def apply_update(spawn=None, base=None):
-    """启动已下载的安装器静默升级；返回安装器路径。调用方随后优雅停机。"""
+    """启动已下载的安装器或轻量增量补丁包静默升级；返回更新文件路径。调用方随后优雅停机。"""
     with _STATE_LOCK:
         if _STATE["state"] != "ready" or not _STATE.get("path"):
             raise ValueError("安装包尚未下载就绪")
@@ -297,7 +405,15 @@ def apply_update(spawn=None, base=None):
         raise ValueError("安装包文件缺失")
     launcher = spawn or _default_spawn
     try:
-        launcher(path, INSTALL_FLAGS)
+        if path.lower().endswith(PATCH_SUFFIX):
+            target_dir = _install_dir()
+            if not target_dir:
+                raise ValueError("仅安装版支持轻量增量补丁自动覆盖")
+            stage_dir = os.path.join(download_dir(base), "patch_stage")
+            payload_dir = _extract_and_verify_patch(path, stage_dir)
+            _spawn_patch_updater(payload_dir, target_dir, stage_dir, spawn=launcher)
+        else:
+            launcher(path, INSTALL_FLAGS)
     except Exception as exc:  # noqa: BLE001
         _set(state="error", error=f"{type(exc).__name__}: {exc}"[:300])
         raise

@@ -62,6 +62,8 @@ def _git_output(*args: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="视频信息提取台标准化发布流水线")
     parser.add_argument("--clean", action="store_true", help="PyInstaller 使用 --clean 冷构建")
+    parser.add_argument("--cpu-only", action="store_true",
+                        help="仅打包 CPU-only 变体（默认自动打入完整 NVIDIA CUDA 12 GPU 运行库）")
     parser.add_argument("--skip-build", action="store_true", help="复用已有 dist/AIVideoStudio")
     parser.add_argument("--skip-tests", action="store_true", help="跳过前置 dev_check --fast")
     parser.add_argument("--fast-compress", action="store_true",
@@ -89,15 +91,29 @@ def main(argv: list[str] | None = None) -> int:
         _run([PY, "scripts/dev_check.py", "--fast"])
 
     if not args.skip_build:
-        print(f"[3/6] 执行 PyInstaller 打包（{'冷构建' if args.clean else '增量构建'}）...")
+        variant = "CPU-only" if args.cpu_only else "GPU CUDA 12"
+        print(f"[3/6] 执行 PyInstaller 打包（{variant} · {'冷构建' if args.clean else '增量构建'}）...")
         env = dict(os.environ)
         env["AIVIDEO_REQUIRE_SOURCE_OFFER"] = "1"
         env["AIVIDEO_REQUIRE_PYSIDE6"] = "1"
+        env["AIVIDEO_CPU_ONLY"] = "1" if args.cpu_only else "0"
         cmd = [PY, "-m", "PyInstaller", "--noconfirm"]
         if args.clean:
             cmd.append("--clean")
         cmd.append("packaging/ai_video_studio.spec")
         _run(cmd, env=env)
+
+    if not args.cpu_only:
+        internal_dir = ROOT / "dist" / "AIVideoStudio" / "_internal"
+        has_cuda = (internal_dir / "nvidia").is_dir() or any(
+            p.name.lower().startswith(("cublas64_", "cudnn"))
+            for p in internal_dir.glob("*.dll")
+        )
+        if not has_cuda:
+            raise RuntimeError(
+                "防呆拦截：GPU 发布包缺少 CUDA/cuBLAS 运行库（dist/AIVideoStudio/_internal/nvidia）。"
+                "请确认使用 AIVIDEO_CPU_ONLY=0 构建（不要误发 CPU-only 包）！"
+            )
 
     print("[4/6] 运行发布自动门禁（audit_dist + /healthz + --self-check + --stop）...")
     _run([PY, "packaging/release_gate.py", "--skip-build", "--report", f"gate-report-{version}.json"])

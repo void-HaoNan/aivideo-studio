@@ -66,7 +66,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.1.4"
 SERVICE_ID = "video-asr"
 # 启动后的版本检查延迟：先让首屏与数据库就绪，再在后台访问两个版本接口。
 # 生产环境默认关闭交互式 API 文档；桌面壳/开发环境可显式打开。
@@ -1783,6 +1783,26 @@ def _run_local_model_download(models_dir):
                             or _LOCAL_MODEL_PROGRESS["total_bytes"]),
             files=(result or {}).get("files") or [], error="",
             ready=_local_model_ready(models_dir), finished_at=db.now())
+
+
+@app.get("/api/models/local")
+def local_model_status():
+    """查询本地字幕转写模型（faster-whisper large-v3-turbo）就绪状态与下载进度。"""
+    models_dir = _models_root()
+    info = model_manager.local_transcription_model_status(models_dir)
+    prog = _local_model_progress()
+    ready = bool(info.get("ready"))
+    if prog.get("status") != "running":
+        prog["ready"] = ready
+    return {
+        "installed": ready,
+        "ready": ready,
+        "model": info.get("model") or model_manager.LOCAL_ASR_MODEL["name"],
+        "repo": info.get("repo") or model_manager.LOCAL_ASR_MODEL["repo"],
+        "path": info.get("path") or "",
+        "size_bytes": int(info.get("size_bytes") or model_manager.LOCAL_ASR_MODEL["size_bytes"]),
+        "progress": prog,
+    }
 
 
 @app.post("/api/models/local/download")
