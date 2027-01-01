@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 jobs:
   verify:
     runs-on: windows-latest
@@ -26,7 +30,7 @@ jobs:
       - name: Install lightweight test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi starlette pydantic httpx pillow jieba
+          pip install fastapi starlette pydantic httpx pillow jieba numpy
 
       - name: Verify version single-source-of-truth
         run: python scripts/bump_version.py --check
