@@ -40,6 +40,9 @@ jobs:
           node --check web/app.js
           Get-ChildItem extension\*.js | ForEach-Object { node --check $_.FullName }
 
+      - name: Audit frontend-backend routes, core GET APIs, and UI hygiene
+        run: python scripts/smoke_e2e.py --skip-network
+
       - name: Run core unit & contract tests
         run: |
           python -m unittest tests.test_metadata_urls tests.test_asr_improvements tests.test_web_contracts tests.test_ui_regressions tests.test_ux_polish_round3 tests.test_frontend_review_fixes tests.test_extension tests.test_commercial_api.TermsTest

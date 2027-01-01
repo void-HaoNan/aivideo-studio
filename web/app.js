@@ -8410,7 +8410,7 @@ function shortFfmpegVer(raw){
 }
 function shortWhisperName(raw){
   let s=String(raw||"").trim();
-  s=s.replace(/^models--[^-]+--/i,"").replace(/^faster-whisper-/i,"");
+  s=s.replace(/^models--.+?--/i,"").replace(/^faster-whisper-/i,"");
   return s||"已就绪";
 }
 function renderEnvironment(env){

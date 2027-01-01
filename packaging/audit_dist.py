@@ -204,7 +204,30 @@ def _audit_qt(checks, dist, internal):
                "随包 PySide6 缺少 platforms/qwindows.dll")
 
 
-def run_audit(dist_dir):
+def _audit_gpu_runtime(checks, dist, internal, require_gpu=False):
+    if not require_gpu:
+        return
+    nvidia_dir = _find_child_case_insensitive(internal, "nvidia")
+    cuda_hits = []
+    for dirpath, _dirnames, filenames in os.walk(internal):
+        for name in filenames:
+            low = name.lower()
+            if low.startswith(("cublas64_12", "cudnn")) and low.endswith(".dll"):
+                cuda_hits.append(os.path.join(dirpath, name))
+                if len(cuda_hits) >= 4:
+                    break
+        if len(cuda_hits) >= 4:
+            break
+    target = nvidia_dir or os.path.join(internal, "nvidia")
+    if cuda_hits:
+        _check(checks, dist, "gpu.cuda_runtime", "gpu", cuda_hits[0], "pass",
+               "存在（已检出 %d+ 个 CUDA 12 / cuDNN DLL）" % len(cuda_hits))
+    else:
+        _check(checks, dist, "gpu.cuda_runtime", "gpu", target, "fail",
+               "GPU 发布包缺少 CUDA 12 / cuDNN 运行库（请设置 AIVIDEO_CPU_ONLY=0 重新构建）")
+
+
+def run_audit(dist_dir, require_gpu=False):
     """返回逐项审核报告；``ok`` 为 True 表示没有阻断级缺失。"""
     dist = os.path.abspath(os.fspath(dist_dir))
     internal = os.path.join(dist, "_internal")
@@ -251,6 +274,7 @@ def run_audit(dist_dir):
                 checks[-1]["detail"] += detail
 
     _audit_qt(checks, dist, internal)
+    _audit_gpu_runtime(checks, dist, internal, require_gpu=require_gpu)
 
     _file_check(checks, dist, "icon.start.ico", "icons",
                 os.path.join(internal, "icons", "start.ico"))
@@ -281,9 +305,9 @@ def run_audit(dist_dir):
     }
 
 
-def require_dist_audit(dist_dir):
+def require_dist_audit(dist_dir, require_gpu=False):
     """审核失败时抛出 RuntimeError，供发布门禁在启动服务前阻断。"""
-    report = run_audit(dist_dir)
+    report = run_audit(dist_dir, require_gpu=require_gpu)
     if report["ok"]:
         return report
     failed = [check for check in report["checks"]
@@ -327,12 +351,15 @@ def build_parser():
     parser.add_argument(
         "--json", nargs="?", const="-", metavar="PATH",
         help="输出 JSON 报告；省略 PATH 或传 - 时写到 stdout")
+    parser.add_argument(
+        "--require-gpu", action="store_true",
+        help="强制要求 dist/_internal 包含 CUDA 12 / cuDNN GPU 运行库")
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    report = run_audit(args.dist)
+    report = run_audit(args.dist, require_gpu=args.require_gpu)
     code = 0 if report["ok"] else 2
     if args.json == "-":
         # stdout 可能被重定向到非 UTF-8 控制台或管道；ASCII 转义保证可解析。

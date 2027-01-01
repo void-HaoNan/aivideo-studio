@@ -85,6 +85,15 @@ def _check_version_sync() -> tuple[bool, str]:
     return proc.returncode == 0, out
 
 
+def _check_smoke_contracts() -> tuple[bool, str]:
+    proc = subprocess.run(
+        [PY, str(ROOT / "scripts" / "smoke_e2e.py"), "--skip-network"],
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    out = (proc.stdout or proc.stderr or "").strip()
+    return proc.returncode == 0, out
+
+
 def _run_unit_group(modules: list[str]) -> tuple[bool, str, float, list[str]]:
     t0 = time.monotonic()
     proc = subprocess.run(
@@ -125,14 +134,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     t_start = time.monotonic()
-    print("=== [1/2] 静态与版本一致性检查 ===")
+    print("=== [1/3] 静态与版本一致性检查 ===")
     for fn in (_check_version_sync, _check_js_syntax, _check_py_compile):
         ok, msg = fn()
         print(f"  [{'OK' if ok else 'FAIL'}] {msg}")
         if not ok:
             return 1
 
-    print("=== [2/2] 并行单元测试 ===")
+    print("=== [2/3] 前后端零404路由、核心接口与排版防溢出审计 ===")
+    smoke_ok, smoke_msg = _check_smoke_contracts()
+    print(smoke_msg)
+    if not smoke_ok:
+        return 1
+
+    print("=== [3/3] 并行单元测试 ===")
     if args.full:
         all_mods = [f"tests.{p.stem}" for p in sorted((ROOT / "tests").glob("test_*.py"))]
         buckets: list[list[str]] = [[] for _ in range(max(1, args.workers))]

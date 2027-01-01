@@ -1797,10 +1797,10 @@ def local_model_status():
     return {
         "installed": ready,
         "ready": ready,
-        "model": info.get("model") or model_manager.LOCAL_ASR_MODEL["name"],
-        "repo": info.get("repo") or model_manager.LOCAL_ASR_MODEL["repo"],
+        "model": info.get("model") or info.get("key") or model_manager.LOCAL_ASR_MODEL.get("key", "large-v3-turbo"),
+        "repo": info.get("repo") or info.get("repo_id") or model_manager.LOCAL_ASR_MODEL.get("repo_id", ""),
         "path": info.get("path") or "",
-        "size_bytes": int(info.get("size_bytes") or model_manager.LOCAL_ASR_MODEL["size_bytes"]),
+        "size_bytes": int(info.get("size_bytes") or model_manager.LOCAL_ASR_MODEL.get("size_bytes", 0)),
         "progress": prog,
     }
 
