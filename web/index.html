@@ -173,7 +173,7 @@
     <div class="card">
       <div class="setting-row"><label class="switch" for="setAutoSummary">任务完成后自动生成总结 <input type="checkbox" id="setAutoSummary" checked /></label><button class="hint-icon" type="button" data-tip="关闭后不再自动生成总结，可随时手动点击生成；有助于控制费用。" aria-label="自动总结说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="setting-row"><label class="switch" for="setSpeakerAutoName">AI 自动命名说话人 <input type="checkbox" id="setSpeakerAutoName" name="speaker_auto_name_enabled" /></label><button class="hint-icon" type="button" data-tip="默认关闭。开启后，说话人分离完成时会把带说话人编号和段号的字幕片段发送到你配置的 AI 总结接口以推断姓名；关闭时字幕不会因此外发。" aria-label="说话人自动命名说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
-      <div class="field"><label for="setTokenBudget">单任务 Token 上限（0=不限）</label><input id="setTokenBudget" name="token_budget_per_task" type="number" min="0" step="1000" value="0" inputmode="numeric" /></div>
+      <div class="field"><label for="setTokenBudget">单任务 Token 上限（0=不限，最大 10,000,000）</label><input id="setTokenBudget" name="token_budget_per_task" type="number" min="0" max="10000000" step="1000" value="0" inputmode="numeric" /></div>
     </div>
 
     <div class="sec accent sec-base">下载画质</div>
@@ -217,14 +217,14 @@
 
   <section class="settings-section" id="settingsSection-models" role="tabpanel" aria-labelledby="settingsTab-models" data-section="models" hidden>
     <details class="settings-detail" id="settingsDetailSummary" open>
-      <summary><span class="settings-detail-title">AI 总结模型</span><span class="sub">服务商、模型、API 地址与密钥；测试连接不保存设置，但会发起一次真实 API 请求，可能产生少量费用</span></summary>
+      <summary><span class="settings-detail-title">AI 总结模型</span><span class="settings-detail-badge" id="settingsBadgeSummary"></span><span class="sub">服务商、模型、API 地址与密钥；测试连接不保存设置，但会发起一次真实 API 请求，可能产生少量费用</span></summary>
       <div class="field-row">
         <div class="field"><label for="setProvider">服务商</label><select id="setProvider" name="provider"></select></div>
         <div class="field"><label for="setModel">模型</label><select id="setModel" name="model"></select></div>
       </div>
       <div class="field"><label for="setBase">API 地址</label><input id="setBase" name="api_base" value="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false" /></div>
       <div class="hintline" id="setModelHint">请先获取模型列表：点击下方“获取模型列表”按钮，下拉只显示实际获取到的模型。</div>
-      <div class="field"><div class="field-label"><label for="setKey">AI 总结 API Key</label><button class="hint-icon" type="button" id="keyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="AI 总结密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setKey" name="summary_api_key" type="password" autocomplete="current-password" placeholder="sk-..." /></div>
+      <div class="field"><div class="field-label"><label for="setKey">AI 总结 API Key</label><span class="key-status" id="keyStatus"></span><button class="hint-icon" type="button" id="keyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="AI 总结密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setKey" name="summary_api_key" type="password" autocomplete="current-password" placeholder="sk-..." /></div>
       <div class="btn-pair">
         <button class="btn ghost" id="setModelFetch" type="button">获取模型列表</button>
         <button class="btn ghost keyclear" id="setKeyClear" type="button">清除密钥</button>
@@ -233,10 +233,10 @@
     </details>
 
     <details class="settings-detail" id="settingsDetailAsr">
-      <summary><span class="settings-detail-title">字幕转写模型</span><span class="sub">本地或云端引擎、语言、密钥与自定义热词</span></summary>
-      <div class="field"><div class="field-label"><label for="setAsrBackend">引擎</label><button class="hint-icon" type="button" data-tip="本地字幕转写逐段上屏；云端字幕转写为批处理。云端失败时自动回退本地。" aria-label="字幕转写引擎说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <summary><span class="settings-detail-title">字幕转写模型</span><span class="settings-detail-badge" id="settingsBadgeAsr"></span><span class="sub">本地或云端引擎、加速设备、语言、密钥与自定义热词</span></summary>
+      <div class="field"><div class="field-label"><label for="setAsrBackend">引擎</label><button class="hint-icon" type="button" data-tip="本地字幕转写逐段上屏，CUDA 下自动启用批处理提速；云端字幕转写自动压缩为 MP3 并按静音分片 3 路并发（开启说话人分离时自动退回整段提交以保持说话人编号一致）。云端失败时自动回退本地。" aria-label="字幕转写引擎说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
         <select id="setAsrBackend"><option value="local">本地字幕转写</option><option value="doubao">云端字幕转写</option></select></div>
-      <div class="field" id="asrDeviceField"><div class="field-label"><label for="setAsrDevice">转写设备</label><button class="hint-icon" type="button" data-tip="仅影响本地字幕转写。auto 会先验证显卡与 CUDA 运行库，可用时用 GPU，否则用 CPU；cpu 始终用 CPU；cuda 强制用 GPU，不可用时直接报错而不是悄悄回退。" aria-label="转写设备说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="field" id="asrDeviceField"><div class="field-label"><label for="setAsrDevice">本地加速设备（转写与画面文字）</label><button class="hint-icon" type="button" data-tip="同时影响本地字幕转写与默认模式下的画面文字（OCR）。自动：检测到可用 NVIDIA GPU 时两者均启用 GPU 加速（OCR 1280px 高清）；CPU：同时禁用本地转写与 OCR 的 GPU 加速（OCR 降为 960px）；GPU 强制：本地转写不可用时直接报错，OCR 不可用时自动回退 CPU。" aria-label="转写设备说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
         <select id="setAsrDevice" name="asr_device">
           <option value="auto" selected>自动（推荐）</option>
           <option value="cpu">CPU（兼容优先）</option>
@@ -273,9 +273,9 @@
             <option value="uk-UA">乌克兰语</option>
             <option value="yue-CN">粤语</option>
           </select>
-          <p class="hintline" id="asrLanguageHint">默认留空支持中文、英文及上海话、闽南语、四川话、陕西话、粤语；其他语种请选择或使用自动识别。说话人分离仅在不指定语言或中文（zh-CN）时生效。</p>
+          <p class="hintline" id="asrLanguageHint">默认留空支持中文、英文及上海话、闽南语、四川话、陕西话、粤语；其他语种请选择或使用自动识别。说话人分离仅在不指定语言或中文（zh-CN）时生效（开启后将退回整段提交以保编号一致）。</p>
         </div>
-        <div class="field"><div class="field-label"><label for="setAsrKey">豆包 API Key</label><button class="hint-icon" type="button" id="asrKeyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="豆包密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setAsrKey" name="doubao_api_key" type="password" autocomplete="current-password" placeholder="火山引擎 API Key" /></div>
+        <div class="field"><div class="field-label"><label for="setAsrKey">豆包 API Key</label><span class="key-status" id="asrKeyStatus"></span><button class="hint-icon" type="button" id="asrKeyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="豆包密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setAsrKey" name="doubao_api_key" type="password" autocomplete="current-password" placeholder="火山引擎 API Key" /></div>
         <div class="btn-pair">
           <button class="btn ghost keyclear" id="setAsrKeyClear" type="button">清除密钥</button>
           <button class="btn ghost model-test" id="setAsrTest" type="button">测试连接</button>
@@ -290,21 +290,21 @@
     </details>
 
     <details class="settings-detail" id="settingsDetailVisual">
-      <summary><span class="settings-detail-title">画面处理模型</span><span class="sub">画面文字与画面语义；配置始终可编辑，执行由处理方式决定</span></summary>
+      <summary><span class="settings-detail-title">画面处理模型</span><span class="settings-detail-badge" id="settingsBadgeVisual"></span><span class="sub">画面文字与画面语义；配置始终可编辑，执行由处理方式决定</span></summary>
       <div class="sec accent sec-ocr">画面转写模型</div>
-      <div class="model-info"><span>RapidOCR</span><span class="sub">本地 ONNX</span><button class="hint-icon" type="button" data-tip="使用本地 RapidOCR 模型转写画面文字，无需云端密钥。" aria-label="画面转写模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
-      <div class="switch-row"><label class="switch" for="setOcrDedup">感知哈希去重（跳过微小画面抖动）<input type="checkbox" id="setOcrDedup" name="ocr_dedup_phash" /></label></div>
-      <div class="switch-row"><label class="switch" for="setOcrScene">场景切换检测<input type="checkbox" id="setOcrScene" name="ocr_scene_detect" /></label></div>
+      <div class="model-info"><span>RapidOCR</span><span class="sub" id="ocrRuntimeSub">本地 ONNX · 支持 GPU 1280px / CPU 960px</span><button class="hint-icon" type="button" data-tip="本地 RapidOCR 离线识别画面文字，无需云端密钥。GPU 模式自动启用 1280px 高清识别，内置空间阅读序排版与固定边缘水印过滤；CPU 模式自动降为 960px 平衡速度。" aria-label="画面转写模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="setting-row"><label class="switch" for="setOcrDedup">静态帧智能去重（2×2 局部比对）<input type="checkbox" id="setOcrDedup" name="ocr_dedup_phash" /></label><button class="hint-icon" type="button" data-tip="使用 2×2 象限分块 dHash 跳过静态画面微小抖动，局部代码、弹幕或字幕更新仍会保留；可减少重复识别耗时。" aria-label="感知哈希去重说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="setting-row"><label class="switch" for="setOcrScene">按场景切换抽帧（PPT/录屏提速）<input type="checkbox" id="setOcrScene" name="ocr_scene_detect" /></label><button class="hint-icon" type="button" data-tip="按画面镜头切换抓帧（阈值 0.15，最小间隔 1 秒）替代 5 秒固定抽帧；PPT、教程、录屏更精准且更快，缓慢渐变画面可能少抽帧。" aria-label="场景切换检测说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="model-info"><span>画面语义转写</span><span class="sub">云端配置</span><button class="hint-icon" type="button" data-tip="API 地址、模型与密钥始终可编辑和测试；保存不会启用处理，测试会发起一次真实 API 请求，可能产生少量费用。实际执行由「处理方式」中的画面语义转写决定。" aria-label="画面语义配置说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div id="visionBox">
-        <p class="hintline" id="visionScopeHint">配置只保存与测试，不会自动启用或扣费；实际执行由处理方式中的画面语义转写决定。</p>
+        <p class="hintline" id="visionScopeHint">配置只保存与测试，不会自动启用或扣费；实际执行由处理方式中的画面语义转写决定。单视频上限 32 帧（自动场景聚类、最多 4 路并发），与 GPU 画面文字同开时会融合 OCR 文字做图表深解与纠偏。</p>
         <div class="field-row">
           <div class="field"><label for="setVisionProvider">服务商</label><select id="setVisionProvider" name="vision_provider"><option value="qwen">千问（DashScope）</option><option value="openai">OpenAI 兼容（自定义）</option></select></div>
           <div class="field"><label for="setVisionModel">画面语义模型</label><select id="setVisionModel" name="vision_model"></select></div>
         </div>
         <div class="field"><label for="setVisionBase">API 地址</label><input id="setVisionBase" placeholder="https://…/v1" /></div>
         <div class="hintline" id="setVisionModelHint">请先获取模型列表：下拉只显示接口返回且支持视觉理解的模型；当前配置会保留到获取成功。</div>
-        <div class="field"><div class="field-label"><label for="setVisionKey">API Key</label><button class="hint-icon" type="button" id="visionKeyHint" data-tip="留空则使用已保存密钥或 VISION_API_KEY 环境变量。" aria-label="画面语义密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setVisionKey" type="password" placeholder="画面语义模型 API Key" /></div>
+        <div class="field"><div class="field-label"><label for="setVisionKey">API Key</label><span class="key-status" id="visionKeyStatus"></span><button class="hint-icon" type="button" id="visionKeyHint" data-tip="留空则使用已保存密钥或 VISION_API_KEY 环境变量。" aria-label="画面语义密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setVisionKey" type="password" placeholder="画面语义模型 API Key" /></div>
         <div class="btn-pair">
           <button class="btn ghost" id="setVisionModelFetch" type="button">获取模型列表</button>
           <button class="btn ghost keyclear" id="setVisionKeyClear" type="button">清除密钥</button>
@@ -314,11 +314,11 @@
     </details>
 
     <details class="settings-detail" id="settingsDetailWeb">
-      <summary><span class="settings-detail-title">联网搜索模型</span><span class="sub">为总结补充公开背景资料与搜索 API</span></summary>
+      <summary><span class="settings-detail-title">联网搜索模型</span><span class="settings-detail-badge" id="settingsBadgeWeb"></span><span class="sub">为总结补充公开背景资料与搜索 API</span></summary>
       <div class="setting-row"><label class="switch" for="setWeb">联网检索背景资料 <input type="checkbox" id="setWeb" /></label><button class="hint-icon" type="button" data-tip="为总结补充公开背景资料，来源链接随总结展示。" aria-label="联网检索说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="search-box" id="searchBox" hidden>
         <div class="field"><label for="setSearchProvider">官方搜索 API</label><select id="setSearchProvider" name="search_provider" aria-label="官方搜索服务商"><option value="deepseek">DeepSeek</option></select></div>
-        <div class="field"><div class="field-label"><label for="setSearchKey">搜索 API Key</label><button class="hint-icon" type="button" id="searchKeyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="搜索密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setSearchKey" name="search_api_key" type="password" autocomplete="current-password" placeholder="搜索 API Key" /></div>
+        <div class="field"><div class="field-label"><label for="setSearchKey">搜索 API Key</label><span class="key-status" id="searchKeyStatus"></span><button class="hint-icon" type="button" id="searchKeyHint" data-tip="留空则使用已保存密钥或环境变量。" aria-label="搜索密钥说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div><input id="setSearchKey" name="search_api_key" type="password" autocomplete="current-password" placeholder="搜索 API Key" /></div>
         <div class="field-inline"><button class="btn ghost" id="setSearchKeyClear" type="button">清除密钥</button><button class="btn ghost" id="setSearchTest" type="button">测试搜索</button></div>
       </div>
     </details>
@@ -346,6 +346,16 @@
 
     <div class="sec accent sec-base">本地模型状态</div>
     <div class="card">
+      <div class="model-info"><span>本地字幕转写模型</span><span class="sub">Whisper large-v3-turbo（约 1.6 GB）</span><button class="hint-icon" type="button" data-tip="可提前预下载本地 Whisper 模型，避免首个视频任务等待下载；下载后完全离线运行。" aria-label="本地字幕模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="dia-box" id="whisperBox">
+        <p class="hintline" id="whisperHint">正在检查本地字幕转写模型…</p>
+        <div class="field-inline">
+          <button class="btn ghost" id="whisperDownload" type="button" hidden>预下载本地模型</button>
+          <button class="btn ghost" id="whisperCancel" type="button" hidden>取消下载</button>
+        </div>
+        <progress class="dl-bar" id="whisperProgressBar" max="100" value="0" aria-label="本地字幕模型下载进度" hidden></progress>
+        <div class="hintline" id="whisperProgressText" role="status"></div>
+      </div>
       <div class="model-info"><span>说话人分离模型</span><span class="sub">本地模型 · 说话人下载</span><button class="hint-icon" type="button" data-tip="说话人分离模型下载后在本机运行，不上传音频。" aria-label="说话人模型说明"><svg class="ico sm" aria-hidden="true"><use href="#i-info"/></svg></button></div>
       <div class="dia-box" id="diaBox" hidden>
         <p class="hintline" id="diaHint">说话人分离模型尚未下载。</p>
@@ -472,7 +482,7 @@
     <button class="global-search-btn" id="globalSearchBtn" type="button"><svg class="ico sm"><use href="#i-search"/></svg> 全局搜索 <span class="kbd">Ctrl+K</span></button>
     <div class="task-filters">
       <input id="taskSearch" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索任务…" aria-label="搜索任务" />
-      <div class="task-filter-row"><select id="platformFilter" aria-label="按平台筛选"><option value="all">全部平台</option></select><select id="statusFilter" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">进行中</option><option value="done">已完成</option><option value="failed">失败</option><option value="paused">已暂停</option></select></div>
+      <div class="task-filter-row"><select id="platformFilter" aria-label="按平台筛选"><option value="all">全部平台</option></select><select id="statusFilter" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">进行中</option><option value="done">已完成</option><option value="failed">失败</option><option value="paused">已暂停</option><option value="awaiting_confirm">待确认</option><option value="interrupted">已中断</option></select></div>
     </div>
     <div class="scroll" id="list" role="list"><div class="empty">暂无任务</div></div>
   </section>
@@ -517,8 +527,19 @@
         <div class="tab" id="tab-ocr" data-tab="ocr" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="画面转写：画面文字与画面语义" title="画面转写：画面文字与画面语义">画面转写</div>
         <div class="tab" id="tab-ent" data-tab="ent" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane" aria-label="关键实体：从总结中提取" title="关键实体：从总结中提取">关键实体</div>
       </div>
+      <div class="task-warn-banner" id="taskWarnBanner" role="status" hidden></div>
       <div class="speaker-bar" id="speakerBar" hidden><div class="speaker-tabs" id="speakerTabs" role="tablist" aria-label="按说话人筛选"></div><button class="speaker-rename" id="renameSpeaker" type="button" hidden>改名</button></div>
-      <input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索字幕转写…" aria-label="搜索当前面板" />
+      <div class="visual-filter-bar" id="visualFilterBar" role="group" aria-label="画面内容筛选" hidden>
+        <button type="button" class="vf-pill on" data-vf="all" aria-pressed="true">全部画面</button>
+        <button type="button" class="vf-pill" data-vf="ocr" aria-pressed="false">仅画面文字</button>
+        <button type="button" class="vf-pill" data-vf="visual" aria-pressed="false">仅画面语义</button>
+        <button type="button" class="vf-pill" data-vf="fused" aria-pressed="false">语音+画面融合</button>
+      </div>
+      <div class="pane-search-row">
+        <input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索字幕转写…" aria-label="搜索当前面板" />
+        <span class="search-count" id="searchCount" role="status" hidden></span>
+        <button class="btn ghost pane-copy-btn" id="copyPaneBtn" type="button" title="复制当前视图文本" aria-label="复制当前视图文本">复制</button>
+      </div>
       <div class="scroll" id="pane" role="tabpanel" aria-labelledby="tab-asr"><div class="empty">导入链接后在此查看结果</div></div>
       <button class="follow-current" id="followCurrent" type="button" hidden>回到当前</button>
     </section>
@@ -537,6 +558,8 @@
         <button class="sum-view on" id="sumViewSummary" type="button" role="tab" aria-selected="true" aria-controls="sumBody">总结</button>
         <button class="sum-view" id="sumViewQa" type="button" role="tab" aria-selected="false" aria-controls="qaBody">追问对话</button>
       </div>
+      <button class="btn ghost sum-tool-btn" id="copySummaryBtn" type="button" title="复制总结全文">复制</button>
+      <button class="btn ghost sum-tool-btn" id="qaClear" type="button" hidden>清空记录</button>
     </div>
     <div class="scroll" id="sumBody"><div class="empty" id="sumEmpty">选中任务后点击「生成总结」<br>由大模型总结要点与实体</div></div>
     <div class="scroll" id="qaBody" hidden><div class="empty">切换到「追问对话」后向当前视频提问</div></div>
@@ -553,7 +576,6 @@
     <form class="qa-composer" id="qaForm" hidden>
       <input id="qaInput" type="text" autocomplete="off" spellcheck="false" placeholder="针对当前视频追问，例如：第 3 分钟讲了什么？" aria-label="追问内容" />
       <button class="btn" id="qaSend" type="submit">发送</button>
-      <button class="btn ghost" id="qaClear" type="button">清空记录</button>
     </form>
   </section>
 </main>
@@ -690,6 +712,7 @@
       <button class="btn ghost" id="batchPlaylist" type="button">解析分 P / 合集</button>
       <span class="hintline">支持 B 站多 P / 合集链接</span>
     </div>
+    <div class="batch-options-strip" id="batchOptionsStrip" role="status"></div>
     <div class="playlist-box" id="playlistBox" hidden></div>
     <div class="form-error" id="batchError" role="alert"></div>
     <div class="dialog-actions">

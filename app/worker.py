@@ -169,7 +169,11 @@ def _fail(vid, exc, epoch):
     if v and (v["status"] == "paused" or v["status"] == "done"
               or int(v.get("result_complete") or 0)):
         return
-    msg = f"{type(exc).__name__}: {exc}"
+    raw_msg = str(exc or "").strip()
+    if raw_msg and any("\u4e00" <= ch <= "\u9fff" for ch in raw_msg):
+        msg = raw_msg
+    else:
+        msg = f"处理异常退出｜详情：{type(exc).__name__}: {raw_msg}" if raw_msg else f"处理异常退出（{type(exc).__name__}）"
     _rollback_staging(vid, epoch)       # 异常也要恢复旧结果，但只恢复本轮备份
     try:
         db.update(vid, status="failed", stage="异常终止", error=msg[:800],
@@ -220,7 +224,9 @@ def resume(vid):
     执行中“继续”会先把 vid 重新入队，worker 在下个检查点让出后接着跑；
     运行集合只服务于队列视图与计数，不改变这里重新入队的行为。
     """
-    ok = control.resume(vid)
+    with _running_lock:
+        busy_elsewhere = any(other != vid for other in _running)
+    ok = control.resume(vid, queued=busy_elsewhere)
     if ok:
         v = db.get(vid)
         if v and v["status"] in db.RUNNABLE_STATUSES:

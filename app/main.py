@@ -60,6 +60,11 @@ import cli_runtime
 import cli_versions
 import providers
 import vision_understanding
+try:
+    import asr_backends as _asr_backends_init
+    _asr_backends_init._configure_cuda_ptx_cache()
+except Exception:
+    pass
 
 APP_VERSION = "2.1.2"
 SERVICE_ID = "video-asr"
@@ -837,6 +842,8 @@ def system_info():
         "service": SERVICE_ID,
         "version": APP_VERSION,
         "frozen": runtime_paths.is_frozen(),
+        "desktop_shell": bool(runtime_paths.is_frozen()
+                              or os.environ.get("AIVIDEO_DESKTOP_SHELL")),
         "paths": runtime_paths.paths(),
         "usage": db.usage_totals(),
     }
@@ -1583,6 +1590,18 @@ def _diarization_models_payload():
             actual = os.path.getsize(path) if os.path.isfile(path) else 0
         except OSError:
             actual = 0
+        corrupted = False
+        installed = actual > 0
+        if installed:
+            expected_sha = (spec.get("sha256") or "").strip().lower()
+            if expected_sha:
+                try:
+                    if model_manager._sha256_file(path).lower() != expected_sha:
+                        corrupted = True
+                        installed = False
+                except Exception:
+                    corrupted = True
+                    installed = False
         models.append({
             "key": key,
             "filename": spec.get("filename") or "",
@@ -1591,13 +1610,15 @@ def _diarization_models_payload():
             "license_url": spec.get("license_url") or "",
             "size_bytes": int(spec.get("size_bytes") or 0),
             "actual_bytes": actual,
-            "installed": actual > 0,
+            "installed": installed,
+            "corrupted": corrupted,
             "path": path,
         })
     return {
         "models": models,
         "dir": models_dir,
         "ready": bool(models) and all(item["installed"] for item in models),
+        "corrupted": any(item["corrupted"] for item in models),
         "specs": list(env_check.DIARIZATION_MODEL_SPECS),
     }
 
@@ -2806,6 +2827,10 @@ def _event_snapshot(vid, video=None):
         "status": current.get("status"), "stage": current.get("stage") or "",
         "progress": current.get("progress") or 0,
         "error": text_sanitize.redact_text(current.get("error") or ""),
+        "ocr_status": current.get("ocr_status") or "",
+        "ocr_error": text_sanitize.redact_text(current.get("ocr_error") or ""),
+        "vision_status": current.get("vision_status") or "",
+        "vision_error": text_sanitize.redact_text(current.get("vision_error") or ""),
         "summary": {"status": saved.get("status") or "none",
                     "started_at": saved.get("started_at") or "",
                     "error": text_sanitize.redact_text(saved.get("error") or "")},

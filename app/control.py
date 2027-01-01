@@ -58,11 +58,12 @@ def pause(vid):
     return True
 
 
-def resume(vid):
+def resume(vid, queued=False):
     """继续任务。解除暂停标志并恢复状态；排队/重新入队由 worker.resume 负责。
 
     resume 只在 paused 命中后才生效：用 db.transition 保证 paused→运行态
-    是原子的，不会覆盖 worker 已写入的 done/failed。
+    是原子的，不会覆盖 worker 已写入的 done/failed。当已有其他任务在跑时，
+    queued=True 让恢复后的任务显示为排队中而非同时显示两个“处理中”。
     """
     v = db.get(vid)
     if not v:
@@ -73,11 +74,13 @@ def resume(vid):
         prev = _prev_status.pop(vid, "processing")
     if prev not in db.RUNNABLE_STATUSES:
         prev = "processing"
-    if not db.transition(vid, ("paused",), status=prev, stage="继续处理"):
+    target_status = "pending" if queued else prev
+    target_stage = "排队等待继续" if queued else "继续处理"
+    if not db.transition(vid, ("paused",), status=target_status, stage=target_stage):
         clear_pause(vid)
         return False
     _flag(vid).clear()
-    events.publish(vid, {"type": "status", "status": prev, "stage": "继续处理"})
+    events.publish(vid, {"type": "status", "status": target_status, "stage": target_stage})
     return True
 
 

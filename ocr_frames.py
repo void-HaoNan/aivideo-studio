@@ -479,7 +479,7 @@ def hamming_distance(a, b):
 
 def sample_frames(video, out_dir, fps=0.2, max_frames=400, max_width=1280,
                   should_stop=None, probe_timeout=60, ffmpeg_timeout=3600,
-                  scene_detect=False, scene_threshold=0.3, min_scene_interval=1.0,
+                  scene_detect=False, scene_threshold=0.15, min_scene_interval=1.0,
                   hwaccel="none", conf=None):
     """抽帧并返回 ([(序号, 秒, 路径)], interval, duration)。
 
@@ -498,7 +498,7 @@ def sample_frames(video, out_dir, fps=0.2, max_frames=400, max_width=1280,
     try:
         scene_threshold = float(scene_threshold)
     except (TypeError, ValueError):
-        scene_threshold = 0.3
+        scene_threshold = 0.15
     try:
         min_scene_interval = max(0.0, float(min_scene_interval))
     except (TypeError, ValueError):
@@ -786,8 +786,17 @@ def create_engine(conf):
                 return cached
             try:
                 inst = RapidOCR(**gpu_params)
+                try:
+                    setattr(inst, "_aivideo_device", "cuda")
+                except Exception:
+                    pass
             except Exception:
-                return RapidOCR(**_engine_params(conf, "cpu"))
+                inst = RapidOCR(**_engine_params(conf, "cpu"))
+                try:
+                    setattr(inst, "_aivideo_device", "cpu")
+                except Exception:
+                    pass
+                return inst
             if isinstance(by_params, dict):
                 by_params[gpu_params_key] = inst
             else:
@@ -796,11 +805,16 @@ def create_engine(conf):
                 except TypeError:
                     pass
             return inst
-    return RapidOCR(**_engine_params(conf, "cpu"))
+    inst = RapidOCR(**_engine_params(conf, "cpu"))
+    try:
+        setattr(inst, "_aivideo_device", "cpu")
+    except Exception:
+        pass
+    return inst
 
 
 def run_ocr(video, frames_dir, conf, should_stop=None, sampled=None, on_progress=None,
-            engine=None):
+            engine=None, on_status=None):
     """完整时间轴 OCR。
 
     内容完全相同（文件 SHA-256 一致）的帧只调用一次识别引擎，其余同内容位置
@@ -899,7 +913,7 @@ def run_ocr(video, frames_dir, conf, should_stop=None, sampled=None, on_progress
                 max_width=conf.get("max_width", 1280),
                 should_stop=should_stop,
                 scene_detect=scene_enabled,
-                scene_threshold=conf.get("scene_threshold", 0.3),
+                scene_threshold=conf.get("scene_threshold", 0.15),
             )
         frames, interval, duration = sampled
     except _Cancelled:
@@ -914,12 +928,27 @@ def run_ocr(video, frames_dir, conf, should_stop=None, sampled=None, on_progress
         result.update(status="partial", error="未抽到任何帧")
         return result
 
-    probe = probe_ocr_device(conf) if engine is None else {"device": "cpu", "reason": ""}
+    prebuilt_dev = (getattr(engine, "_aivideo_device", None)
+                    if engine is not None else None)
+    if prebuilt_dev in ("cuda", "cpu"):
+        probe = {"device": prebuilt_dev, "reason": ""}
+    elif engine is None:
+        probe = probe_ocr_device(conf)
+    else:
+        probe = {"device": "cpu", "reason": ""}
     effective_device = probe["device"]
     fallback_reason = None
     gpu_params_key = None
     gpu_engine_obj = None
     gpu_succeeded_once = False
+
+    def emit_status(payload):
+        if on_status is None:
+            return
+        try:
+            on_status(payload)
+        except Exception:
+            pass
 
     if engine is None and effective_device == "cuda":
         _patch_rapidocr_cudnn_search()
@@ -953,6 +982,13 @@ def run_ocr(video, frames_dir, conf, should_stop=None, sampled=None, on_progress
 
     result["device"] = effective_device
     result["device_fallback_reason"] = fallback_reason
+    result["det_limit_side_len"] = _bounded_side_len(
+        conf,
+        "det_limit_side_len_gpu" if effective_device == "cuda" else "det_limit_side_len_cpu",
+        1280 if effective_device == "cuda" else 960,
+    )
+    if fallback_reason:
+        emit_status({"phase": "fallback", "device": "cpu", "message": fallback_reason})
 
     workers = 1 if effective_device == "cuda" else _worker_count(conf)
     cpu_params = _engine_params(conf, "cpu")
@@ -998,6 +1034,12 @@ def run_ocr(video, frames_dir, conf, should_stop=None, sampled=None, on_progress
         started = time.perf_counter()
         try:
             if effective_device == "cuda" and engine is None:
+                if not gpu_succeeded_once:
+                    emit_status({
+                        "phase": "gpu_init",
+                        "device": "cuda",
+                        "message": "正在初始化 GPU 画面文字内核（首次编译约需数十秒，后续重启秒开）",
+                    })
                 with _GPU_ENGINE_LOCK:
                     res, _ = current_engine(path)
                 gpu_succeeded_once = True
@@ -1017,7 +1059,10 @@ def run_ocr(video, frames_dir, conf, should_stop=None, sampled=None, on_progress
                 effective_device = "cpu"
                 fallback_reason = f"GPU OCR 推理失败，已自动回退 CPU：{gpu_exc}"
                 result["device"] = "cpu"
+                result["det_limit_side_len"] = _bounded_side_len(
+                    conf, "det_limit_side_len_cpu", 960)
                 result["device_fallback_reason"] = fallback_reason
+                emit_status({"phase": "fallback", "device": "cpu", "message": fallback_reason})
                 try:
                     fallback_engine = engine_for_call()
                     res, _ = fallback_engine(path)

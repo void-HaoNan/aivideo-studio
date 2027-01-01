@@ -1755,7 +1755,7 @@ def summarize_stream(vid, save=True, template=None, custom_prompt=None,
         raise
 
 
-def summarize_async(vid):
+def summarize_async(vid, on_event=None):
     """供流水线调用：失败只记录，不抛异常阻断任务完成。
     步骤7：若手动总结正在进行（拿到锁失败），跳过自动总结，避免重复扣费。
     返回契约：成功=summarize() 的结果；锁被占用或结果属于已作废的旧轮次=
@@ -1773,7 +1773,10 @@ def summarize_async(vid):
         epoch = int(v.get("result_epoch") or 0)
         if db.start_summary(vid, expected_epoch=epoch) is None:
             return {"status": "skipped", "error": ""}   # 检查后轮次已推进
-        result = summarize(vid)
+        if on_event is not None:
+            result = _summarize(vid, save=True, on_event=on_event)
+        else:
+            result = summarize(vid)
         if db.result_epoch(vid) != epoch:
             return {"status": "skipped", "error": ""}
         return result

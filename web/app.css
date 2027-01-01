@@ -26,7 +26,7 @@
   --blur-nav:24px; --blur-panel:28px; --blur-pop:32px; --sat:165%;
   --sb:8px;                            /* 滚动条宽度：与 scrollbar-gutter 配合，出现/消失不挤压内容 */
   --danger-fg:#ffffff;                 /* 危险按钮文字：不跟随半透明 surface */
-  --w-left:268px; --w-right:360px; --split:6px;
+  --w-left:304px; --w-right:360px; --split:6px;
   --ctrl-h:36px; --ctrl-r:10px;   /* 顶栏控件统一规格 */
   /* 设置页操作组：36px 高、同一行右对齐；gap 与卡片上下/左右留白共用同一变量 */
   --hint-icon-size:18px; --hint-icon-glyph:14px;
@@ -105,25 +105,23 @@ body::before{
     var(--bg);
   background-size:40px 40px,40px 40px,22px 22px,auto,auto;
 }
-/* L0 背景 · 流动层：两层大面积光斑以相反方向缓慢漂移（仅 transform，走合成器），
-   让 backdrop-filter 面板后的颜色持续流动；系统要求减少动态时静止 */
+/* L0 背景 · 流动层：默认静态渐变避免 5 层 backdrop-filter 下空闲持续 GPU 合成；
+   需要动态光斑时由 .bg-animate 显式启用 */
 body::after{
-  content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;will-change:transform;
+  content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;
   background:
     radial-gradient(46% 40% at 14% 10%, var(--flow-a), transparent 70%),
     radial-gradient(40% 38% at 86% 20%, var(--flow-b), transparent 72%),
     radial-gradient(52% 44% at 74% 92%, var(--flow-c), transparent 70%),
     radial-gradient(44% 40% at 22% 74%, var(--glow), transparent 72%);
-  animation:bg-drift-a 46s ease-in-out infinite alternate;
 }
 main::before{
-  content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;will-change:transform;
+  content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;
   background:
     radial-gradient(38% 34% at 50% 0%, var(--glow), transparent 70%),
     radial-gradient(36% 32% at 96% 62%, var(--flow-a), transparent 72%),
     radial-gradient(42% 36% at 6% 50%, var(--blob-b), transparent 72%),
     radial-gradient(30% 28% at 40% 100%, var(--flow-b), transparent 72%);
-  animation:bg-drift-b 58s ease-in-out infinite alternate;
 }
 @keyframes bg-drift-a{
   from{transform:translate3d(-3%,-2%,0) scale(1.06) rotate(-2deg)}
@@ -575,12 +573,12 @@ main{flex:1;min-height:0;display:grid;gap:0;padding:var(--s3);overflow-x:hidden;
 .scroll::-webkit-scrollbar-thumb:hover{background:var(--text-3);background-clip:padding-box}
 .scroll::-webkit-scrollbar-track,.scroll::-webkit-scrollbar-corner{background:transparent}
 /* 任务列表方案 A：固定 96px 行高 + 96×72 大封面左置；右侧文字永不溢出左栏 */
-.job{position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s3);
-     height:96px;box-sizing:border-box;padding:var(--s3) var(--s4);
+.job{position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s2);
+     height:96px;box-sizing:border-box;padding:var(--s3) var(--s3);
      border-bottom:1px solid var(--glass-line-2);cursor:pointer;transition:background .15s}
 .job:hover{background:var(--glass-hover)}
 .job.active{background:var(--accent-weak);box-shadow:inset 3px 0 0 var(--accent)}
-/* 封面与卡片内容区同高，图片继续裁切填充，封面下不留空白 */
+/* 固定 96×72 封面；左栏已拓宽至 304px 保障右侧文字空间 */
 .job-cover{width:96px;height:72px;box-sizing:border-box;border-radius:8px;overflow:hidden;
            background:var(--surface-2);border:1px solid var(--line);align-self:start}
 .job-cover img{width:100%;height:100%;object-fit:cover;display:block}
@@ -604,6 +602,7 @@ main{flex:1;min-height:0;display:grid;gap:0;padding:var(--s3);overflow-x:hidden;
 .job-acts{position:absolute;right:8px;bottom:8px;z-index:2;display:flex;flex-wrap:nowrap;gap:var(--s1);
           opacity:0;transition:opacity .15s}
 .job:hover .job-acts,.job:focus-within .job-acts{opacity:1}
+@media (pointer:coarse){.job .job-acts{opacity:1}}
 .job-act{width:26px;height:26px;border-radius:7px;border:1px solid var(--glass-line-strong);background:var(--glass-card);
          color:var(--text-2);display:grid;place-items:center;padding:0;flex:none;box-shadow:inset 0 1px 0 var(--glass-hi-soft);
          transition:color .15s,border-color .15s,background .15s}
@@ -731,7 +730,7 @@ video{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;display
 .video-tags .chip{font-size:var(--fs-aux);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tabs{display:flex;border-bottom:1px solid var(--line);gap:var(--s4);padding:0 var(--s4);flex-shrink:0;
       overflow-x:auto;scrollbar-width:thin}
-.tab{padding:10px 8px;font-size:var(--fs-body);cursor:pointer;color:var(--text-2);border-bottom:2px solid transparent;
+.tab{border:0;background:transparent;padding:10px 8px;font-size:var(--fs-body);cursor:pointer;color:var(--text-2);border-bottom:2px solid transparent;
      transition:color .15s,border-color .15s,background .15s;flex:none;white-space:nowrap;border-radius:8px 8px 0 0}
 .tab:hover{color:var(--text);background:var(--glass-hover)}
 .tab.on{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:600}
@@ -743,6 +742,37 @@ video{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;display
 .speaker-tab.on{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:600}
 .speaker-rename{border:0;background:transparent;color:var(--text-2);padding:6px;cursor:pointer;flex:none}
 .speaker-rename[hidden]{display:none}
+.pane-search-row{display:flex;align-items:center;gap:var(--s2);margin:var(--s2) var(--s4);flex-shrink:0}
+.pane-search-row #search{margin:0;width:auto;flex:1 1 auto;min-width:0}
+.search-count{font-size:var(--fs-aux);color:var(--text-2);white-space:nowrap;flex:none}
+.pane-copy-btn,.sum-tool-btn{height:30px;padding:0 10px;font-size:var(--fs-aux);flex:none}
+.sum-tools{display:flex;align-items:center;gap:var(--s2)}
+.sum-tools .sum-switch{margin-right:auto}
+.task-warn-banner{margin:var(--s2) var(--s4) 0;padding:6px 10px;border-radius:8px;font-size:var(--fs-aux);
+  background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn);line-height:1.5;
+  display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s2);flex-shrink:0}
+.task-warn-banner[hidden]{display:none}
+.task-warn-close{border:0;background:transparent;color:inherit;padding:0 4px;font-size:14px;line-height:1;cursor:pointer;flex:none}
+.visual-filter-bar{display:flex;flex-wrap:wrap;gap:6px;padding:var(--s2) var(--s4) 0;flex-shrink:0}
+.visual-filter-bar[hidden]{display:none}
+.vf-pill{border:1px solid var(--glass-line-strong);background:var(--glass-card);color:var(--text-2);
+  border-radius:999px;padding:3px 10px;font-size:var(--fs-aux);cursor:pointer;transition:all .15s}
+.vf-pill:hover{color:var(--text);border-color:var(--accent)}
+.vf-pill.on{background:var(--accent-weak);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.visual-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:2px}
+.visual-text{white-space:pre-line;display:block}
+.visual-verbatim{display:block;margin-top:3px;font-size:var(--fs-aux);color:var(--text-3);white-space:pre-line}
+.settings-detail-badge{font-size:var(--fs-aux);font-weight:500;padding:1px 8px;border-radius:999px;
+  background:var(--accent-weak);color:var(--accent-ink);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-detail-badge:empty{display:none}
+.key-status{font-size:var(--fs-aux);color:var(--text-3);margin-left:4px;font-weight:400}
+.key-status.ok{color:var(--ok)}
+.key-status.warn{color:var(--warn);font-weight:600}
+.batch-options-strip{padding:8px 10px;border-radius:8px;font-size:var(--fs-aux);line-height:1.5;
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);margin-top:var(--s2)}
+.batch-options-strip.warn{background:var(--warn-bg);border-color:var(--warn);color:var(--warn)}
+.qa-copy-btn{margin-left:auto;border:0;background:transparent;color:var(--text-3);font-size:var(--fs-aux);padding:2px 6px;border-radius:6px;cursor:pointer}
+.qa-copy-btn:hover{color:var(--accent-ink);background:var(--glass-hover)}
 #search{margin:var(--s2) var(--s4);padding:8px var(--s3);border:1px solid var(--glass-line-strong);border-radius:8px;
         background:var(--glass-input);color:var(--text);font-size:var(--fs-small);outline:none;width:calc(100% - 32px);flex-shrink:0;
         box-shadow:inset 0 1px 0 var(--glass-hi-soft);transition:border-color .15s,box-shadow .15s}
@@ -787,8 +817,9 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
 @keyframes breathe{0%,100%{box-shadow:0 0 0 3px var(--ring)}50%{box-shadow:0 0 0 5px transparent}}
 .ts{font-variant-numeric:tabular-nums;color:var(--text-2);font-size:var(--fs-small);min-width:46px;padding-top:2px;font-weight:500;flex-shrink:0}
 .txt{min-width:0;max-width:100%;font-size:var(--fs-body);overflow-wrap:anywhere;word-break:break-word;line-height:1.6} /* 固定 14px，全窗口一致 */
-.visual-row .txt{white-space:pre-line}
-.spk{font-size:var(--fs-aux);color:var(--accent-fg);background:var(--accent);border-radius:5px;padding:0 6px;margin-right:var(--s2);display:inline-block;line-height:1.7;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.visual-row .txt{white-space:normal}
+.spk{font-size:var(--fs-aux);color:var(--accent-fg);background:var(--accent);border-radius:5px;padding:0 6px;margin-right:var(--s2);display:inline-block;line-height:1.7;max-width:100%;overflow-wrap:anywhere;white-space:normal;cursor:pointer}
+.spk:hover{filter:brightness(1.08)}
 
 /* ============ 6. AI 总结面板 ============ */
 .sum-head{padding:var(--s3) var(--s4);border-bottom:1px solid var(--line);flex-shrink:0;
@@ -814,9 +845,10 @@ mark{background:var(--accent-weak);color:var(--accent-ink);border-radius:3px;pad
   max-width:100%;min-width:0;overflow-wrap:anywhere;font-family:inherit}
 .ent-chip .k{font-weight:600;opacity:.7}
 /* 实体三个动作：链接/搜索、搜索、播放；统一 12px 矢量图标与 16px 点击区 */
-.ent-act{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;
+.ent-act{display:inline-flex;align-items:center;justify-content:center;position:relative;width:16px;height:16px;padding:0;
   border:0;border-radius:4px;background:none;color:inherit;text-decoration:none;cursor:pointer;
   opacity:.62;flex:none;font:inherit}
+.ent-act::after{content:"";position:absolute;inset:-4px}
 .ent-act:hover{opacity:1}
 .ent-act:focus-visible{opacity:1;outline:2px solid currentColor;outline-offset:1px}
 .ent-act.ent-link.is-disabled{opacity:.3;color:var(--text-3);cursor:not-allowed}
@@ -1435,7 +1467,7 @@ body.lightbox-open{overflow:hidden}
 /* 章节标记：单条进度条，章节起点用轨道上的小圆点表示（不铺色带、不另起一行）；
    圆点带 14px 的透明点击区，悬停 / 聚焦时放大，悬停浮层与点击跳转的交互不变 */
 .pb-chapters{position:absolute;inset:0;pointer-events:none;z-index:1}
-.pb-seg{position:absolute;top:16px;left:var(--left);width:14px;height:14px;margin:-7px 0 0 -7px;padding:0;border:0;border-radius:50%;
+.pb-seg{position:absolute;top:16px;left:var(--left);width:20px;height:20px;margin:-10px 0 0 -10px;padding:0;border:0;border-radius:50%;
   background:transparent;pointer-events:auto;cursor:pointer;transition:transform .15s}
 .pb-seg::before{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff;
   box-shadow:0 0 0 1.5px rgba(17,24,32,.55);transition:transform .15s,box-shadow .15s}
@@ -1478,7 +1510,11 @@ body.lightbox-open{overflow:hidden}
   display:block;white-space:normal;overflow-wrap:anywhere}
 .player-wrap:fullscreen{background:#000;border-radius:0}
 .player-wrap:fullscreen .player-subs{bottom:84px}
-@media (max-width:640px),(pointer:coarse){.pc-toggle{display:none}}
+@media (max-width:520px){.btn-pair,.sponsor-actions{flex-wrap:wrap}}
+/* 触屏与窄窗不再隐藏译文/悬浮字幕开关，改为紧凑尺寸保留完整功能 */
+@media (max-width:640px),(pointer:coarse){.pc-toggle{display:inline-flex;padding:0 7px;font-size:11px}}
+.douyin-panel.align-left{right:auto;left:0}
+#toast[popover]{margin:0;inset:auto auto 20px 50%;transform:translateX(-50%);border:1px solid var(--glass-line)}
 /* 320px 级窄屏：隐藏时间标签、缩小按钮与间距，保证玻璃控制条完整落在播放器内 */
 @media (max-width:380px){
   .player-controls{left:6px;right:6px;bottom:6px;gap:4px;padding:4px 6px}

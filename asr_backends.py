@@ -120,7 +120,34 @@ def _runtime_lib_base():
     return sysconfig.get_paths()["purelib"]
 
 
+def _cuda_ptx_cache_dir():
+    """持久化 NVIDIA CUDA PTX JIT 缓存目录（避免默认 128MB 缓存被挤出导致重启后首帧卡 60+ 秒）。"""
+    try:
+        import runtime_paths
+        base = runtime_paths.CACHE_DIR
+        # 源码态 CACHE_DIR 为仓库根，放在 cache/cuda_ptx 下（已在 .gitignore）
+        if os.path.basename(base).lower() != "cache":
+            base = os.path.join(base, "cache")
+    except Exception:
+        base = os.path.join(BASE, "cache")
+    return os.path.join(base, "cuda_ptx")
+
+
+def _configure_cuda_ptx_cache():
+    """在加载 CUDA/ONNX Runtime 前扩大并固定 PTX 磁盘缓存到 2 GB。"""
+    os.environ.setdefault("CUDA_CACHE_DISABLE", "0")
+    os.environ.setdefault("CUDA_CACHE_MAXSIZE", "2147483648")
+    cache_dir = os.environ.get("CUDA_CACHE_PATH") or _cuda_ptx_cache_dir()
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        os.environ.setdefault("CUDA_CACHE_PATH", cache_dir)
+    except OSError:
+        pass
+    return os.environ.get("CUDA_CACHE_PATH", "")
+
+
 def _setup_cuda_dlls():
+    _configure_cuda_ptx_cache()
     nvidia_dir = os.path.join(_runtime_lib_base(), "nvidia")
     if not os.path.isdir(nvidia_dir):
         return
@@ -1438,7 +1465,8 @@ def _parse_doubao_utterances(result, offset_sec=0.0):
     return segments, duration
 
 
-def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None):
+def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None,
+                       on_status=None):
     api_key = (conf.get("api_key") or "").strip()
     if not api_key:
         raise ASRConfigError(
@@ -1625,12 +1653,19 @@ def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None
     all_segments = []
     total_dur = 0.0
     if len(prepared) == 1:
+        fmt_label = "MP3 压缩" if prepared[0][2] == "mp3" else "原音频"
+        _notify_status(on_status, f"云端字幕转写中（{fmt_label}单段识别）")
         segs, dur = run_chunk(prepared[0])
         all_segments = segs
         total_dur = dur or wav_duration
     else:
+        fmt_label = "MP3 压缩" if prepared[0][2] == "mp3" else "WAV"
+        _notify_status(
+            on_status,
+            f"云端字幕转写中（{fmt_label}，{len(prepared)} 分片 {min(concurrency, len(prepared))} 路并发）")
         chunk_results = [None] * len(prepared)
         first_error = None
+        completed_chunks = 0
         with ThreadPoolExecutor(max_workers=min(concurrency, len(prepared))) as pool:
             fut_to_idx = {pool.submit(run_chunk, item): i
                           for i, item in enumerate(prepared)}
@@ -1638,6 +1673,10 @@ def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None
                 i = fut_to_idx[fut]
                 try:
                     chunk_results[i] = fut.result()
+                    completed_chunks += 1
+                    _notify_status(
+                        on_status,
+                        f"云端字幕转写中（已完成 {completed_chunks}/{len(prepared)} 分片）")
                 except BaseException as exc:
                     if first_error is None:
                         first_error = exc
@@ -1669,11 +1708,13 @@ def _transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None
     }
 
 
-def transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None):
+def transcribe_doubao(audio_path, conf, audio_public_url=None, should_stop=None,
+                      on_status=None):
     """云端字幕转写入口：把解析/响应类型等非 ASRError 异常统一收敛为 ASRRequestError，
     让调度层的“云端失败固定回退本地”能真正生效；取消与 KeyboardInterrupt/SystemExit 不拦截。"""
     try:
-        return _transcribe_doubao(audio_path, conf, audio_public_url, should_stop=should_stop)
+        return _transcribe_doubao(audio_path, conf, audio_public_url,
+                                  should_stop=should_stop, on_status=on_status)
     except ASRCancelled:
         raise
     except ASRError:
@@ -1738,8 +1779,16 @@ def transcribe(audio_path, asr_conf, models_dir, audio_public_url=None, on_segme
 
     try:
         if backend == "doubao":
+            doubao_kw = {"should_stop": should_stop}
+            if on_status is not None:
+                try:
+                    import inspect as _insp
+                    if "on_status" in _insp.signature(transcribe_doubao).parameters:
+                        doubao_kw["on_status"] = on_status
+                except (TypeError, ValueError):
+                    pass
             result = transcribe_doubao(audio_path, asr_conf.get("doubao") or {}, audio_public_url,
-                                       should_stop=should_stop)
+                                       **doubao_kw)
             # 豆包是批处理接口：结果返回后逐段补发，保持前端体验与本地一致
             if on_segment:
                 for i, seg in enumerate(result["segments"]):

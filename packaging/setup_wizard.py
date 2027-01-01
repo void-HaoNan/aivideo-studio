@@ -229,7 +229,7 @@ CLOUD_DEFAULT_SUMMARY_PROVIDER = "deepseek"
 CLOUD_DEFAULT_VISION_BASE = (
     "https://dashscope.aliyuncs.com/compatible-mode/v1")
 CLOUD_DEFAULT_VISION_MODEL = "qwen3.8-omni-flash"
-VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
+VISION_MODEL_PRIORITY = ("qwen3.8-omni-flash", "qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
 CLOUD_SUMMARY_PROVIDERS = (
     {"key": "deepseek", "label": "DeepSeek（默认）",
      "api_base": "https://api.deepseek.com/v1",
@@ -1348,7 +1348,8 @@ class WizardController:
         gpu = _row(environment.get("gpu"))
         if gpu.get("cuda_available"):
             name = str(gpu.get("device_name") or "").strip()
-            text = "√ GPU" + ((" " + name) if name else "")
+            ocr_tag = " · 画面文字 GPU (1280px)" if gpu.get("ocr_gpu_available") else " · 画面文字 CPU (960px)"
+            text = "√ GPU" + ((" " + name) if name else "") + ocr_tag
             state = "ok"
         else:
             reason = str(gpu.get("fallback_reason") or "").strip()

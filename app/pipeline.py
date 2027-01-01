@@ -411,6 +411,99 @@ def _record_ocr_metrics(timings, result):
         value = _real_number(result.get(source))
         if value is not None:
             _set_timing(timings, target, value)
+    if result.get("device") in ("cuda", "cpu"):
+        _set_timing(timings, "ocr_gpu", 1 if result["device"] == "cuda" else 0)
+    det_side = _real_number(result.get("det_limit_side_len"))
+    if det_side is not None:
+        _set_timing(timings, "ocr_det_side", det_side)
+    wms = result.get("filtered_watermarks")
+    if isinstance(wms, list) and len(wms) > 0:
+        _set_timing(timings, "ocr_watermarks_filtered", len(wms))
+
+
+def _record_asr_metrics(timings, asr_result):
+    """仅当 ASR 返回真实 meta 时记录轻量运行指标（全部为非负整数），缺失不写占位。"""
+    if not isinstance(asr_result, dict):
+        return
+    meta = asr_result.get("meta")
+    if not isinstance(meta, dict):
+        return
+    dev = meta.get("device")
+    if dev in ("cuda", "cpu"):
+        _set_timing(timings, "asr_gpu", 1 if dev == "cuda" else 0)
+    bs = _real_number(meta.get("batch_size"))
+    if meta.get("batched") and bs is not None and bs > 0:
+        _set_timing(timings, "asr_batch_size", bs)
+    chunks = _real_number(meta.get("chunk_count"))
+    if meta.get("chunked") and chunks is not None and chunks > 1:
+        _set_timing(timings, "doubao_chunks", chunks)
+
+
+def _append_warning(vid, message):
+    """追加非致命任务提示（不覆盖先前的回退/跳过警告），自动去重并限长。"""
+    text = str(message or "").strip()
+    if not text:
+        return ""
+    try:
+        current = str((db.get(vid) or {}).get("error") or "").strip()
+    except Exception:
+        current = ""
+    if current:
+        parts = [p.strip() for p in current.split("；") if p.strip()]
+        if text not in parts:
+            parts.append(text)
+        combined = "；".join(parts)[:500]
+    else:
+        combined = text[:500]
+    try:
+        db.update(vid, error=combined)
+    except Exception:
+        pass
+    return combined
+
+
+class _ProgressTracker:
+    """按已启用模块动态加权推进 30%→90% 进度，避免 GPU ASR 完成后假死在 70% 或无 ASR 死锁 40%。"""
+
+    def __init__(self, vid, weights, base=30, span=60):
+        self.vid = vid
+        self.base = base
+        self.span = span
+        self.weights = {k: float(w) for k, w in weights.items() if w > 0}
+        self.total_weight = sum(self.weights.values()) or 1.0
+        self.fractions = {k: 0.0 for k in self.weights}
+        self.last_pct = base
+        self._lock = threading.Lock()
+
+    def set(self, key, fraction, stage=None, publish=True):
+        with self._lock:
+            if key in self.weights:
+                f = max(0.0, min(1.0, float(fraction)))
+                if f > self.fractions[key]:
+                    self.fractions[key] = f
+            done_w = sum(self.weights[k] * self.fractions[k] for k in self.weights)
+            pct = self.base + int(round(self.span * (done_w / self.total_weight)))
+            pct = max(self.last_pct, min(self.base + self.span, pct))
+            self.last_pct = pct
+        if stage:
+            try:
+                db.update(self.vid, progress=pct, stage=str(stage)[:300])
+            except Exception:
+                pass
+            if publish:
+                events.publish(self.vid, {"type": "progress", "stage": str(stage)[:300],
+                                          "progress": pct})
+        elif publish:
+            try:
+                db.update(self.vid, progress=pct)
+            except Exception:
+                pass
+            events.publish(self.vid, {"type": "progress", "progress": pct})
+        return pct
+
+    def current(self):
+        with self._lock:
+            return self.last_pct
 
 
 def _set_ocr_status(vid, status, error=None):
@@ -1222,10 +1315,7 @@ def _transcribe_live_images(vid, images, asr_cfg, models_dir, backend, gate,
             raise
         except Exception as exc:
             log.warning("实况字幕转写失败（已跳过 %s）：%s", label, exc)
-            try:
-                db.update(vid, error=f"实况字幕转写失败（已跳过）：{exc}"[:300])
-            except Exception:
-                pass
+            _append_warning(vid, f"实况字幕转写失败（已跳过）：{exc}"[:300])
         finally:
             _set_timing(timings, "live_extract_audio", extract_ms)
             _set_timing(timings, "live_asr", asr_ms)
@@ -1233,7 +1323,8 @@ def _transcribe_live_images(vid, images, asr_cfg, models_dir, backend, gate,
 
 
 def _run_image_assets(vid, images, ocr_on, vision_on, workdir, ocr_cfg,
-                      vision_cfg, module_should_stop, gate, timings):
+                      vision_cfg, module_should_stop, gate, timings,
+                      on_image_progress=None):
     """逐张图片执行 OCR/视觉；图片只按资产顺序展示，不生成视频时间。
 
     动图与实况图片在 OCR/视觉里使用少量代表帧，但来源标签始终沿用 manifest
@@ -1243,11 +1334,20 @@ def _run_image_assets(vid, images, ocr_on, vision_on, workdir, ocr_cfg,
     frames_dir = os.path.join(workdir, "frames")
     shared_engine = None
     engine_error = None
-    for image in images:
+    image_ocr_total_ms = 0
+    image_vision_total_ms = 0
+    total_images = len(images)
+    for img_idx, image in enumerate(images, 1):
         if module_should_stop():
             ocr_results.append({"status": "cancelled", "blocks": [], "error": None})
             vision_results.append({"status": "cancelled", "blocks": [], "error": None})
             break
+        if callable(on_image_progress):
+            try:
+                on_image_progress(img_idx - 1, total_images,
+                                  f"图片分析中（{img_idx}/{total_images}）")
+            except Exception:
+                pass
         try:
             sampled = _image_sampled(
                 image, workdir, ocr_cfg, module_should_stop)
@@ -1286,8 +1386,8 @@ def _run_image_assets(vid, images, ocr_on, vision_on, workdir, ocr_cfg,
             except Exception as exc:
                 result = {"status": "failed", "blocks": [],
                           "error": f"{type(exc).__name__}: {exc}"[:300]}
-            _set_timing(timings, "image_ocr",
-                        max(0, round((time.monotonic() - started) * 1000)))
+            image_ocr_total_ms += max(0, round((time.monotonic() - started) * 1000))
+            _set_timing(timings, "image_ocr", image_ocr_total_ms)
             _tag_blocks(result.get("blocks"), block_source, image=True)
             ocr_results.append(result)
         if vision_on:
@@ -1304,10 +1404,16 @@ def _run_image_assets(vid, images, ocr_on, vision_on, workdir, ocr_cfg,
             except Exception as exc:
                 result = {"status": "failed", "blocks": [],
                           "error": f"{type(exc).__name__}: {exc}"[:300]}
-            _set_timing(timings, "image_vision",
-                        max(0, round((time.monotonic() - started) * 1000)))
+            image_vision_total_ms += max(0, round((time.monotonic() - started) * 1000))
+            _set_timing(timings, "image_vision", image_vision_total_ms)
             _tag_blocks(result.get("blocks"), block_source, image=True)
             vision_results.append(result)
+        if callable(on_image_progress):
+            try:
+                on_image_progress(img_idx, total_images,
+                                  f"图片分析中（{img_idx}/{total_images}）")
+            except Exception:
+                pass
         if (ocr_results and ocr_results[-1].get("status") == "cancelled") or (
                 vision_results and vision_results[-1].get("status") == "cancelled"):
             break
@@ -2080,8 +2186,17 @@ def _auto_summary(vid):
     events.publish(vid, {"type": "summary", "status": "running", "id": vid,
                          "started_at": started_at})
     result = None
+    def _on_summary_event(evt):
+        if not isinstance(evt, dict):
+            return
+        if evt.get("type") == "status" and db.result_epoch(vid) == epoch:
+            events.publish(vid, {"type": "summary_stage", "id": vid, **evt})
+
     try:
-        result = llm_summary.summarize_async(vid)
+        if _accepts_keyword(llm_summary.summarize_async, "on_event"):
+            result = llm_summary.summarize_async(vid, on_event=_on_summary_event)
+        else:
+            result = llm_summary.summarize_async(vid)
     except Exception as exc:
         db.save_summary(vid, {"status": "failed", "error": llm_summary.friendly_error(exc),
                               "model": "", "provider": "", "epoch": epoch})
@@ -2289,7 +2404,10 @@ def process(vid):
 
     _checkpoint(vid)
     if duration > 7200 and not v["force"]:
-        db.update(vid, status="awaiting_confirm", stage=f"时长 {duration/3600:.1f} 小时，等待确认", progress=25)
+        confirm_stage = f"时长 {duration/3600:.1f} 小时，等待确认"
+        db.update(vid, status="awaiting_confirm", stage=confirm_stage, progress=25)
+        events.publish(vid, {"type": "status", "status": "awaiting_confirm",
+                             "stage": confirm_stage, "progress": 25})
         return
 
     skip_visual_error = PURE_AUDIO_REASON if pure_audio else None
@@ -2306,7 +2424,7 @@ def process(vid):
         asr_on = False
     if asr_on and not has_audio_track(video):
         asr_on = False
-        db.update(vid, error="未检测到音轨，已跳过字幕转写")
+        _append_warning(vid, "未检测到音轨，已跳过字幕转写")
     # 实况字幕独立于主视频：主视频静音/不存在时，有音轨的实况仍要转写。
     live_audio_images = _live_audio_images(
         manifest_images, _task_option_enabled(v, "asr_enabled", cfg))
@@ -2321,20 +2439,42 @@ def process(vid):
                 and bool(cfg.get("ocr", {}).get("enabled", True)))
 
     ocr_on = visual_capable and ocr_current()
+    # 未启用的视觉模块立即落 skipped，避免在下载/抽帧阶段误显示为“等待中”
+    if not pure_audio:
+        if not ocr_on:
+            _set_ocr_status(vid, "skipped", skip_visual_error)
+        if not vision_on:
+            _set_vision_status(vid, "skipped", skip_visual_error)
     manual_speakers = [a for a in db.get_speaker_aliases(vid) if a.get("source") == "manual"]
     db.clear_results(vid)
-    db.update(vid, backend=None, stage="处理中", progress=40)
+    db.update(vid, backend=None, stage="处理中", progress=30)
     asr_cfg = asr_config.resolve(cfg)
     override = (v.get("asr_backend_override") or "").strip()
     if override in ("local", "doubao"):
         asr_cfg["backend"] = override
     backend_actual = (asr_cfg.get("backend") or "local").lower()
     asr_cfg.setdefault("doubao", {})["enable_speaker_info"] = speaker_enabled
-    work_stage = "本地字幕转写中" if backend_actual == "local" else "云端字幕转写中"
-    if not video:
-        work_stage = "画面分析中"
-    db.update(vid, stage=work_stage)
-    events.publish(vid, {"type": "stage", "stage": work_stage, "progress": 40})
+
+    prog = _ProgressTracker(vid, {
+        "prep": 8 if (asr_on or (video_visual and (ocr_on or vision_on))) else 0,
+        "asr": 36 if asr_on else 0,
+        "diarize": 18 if speaker_enabled else 0,
+        "ocr": 26 if (video_visual and ocr_on) else 0,
+        "vision": 24 if (video_visual and vision_on) else 0,
+        "images": 30 if (manifest_images and (ocr_on or vision_on)) else 0,
+    }, base=30, span=60)
+
+    if asr_on:
+        base_asr_stage = "本地字幕转写中" if backend_actual == "local" else "云端字幕转写中"
+        work_stage = f"纯音频 · {base_asr_stage}" if pure_audio else base_asr_stage
+    elif video_visual and (ocr_on or vision_on):
+        work_stage = "提取视频画面中"
+    elif manifest_images:
+        work_stage = "图片分析中"
+    else:
+        work_stage = "处理中"
+    db.update(vid, stage=work_stage, progress=30)
+    events.publish(vid, {"type": "stage", "stage": work_stage, "progress": 30})
 
     def _on_segment(seg, idx):
         seg = dict(seg)
@@ -2345,9 +2485,11 @@ def process(vid):
         if control.is_paused(vid):
             raise _Paused()
         db.append_segment(vid, seg, idx)
-        pct = 40 + int(30 * min(seg["end"] / max(duration, 1), 1))
-        db.update(vid, progress=pct, stage=f"字幕转写 {int(seg['end'])}s / {int(duration)}s")
-        events.publish(vid, {"type": "segment", "idx": idx, "segment": seg, "progress": pct})
+        frac = min(seg["end"] / max(duration, 1), 1.0)
+        stage_txt = f"字幕转写 {int(seg['end'])}s / {int(duration)}s"
+        pct = prog.set("asr", frac, stage=stage_txt, publish=False)
+        events.publish(vid, {"type": "segment", "idx": idx, "segment": seg,
+                             "progress": pct, "stage": stage_txt})
 
     models_dir = _models_dir(cfg)
     ocr_cfg = _ocr_runtime_config(cfg)
@@ -2409,7 +2551,21 @@ def process(vid):
         # 云端字幕转写只是网络提交/轮询，不取许可，可让 OCR 并行；只有失败回退
         # 本地时才通过 local_context 重新取同一许可。本地入口自身等许可的时间不
         # 计入 asr 阶段；云端回退等许可的时间属于该次转写墙钟，仍计入 asr。
+        if asr_on and video_visual and (ocr_on or vision_on):
+            db.update(vid, stage="提取音频与抽帧中")
+            events.publish(vid, {"type": "progress", "stage": "提取音频与抽帧中",
+                                 "progress": prog.current()})
+        elif asr_on:
+            db.update(vid, stage="提取音频中")
+            events.publish(vid, {"type": "progress", "stage": "提取音频中",
+                                 "progress": prog.current()})
+        elif video_visual and (ocr_on or vision_on):
+            db.update(vid, stage="抽取视频帧中")
+            events.publish(vid, {"type": "progress", "stage": "抽取视频帧中",
+                                 "progress": prog.current()})
         audio = audio_future.result() if audio_future else None
+        if audio_future:
+            prog.set("prep", 0.5 if frames_future else 1.0)
         _checkpoint(vid)
 
         cloud_fallback_held = {"gate": None}
@@ -2508,6 +2664,7 @@ def process(vid):
                 if not granted:
                     # 等许可期间被暂停/删除：明确返回取消，不能当成“分离结果为 0”继续
                     raise ASRCancelled("等待 CPU 许可时任务已暂停或删除")
+                prog.set("diarize", 0.1, stage="说话人分离中")
                 seg_model = _resolve_model_path(dcfg["segmentation_model"], cfg)
                 emb_model = _resolve_model_path(dcfg["embedding_model"], cfg)
                 _verify_diarization_models(seg_model, emb_model)
@@ -2517,8 +2674,10 @@ def process(vid):
                           if _accepts_keyword(Diarizer, "num_threads")
                           else Diarizer(seg_model, emb_model,
                                         float(dcfg.get("threshold", 0.5))))
-                return _measure(timings, "diarize",
-                                lambda: engine.run(audio, should_cancel=module_should_stop))
+                res = _measure(timings, "diarize",
+                               lambda: engine.run(audio, should_cancel=module_should_stop))
+                prog.set("diarize", 1.0)
+                return res
 
         asr_future = pool.submit(run_asr) if asr_on else None
         diar_future = (pool.submit(run_diarization)
@@ -2527,6 +2686,8 @@ def process(vid):
         frames_cancelled = False
         try:
             sampled = frames_future.result() if frames_future else None
+            if frames_future:
+                prog.set("prep", 1.0)
         except Exception as e:
             if _frames_cancelled(e):
                 # 抽帧是协作式取消：即使暂停标志刚被快速清掉，也必须落 cancelled 并让出本轮
@@ -2579,9 +2740,24 @@ def process(vid):
             event = _ocr_progress_event(vid, progress)
             if event:
                 events.publish(vid, event)
+                total = event.get("frames_total") or 0
+                done = event.get("frames_done") or 0
+                if total > 0:
+                    prog.set("ocr", done / total,
+                             stage=f"画面文字转写中 {done}/{total} 帧")
 
-        # on_progress 是可选参数：run_ocr 声明了才传，避免旧实现/旧替身因未知关键字失败
+        def on_ocr_status(payload):
+            if not isinstance(payload, dict):
+                return
+            msg = str(payload.get("message") or "").strip()
+            if msg:
+                db.update(vid, stage=msg[:300])
+                events.publish(vid, {"type": "stage", "stage": msg[:300],
+                                     "progress": prog.current()})
+
+        # on_progress / on_status 是可选参数：run_ocr 声明了才传，避免旧实现/旧替身因未知关键字失败
         pass_progress = _accepts_keyword(ocr_frames.run_ocr, "on_progress")
+        pass_ocr_status = _accepts_keyword(ocr_frames.run_ocr, "on_status")
         ocr_future = None
         ocr_result_holder = {"result": None}
 
@@ -2608,10 +2784,35 @@ def process(vid):
                 kwargs = {"should_stop": module_should_stop, "sampled": sampled}
                 if pass_progress:
                     kwargs["on_progress"] = on_ocr_progress
-                return _measure(timings, "ocr", lambda: ocr_frames.run_ocr(
+                if pass_ocr_status:
+                    kwargs["on_status"] = on_ocr_status
+                res = _measure(timings, "ocr", lambda: ocr_frames.run_ocr(
                     video, os.path.join(workdir, "frames"), ocr_cfg, **kwargs))
+                prog.set("ocr", 1.0)
+                return res
             finally:
                 ocr_gate.release()
+
+        def on_vision_status(evt):
+            if not isinstance(evt, dict):
+                return
+            phase = evt.get("phase") or ""
+            cur = evt.get("current") or 0
+            tot = evt.get("total") or 0
+            if phase == "batch" and tot > 0:
+                prog.set("vision", cur / tot,
+                         stage=f"画面语义转写中 {cur}/{tot} 批")
+            elif phase == "batch_retry" and tot > 0:
+                stage_txt = f"画面语义第 {cur}/{tot} 批限流/重试中（第 {evt.get('attempt', 2)} 次）"
+                db.update(vid, stage=stage_txt[:300])
+                events.publish(vid, {"type": "stage", "stage": stage_txt[:300],
+                                     "progress": prog.current()})
+            elif phase == "batch_split" and tot > 0:
+                stage_txt = f"画面语义第 {cur}/{tot} 批输出超长，自动拆批重试"
+                db.update(vid, stage=stage_txt[:300])
+                events.publish(vid, {"type": "stage", "stage": stage_txt[:300],
+                                     "progress": prog.current()})
+            events.publish(vid, {"type": "vision_progress", "id": vid, **evt})
 
         def run_vision():
             # 自适应视觉-OCR 协同：
@@ -2631,6 +2832,10 @@ def process(vid):
                         ocr_result_holder["result"] = ocr_future.result()
                     except Exception:
                         ocr_result_holder["result"] = None
+            if module_should_stop():
+                _set_vision_status(vid, "cancelled")
+                return {"status": "cancelled", "blocks": [], "error": None}
+            _set_vision_status(vid, "running")
             kwargs = {"should_stop": module_should_stop}
             result = ocr_result_holder.get("result")
             blocks = result.get("blocks") if isinstance(result, dict) else None
@@ -2642,9 +2847,13 @@ def process(vid):
                 effective_vision_cfg.setdefault("pixel_weight", True)
             if _accepts_keyword(vision_understanding.run_vision, "video_id"):
                 kwargs["video_id"] = vid
-            return _measure(timings, "vision",
-                            lambda: vision_understanding.run_vision(
-                                sampled, effective_vision_cfg, **kwargs))
+            if _accepts_keyword(vision_understanding.run_vision, "on_status"):
+                kwargs["on_status"] = on_vision_status
+            res = _measure(timings, "vision",
+                           lambda: vision_understanding.run_vision(
+                               sampled, effective_vision_cfg, **kwargs))
+            prog.set("vision", 1.0)
+            return res
 
         if frames_cancelled:
             pass                         # 状态已在取消分支落为 cancelled，本轮稍后让出
@@ -2658,11 +2867,12 @@ def process(vid):
             pass                         # 静态图片没有共享抽帧，等图片模块落最终状态
         else:
             timings["ocr"] = 0
-            _set_ocr_status(vid, "skipped", skip_visual_error)
+            if (db.get(vid) or {}).get("ocr_status") != "skipped":
+                _set_ocr_status(vid, "skipped", skip_visual_error)
         if frames_cancelled:
             pass
         elif video_visual and vision_on and frame_error is None:
-            _set_vision_status(vid, "running")
+            # 状态保持 pending，待进入 run_vision（完成 OCR 等待后）再置 running
             vision_future = pool.submit(run_vision)
         elif video_visual and vision_on:
             timings["vision"] = 0
@@ -2671,7 +2881,8 @@ def process(vid):
             pass
         else:
             timings["vision"] = 0
-            _set_vision_status(vid, "skipped", skip_visual_error)
+            if (db.get(vid) or {}).get("vision_status") != "skipped":
+                _set_vision_status(vid, "skipped", skip_visual_error)
 
         try:
             if asr_future:
@@ -2680,18 +2891,18 @@ def process(vid):
             # 段落回调里抛出的暂停/删除：让仍在跑的模块停下，并把它们标成 cancelled
             abort.set()
             _mark_abandoned(vid, "ocr_status", _set_ocr_status, _OCR_ABANDONED_STATUSES)
-            _mark_abandoned(vid, "vision_status", _set_vision_status)
+            _mark_abandoned(vid, "vision_status", _set_vision_status, _OCR_ABANDONED_STATUSES)
             raise
         except ASRCancelled:
             abort.set()
             _mark_abandoned(vid, "ocr_status", _set_ocr_status, _OCR_ABANDONED_STATUSES)
-            _mark_abandoned(vid, "vision_status", _set_vision_status)
+            _mark_abandoned(vid, "vision_status", _set_vision_status, _OCR_ABANDONED_STATUSES)
             checkpoint()
             return
         except (ASRConfigError, ASRError) as e:
             abort.set()
             _mark_abandoned(vid, "ocr_status", _set_ocr_status, _OCR_ABANDONED_STATUSES)
-            _mark_abandoned(vid, "vision_status", _set_vision_status)
+            _mark_abandoned(vid, "vision_status", _set_vision_status, _OCR_ABANDONED_STATUSES)
             if control.is_paused(vid):
                 raise _Paused()
             db.update(vid, status="failed", error=str(e)[:500], stage="字幕转写失败",
@@ -2701,10 +2912,17 @@ def process(vid):
             return
 
         if asr is not None:
+            prog.set("asr", 1.0)
+            _record_asr_metrics(timings, asr)
             if asr.get("fallback_from"):
                 warn = f"云端字幕转写失败，已自动回退本地字幕转写：{asr.get('fallback_reason', '')}"[:300]
-                db.update(vid, error=warn)
-                events.publish(vid, {"type": "status", "status": "processing", "error": warn})
+                combined = _append_warning(vid, warn)
+                events.publish(vid, {"type": "status", "status": "processing", "error": combined})
+            asr_meta = asr.get("meta") if isinstance(asr.get("meta"), dict) else {}
+            if asr_meta.get("device_fallback_reason"):
+                dev_warn = f"GPU 字幕转写不可用，已回退 CPU：{asr_meta['device_fallback_reason']}"[:300]
+                combined = _append_warning(vid, dev_warn)
+                events.publish(vid, {"type": "status", "status": "processing", "error": combined})
             segments = asr["segments"]
             if not speaker_enabled:
                 for segment in segments:
@@ -2727,7 +2945,7 @@ def process(vid):
             except Exception as e:
                 # 分离失败是降级跳过，不 abort：画面文字/画面语义转写仍在跑，不能连带取消它们
                 checkpoint()
-                db.update(vid, error=f"说话人分离失败（已跳过）：{e}"[:300])
+                _append_warning(vid, f"说话人分离失败（已跳过）：{e}"[:300])
         else:
             timings["diarize"] = 0
         if speaker_enabled and segments:
@@ -2740,6 +2958,9 @@ def process(vid):
             db.restore_manual_speakers(
                 vid, _unchanged_manual_speakers(vid, manual_speakers))
             if _speaker_auto_name_enabled(cfg):
+                db.update(vid, stage="AI 命名说话人中")
+                events.publish(vid, {"type": "progress", "stage": "AI 命名说话人中",
+                                     "progress": prog.current()})
                 try:
                     speaker_names.resolve_names(vid, segments)
                 except Exception as exc:
@@ -2747,12 +2968,7 @@ def process(vid):
                     # 不能像旧实现那样 except: pass 静默吞掉。
                     message = f"说话人自动命名失败（已跳过）：{type(exc).__name__}: {exc}"[:300]
                     log.warning(message)
-                    try:
-                        current = (db.get(vid) or {}).get("error") or ""
-                        combined = f"{current}；{message}"[:500] if current else message
-                        db.update(vid, error=combined)
-                    except Exception:
-                        pass
+                    _append_warning(vid, message)
                     events.publish(vid, {"type": "speaker_names", "status": "failed",
                                          "error": message[:300]})
             events.publish(vid, {"type": "speakers", "speaker_defs": db.get_speakers(vid),
@@ -2764,6 +2980,8 @@ def process(vid):
                 ocr = ocr_future.result()
                 _tag_blocks(ocr.get("blocks"), video_source)
                 _record_ocr_metrics(timings, ocr)
+                if ocr.get("device_fallback_reason"):
+                    _append_warning(vid, str(ocr["device_fallback_reason"])[:300])
                 if ocr.get("status") == "cancelled":
                     # 模块已取消：即使暂停标志被快速清掉，本轮也不能落 done
                     round_cancelled = True
@@ -2801,7 +3019,9 @@ def process(vid):
             try:
                 image_ocr, image_vision = _run_image_assets(
                     vid, manifest_images, ocr_on, vision_on, workdir,
-                    ocr_cfg, vision_cfg, module_should_stop, gate, timings)
+                    ocr_cfg, vision_cfg, module_should_stop, gate, timings,
+                    on_image_progress=lambda done, total, st: prog.set(
+                        "images", done / max(total, 1), stage=st))
             except Exception as e:
                 checkpoint()
                 image_ocr = {"status": "failed", "blocks": [], "error": str(e)}
@@ -2846,6 +3066,7 @@ def process(vid):
     db.update(vid, stage_timings=_dump_timings(timings))
     with _stage_timer(vid, timings, "finalize"):
         db.update(vid, stage="整理结果中", progress=90)
+        events.publish(vid, {"type": "progress", "stage": "整理结果中", "progress": 90})
 
         def _ocr_score(block):
             score = block.get("score")

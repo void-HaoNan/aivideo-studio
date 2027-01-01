@@ -246,9 +246,13 @@ def _gpu_report(requested, available, count, name, reason):
         effective_device, effective_compute = "cpu", "int8"
         status, usable = "warn", True
         reason = reason or "CUDA 不可用，将使用 CPU/int8。"
+    ocr_gpu_ready = bool(available and _ocr_gpu_available())
+    ocr_effective = "cuda" if (requested != "cpu" and ocr_gpu_ready) else "cpu"
     return {
         "cuda_available": available,
-        "ocr_gpu_available": bool(available and _ocr_gpu_available()),
+        "ocr_gpu_available": ocr_gpu_ready,
+        "ocr_effective_device": ocr_effective,
+        "ocr_det_limit_side_len": 1280 if ocr_effective == "cuda" else 960,
         "device_count": count if available else 0,
         "device_name": name if available else "",
         "recommended_device": "cuda" if available else "cpu",

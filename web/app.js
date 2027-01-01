@@ -11,11 +11,17 @@ let toastTimer = null;
 function toast(msg, kind){
   let el = $("#toast");
   if(!el){ el=document.createElement("div"); el.id="toast"; el.className="toast";
-    el.setAttribute("role","status"); el.setAttribute("aria-live","polite"); document.body.appendChild(el); }
+    el.setAttribute("role","status"); el.setAttribute("aria-live","polite");
+    try{ if("popover" in el) el.setAttribute("popover","manual"); }catch(e){}
+    document.body.appendChild(el); }
   el.textContent = msg;
   el.className = "toast show" + (kind ? " "+kind : "");
+  try{ if(typeof el.showPopover==="function" && !el.matches(":popover-open")) el.showPopover(); }catch(e){}
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(()=>{ el.className = "toast"; }, 3200);
+  toastTimer = setTimeout(()=>{
+    el.className = "toast";
+    try{ if(typeof el.hidePopover==="function" && el.matches(":popover-open")) el.hidePopover(); }catch(e){}
+  }, 3200);
 }
 let current = null, data = null, tab = "asr", timer = null, summary = null, speakerFilter = null;
 // 请求代次：切换任务/重新发起后，晚到的旧响应一律丢弃，避免 A 的数据写进 B
@@ -49,6 +55,7 @@ let lastActiveIdx = null, followEnabled = true, followSuppressedUntil = 0, follo
 let pendingSeek = null;   // 跨任务搜索点击后，等目标任务播放器就绪再跳，避免 300ms 猜测
 let listSeq = 0;
 let settingsLoaded = false;                  // 设置读取成功前禁止保存，避免默认值覆盖真实配置
+let lastLoadedSettings = {};
 let summaryTimer = null, summaryWatch = 0;   // 自动总结兜底轮询（SSE 断线时仍能自动呈现）
 let summaryAbort = null, summaryStageHistory = [];   // 手动总结流：abort + 真实阶段记录（仅由服务端事件写入）
 let searchTimer = null;                      // 当前视图搜索防抖
@@ -162,7 +169,11 @@ const JOB_STAGE_LABELS = {diarize:"说话人分离", ocr:"画面文字转写", v
 const STAGE_CODE_RE = /\b(LOGIN_REQUIRED|CAPTCHA_REQUIRED)\b/g;
 function stageDisplay(value){
   const raw=String(value||"");
-  return raw?raw.replace(STAGE_CODE_RE,code=>STATUS[code]||JOB_STAGE_LABELS[code]||code):"";
+  if(!raw)return "";
+  return raw
+    .replace(STAGE_CODE_RE,code=>STATUS[code]||JOB_STAGE_LABELS[code]||code)
+    .replace(/重新处理中\s*·\s*local\b/gi,"重新处理中 · 本地字幕转写")
+    .replace(/重新处理中\s*·\s*doubao\b/gi,"重新处理中 · 云端字幕转写");
 }
 // 统一的分秒格式：不足一分钟只显示秒，超过一分钟显示 X分Y秒；整数秒不补 .0
 function fmtDurationSeconds(value){
@@ -180,11 +191,43 @@ function jobStageTimings(v){
     const tenths=Math.round(n/100); if(tenths<=0) return "";
     return fmtDurationSeconds(tenths/10);};
   const out=[], asr=secs("asr");
-  if(asr) out.push(`${String(v.backend||"").toLowerCase()==="doubao"?"云端字幕转写":"本地字幕转写"} ${asr}`);
-  ["diarize","ocr","vision"].forEach(k=>{
-    const s=secs(k); if(s) out.push(`${JOB_STAGE_LABELS[k]} ${s}`);
+  if(asr){
+    const isDoubao=String(v.backend||"").toLowerCase()==="doubao";
+    let tag=isDoubao?"云端字幕转写":"本地字幕转写";
+    if(!isDoubao&&Number(timings.asr_gpu)===1)tag+=Number(timings.asr_batch_size)>1?`(GPU×${timings.asr_batch_size})`:"(GPU)";
+    else if(isDoubao&&Number(timings.doubao_chunks)>1)tag+=`(${timings.doubao_chunks}分片)`;
+    out.push(`${tag} ${asr}`);
+  }
+  [["diarize",JOB_STAGE_LABELS.diarize],["ocr",JOB_STAGE_LABELS.ocr],["vision",JOB_STAGE_LABELS.vision],
+   ["image_ocr","图片文字"],["image_vision","图片语义"],["live_asr","实况字幕"]].forEach(([k,label])=>{
+    const s=secs(k); if(!s)return;
+    let name=label;
+    if(k==="ocr"&&timings.ocr_gpu!==undefined){
+      const side=Number(timings.ocr_det_side)||((Number(timings.ocr_gpu)===1)?1280:960);
+      name+=Number(timings.ocr_gpu)===1?`(GPU ${side}px)`:`(CPU ${side}px)`;
+    }
+    out.push(`${name} ${s}`);
   });
   return out;
+}
+function jobTimingTooltip(v, baseText){
+  const timings=(v&&v.stage_timings)||{};
+  const secs=k=>{const n=Number(timings[k]); if(!Number.isFinite(n)||n<=0) return "";
+    const tenths=Math.round(n/100); return tenths>0?fmtDurationSeconds(tenths/10):"";};
+  const extras=[];
+  [["download","下载"],["extract_audio","抽音频"],["frames","抽帧"],["ocr_wait_ms","OCR排队"],
+   ["ocr_init_ms","OCR初始化"],["ocr_inference_ms","OCR推理"],["live_extract_audio","实况抽音频"]].forEach(([k,label])=>{
+    const s=secs(k); if(s)extras.push(`${label} ${s}`);
+  });
+  if(Number(timings.ocr_frames_total)>0){
+    const reused=Number(timings.ocr_reused_frames)||0;
+    extras.push(`抽帧 ${timings.ocr_frames_total} 张${reused>0?`（复用 ${reused}）`:""}`);
+  }
+  if(Number(timings.ocr_watermarks_filtered)>0)
+    extras.push(`已过滤 ${timings.ocr_watermarks_filtered} 处固定水印`);
+  if(v&&v.error&&v.status==="done")extras.push(`提示：${stageDisplay(v.error)}`);
+  if(!extras.length)return baseText;
+  return baseText?`${baseText}\n明细：${extras.join(" · ")}`:extras.join(" · ");
 }
 function jobModuleStatusParts(v,stage){
   if(!v||v.status!=="processing")return [];
@@ -215,33 +258,41 @@ function jobLiveStatus(v){
   const isCurrent=id!==""&&String(id)===String(current);
   const status=String(v.status||"");
   const parts=[];
-  if(isCurrent&&modelDownloadNote)parts.push(modelDownloadNote);
+  if(isCurrent&&modelDownloadNote&&ACTIVE.includes(status))parts.push(modelDownloadNote);
+  const st=stageDisplay(v.stage);
   if(status==="failed"){
     parts.push("失败");
-    if(v.stage)parts.push(stageDisplay(v.stage));
+    if(st&&st!=="失败")parts.push(st);
     if(v.error)parts.push(stageDisplay(v.error));
   }else if(status==="interrupted"){
     parts.push("已中断");
-    if(v.stage)parts.push(stageDisplay(v.stage));
+    if(st&&st!=="已中断"&&!st.includes("中断"))parts.push(st);
+    else if(st&&st!=="已中断")parts.push(st);
+    if(v.error)parts.push(stageDisplay(v.error));
   }else if(status==="paused"){
     parts.push("已暂停");
-    if(v.stage)parts.push(stageDisplay(v.stage));
+    if(st&&st!=="已暂停")parts.push(st);
   }else if(status==="awaiting_confirm"){
-    parts.push("等待确认");
-    if(v.stage)parts.push(stageDisplay(v.stage));
+    if(st&&st.includes("等待确认"))parts.push(st);
+    else{ parts.push("等待确认"); if(st)parts.push(st); }
   }else if(status==="done"){
     parts.push(...jobStageTimings(v));
+    if(v.ocr_status==="failed")parts.push("⚠ 画面文字失败");
+    else if(v.ocr_status==="partial")parts.push("⚠ 画面文字部分完成");
+    if(v.vision_status==="failed")parts.push("⚠ 画面语义失败");
+    else if(v.vision_status==="partial")parts.push("⚠ 画面语义部分完成");
+    if(v.error)parts.push(`⚠ ${stageDisplay(v.error)}`);
   }else{
     const label=STATUS[status]||status;
     if(label)parts.push(label);
-    const stage=stageDisplay(v.stage);
-    if(stage&&stage!==label)parts.push(stage);
+    if(st&&st!==label)parts.push(st);
     if(status==="pending"&&Number.isInteger(Number(v.queue_position))&&Number(v.queue_position)>0)
       parts.push(`队列第 ${v.queue_position} 位`);
     parts.push(...jobModuleStatusParts(v,v.stage));
     const progress=Number(v.progress);
     if(v.progress!==null&&v.progress!==undefined&&Number.isFinite(progress))
       parts.push(`${Math.round(progress)}%`);
+    if(v.error)parts.push(`⚠ ${stageDisplay(v.error)}`);
   }
   return parts.filter(Boolean).join(" · ");
 }
@@ -257,7 +308,8 @@ function applyJobLiveStatus(v,row,announce){
   if(!el)return;
   const text=jobLiveStatus(v);
   if(el.textContent!==text)el.textContent=text;
-  if(text)el.setAttribute("title",text); else el.removeAttribute("title");
+  const tip=jobTimingTooltip(v,text);
+  if(tip)el.setAttribute("title",tip); else el.removeAttribute("title");
   el.hidden=!text;
   const key=jobLiveStatusKey(v);
   const changed=el.dataset.statusKey!==key;
@@ -287,8 +339,9 @@ const queueChip = v => v.status==="pending"&&Number.isInteger(v.queue_position)&
   ? `<span class="queue-position">队列第 ${v.queue_position} 位</span>` : "";
 const elapsedChip = v => {
   const st=_parseTs(v.started_at); if(!st) return "";
-  const active=["downloading","processing","paused","awaiting_confirm"].includes(v.status);
+  const active=["downloading","processing"].includes(v.status);
   if(active) return `<span class="chip-elapsed live" data-start="${esc(v.started_at)}">⏱ ${fmtElapsed(Date.now()-st)}</span>`;
+  if(v.status==="paused"||v.status==="awaiting_confirm") return "";
   const fin=_parseTs(v.finished_at); if(!fin) return "";
   const ms=fin-st; return ms>0?`<span class="chip-elapsed" title="本次处理总耗时">⏱ ${fmtElapsed(ms)}</span>`:"";
 };
@@ -305,7 +358,7 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)tickElapse
 tickElapsed();
 // 步骤7：补引号转义——esc 也被用在双引号属性里（title/href/aria-label），
 // 不转义引号会导致属性注入。补上 " 和 ' 的实体编码。
-const esc = s => (s||"").replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+const esc = s => (s===null||s===undefined?"":String(s)).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 // URL 白名单：只允许完整的 http/https；相对路径、协议相对 //host、#锚点与伪协议一律拒绝。
 const safeUrl = u => { const s=String(u||'').trim(); return /^https?:\/\/[^\s]+$/i.test(s)?s:''; };
 // 任务行「原链接」：只认 http/https，本地文件（D:\... 或 /path）不显示跳转
@@ -997,8 +1050,15 @@ function activateSettingsTab(tab,opts={}){
     const panel=settingsTabPanel(item);
     if(panel)panel.hidden=!on;
   });
+  syncSettingsSaveBarVisibility();
   if(opts.focus)target.focus({preventScroll:true});
   return target;
+}
+function syncSettingsSaveBarVisibility(){
+  const bar=document.querySelector("#settings .set-sticky");
+  if(!bar)return;
+  const onAccount=settingsActiveTabId==="settingsTab-account";
+  bar.hidden=onAccount&&!settingsDirty;
 }
 function initSettingsTabs(){
   const tabs=settingsTabs(); if(!tabs.length)return;
@@ -1059,6 +1119,8 @@ function updateSettingsSaveLabel(){
   const btn=$("#setSave"); if(!btn)return;
   btn.textContent=settingsDirty?"保存设置（有未保存修改）":"保存设置";
   btn.dataset.dirty=settingsDirty?"1":"0";
+  syncSettingsSaveBarVisibility();
+  if(typeof updateSettingsSectionBadges==="function")updateSettingsSectionBadges();
 }
 function markSettingsClean(){
   settingsBaseline=settingsDraftSignature();
@@ -1142,10 +1204,13 @@ function setSettingsOpen(open,restoreFocus=true){
     if(!envLoaded)loadEnvironment();
     if(!storageLoaded)loadStorage();
     if(!diaLoaded)loadDiarizationStatus();
+    if(typeof loadLocalWhisperStatus==="function")loadLocalWhisperStatus();
     loadAppUpdate(false);
     if(!biliStatus)loadBiliStatus();
     if(!cliUpdatesLoaded)loadCliUpdates();
   }else{
+    if(wasOpen&&settingsDirty)
+      toast("你有未保存的设置修改，再次打开设置后可继续保存","warn");
     setSettingsBackgroundInert(false);
     document.removeEventListener("keydown",trapSettingsFocus);
     const target=settingsReturnFocus; settingsReturnFocus=null;
@@ -1405,11 +1470,11 @@ let lastReprocessBackend=$("#reprocessBackend")?String($("#reprocessBackend").va
 const ENGINE_NOTICES={
   doubao:{
     title:"云端字幕转写",
-    body:"云端字幕转写默认支持中文、英文，以及上海话、闽南语、四川话、陕西话、粤语等方言；其他语种可在设置中选择，或开启自动识别（25 种语言）。说话人分离仅在不指定语言或选择中文（zh-CN）时生效。"
+    body:"云端字幕转写会自动将音频压缩为 64kbps MP3 并按静音分片 3 路并发识别，默认支持中文、英文及上海话、闽南语、四川话、陕西话、粤语等方言；其他语种可手动指定或自动识别（25 种语言）。注意：同时开启说话人分离时，为保持说话人编号全局一致会自动退回整段提交，耗时相对更长。"
   },
   local:{
     title:"本地字幕转写",
-    body:"本地字幕转写会自动识别多语言，无需选择语言；转写在本机完成。"
+    body:"本地字幕转写自动识别多语言，无需选择语言，完全在本机离线完成；具备可用 NVIDIA GPU 时自动启用批处理（batch_size=8）大幅提速，否则自动使用 CPU/int8。"
   }
 };
 function showEngineNotice(backend){
@@ -1442,14 +1507,17 @@ function summaryDraft(){
 /* ---- 服务商预设与模型选择 ---- */
 // 国产服务商优先；/api/providers 不可用时仍保留可用的本地预设
 const PROVIDER_PRESETS = [
-  {id:"deepseek",label:"DeepSeek",api_base:"https://api.deepseek.com/v1",default_model:"deepseek-chat"},
-  {id:"moonshot",label:"月之暗面 Kimi",api_base:"https://api.moonshot.cn/v1",default_model:"moonshot-v1-8k"},
-  {id:"zhipu",label:"智谱 GLM",api_base:"https://open.bigmodel.cn/api/paas/v4",default_model:"glm-4-flash"},
-  {id:"dashscope",label:"通义千问",api_base:"https://dashscope.aliyuncs.com/compatible-mode/v1",default_model:"qwen-plus"},
-  {id:"volcengine",label:"火山方舟（豆包）",api_base:"https://ark.cn-beijing.volces.com/api/v3",default_model:"doubao-pro-32k"},
+  {id:"deepseek",label:"DeepSeek",api_base:"https://api.deepseek.com/v1",default_model:"deepseek-v4-pro"},
+  {id:"kimi",label:"月之暗面 Kimi（Moonshot）",api_base:"https://api.moonshot.cn/v1",default_model:"kimi-k3.1-pro"},
+  {id:"zhipu",label:"智谱 GLM",api_base:"https://open.bigmodel.cn/api/paas/v4",default_model:"glm-4.6"},
+  {id:"bailian",label:"阿里百炼（通义千问）",api_base:"https://dashscope.aliyuncs.com/compatible-mode/v1",default_model:"qwen3-max"},
   {id:"siliconflow",label:"硅基流动",api_base:"https://api.siliconflow.cn/v1",default_model:"deepseek-ai/DeepSeek-V3"},
-  {id:"openai",label:"OpenAI 兼容",api_base:"https://api.openai.com/v1",default_model:"gpt-4o-mini"},
-  {id:"custom",label:"OpenAI 兼容（自定义）",api_base:"",default_model:""}
+  {id:"minimax",label:"MiniMax",api_base:"https://api.minimax.chat/v1",default_model:"MiniMax-M2"},
+  {id:"volcengine",label:"火山方舟",api_base:"https://ark.cn-beijing.volces.com/api/v3",default_model:"doubao-seed-1-6"},
+  {id:"qianfan",label:"百度千帆",api_base:"https://qianfan.baidubce.com/v2",default_model:"ernie-4.5-8k-preview"},
+  {id:"stepfun",label:"阶跃星辰",api_base:"https://api.stepfun.com/v1",default_model:"step-2-16k"},
+  {id:"spark",label:"讯飞星火",api_base:"https://spark-api-open.xf-yun.com/v1",default_model:"generalv3.5"},
+  {id:"openai",label:"OpenAI 兼容自定义",api_base:"https://api.openai.com/v1",default_model:"gpt-4.1"}
 ];
 let providerPresets = PROVIDER_PRESETS.slice();
 function normalizeProviders(raw){
@@ -1588,11 +1656,11 @@ function visionModelSupported(model){
   if(text.includes("gpt-4o")||text.includes("internvl"))return true;
   const tokens=new Set(text.replace(/_/g,"-").split("-").filter(Boolean));
   if(["vl","vision","omni","gemini","claude"].some(token=>tokens.has(token)))return true;
-  return [...tokens].some(token=>/^\\d+v$/.test(token));
+  return [...tokens].some(token=>/^\d+(?:\.\d+)?v$/.test(token));
 }
 function pickVisionModel(models){
   const ids=normalizeModelIds(models).filter(visionModelSupported);
-  for(const preferred of ["qwen-vl-plus","qwen-vl-max","qwen3-omni-flash"]){
+  for(const preferred of ["qwen3.8-omni-flash","qwen-vl-plus","qwen-vl-max","qwen3-omni-flash"]){
     const found=ids.find(id=>id.toLowerCase()===preferred);
     if(found)return found;
   }
@@ -1700,8 +1768,11 @@ function updateTaskOptionSummary(){
   $("#taskDiarization").disabled=!value.asr_enabled;
   const enabled=[value.asr_enabled&&"字幕转写",value.ocr_enabled&&"画面文字转写",
     value.vision_enabled&&"画面语义转写",value.diarization_enabled&&"说话人分离"].filter(Boolean);
-  const cost=value.vision_enabled?"高":value.ocr_enabled||value.diarization_enabled?"中":"低";
-  $("#taskOptionSummary").textContent=`${enabled.join(" · ")||"未选择处理项"}｜成本 ${cost}`;
+  const cloudAsr=String($("#setAsrBackend")&&$("#setAsrBackend").value||"local")==="doubao";
+  const billed=[value.vision_enabled&&"云端视觉（上限32帧）",
+    value.asr_enabled&&cloudAsr&&"云端字幕"].filter(Boolean);
+  const costLabel=billed.length?`含云端计费：${billed.join(" + ")}`:"纯本地计算（免费）";
+  $("#taskOptionSummary").textContent=`${enabled.join(" · ")||"未选择处理项"}｜${costLabel}`;
 }
 function applyTaskPreset(key,syncInputs=true){
   if(syncInputs && key!=="custom" && TASK_PRESETS[key])
@@ -1775,19 +1846,85 @@ function applySubsSettings(source,opts={}){
   if(opts.applyLive&&typeof playerSettingsApply==="function")
     playerSettingsApply({subs:true});
 }
+function syncSecretHints(s){
+  if(!s||typeof s!=="object")return;
+  const reentry=new Set(Array.isArray(s.secret_reentry_required)?s.secret_reentry_required:[]);
+  const apply=(settingKey, hintSel, statusSel, emptyTip, presentPrefix)=>{
+    const val=s[settingKey];
+    const needsReentry=reentry.has(settingKey);
+    const hint=$(hintSel), badge=$(statusSel);
+    if(needsReentry){
+      if(hint)hint.dataset.tip="旧密钥无法解密（可能更换了系统用户或目录），请重新填写并保存";
+      if(badge){ badge.textContent="⚠ 需重新填写"; badge.className="key-status warn"; }
+      return;
+    }
+    if(val){
+      if(hint)hint.dataset.tip=presentPrefix+val;
+      if(badge){ badge.textContent=`已配置 ${val}`; badge.className="key-status ok"; }
+    }else{
+      if(hint)hint.dataset.tip=emptyTip;
+      if(badge){ badge.textContent="未配置"; badge.className="key-status"; }
+    }
+  };
+  apply("api_key","#keyHint","#keyStatus","未配置密钥，总结将失败","当前密钥：");
+  apply("asr_doubao_key","#asrKeyHint","#asrKeyStatus","未配置豆包密钥，云端字幕转写不可用","当前密钥：");
+  apply("vision_api_key","#visionKeyHint","#visionKeyStatus","未配置画面语义模型密钥","当前密钥：");
+  apply("search_api_key","#searchKeyHint","#searchKeyStatus","未配置搜索 API 密钥","当前密钥：");
+  if(reentry.size)toast("检测到部分已保存密钥无法解密，请在设置中重新填写","warn");
+}
+function updateSettingsSectionBadges(){
+  const sumBadge=$("#settingsBadgeSummary");
+  if(sumBadge){
+    const prov=$("#setProvider")&&$("#setProvider").selectedOptions&&$("#setProvider").selectedOptions[0]
+      ?$("#setProvider").selectedOptions[0].textContent:($("#setProvider")?$("#setProvider").value:"");
+    const hasKey=!!(lastLoadedSettings&&lastLoadedSettings.api_key);
+    sumBadge.textContent=[prov,hasKey?"已配密钥":"未配密钥"].filter(Boolean).join(" · ");
+  }
+  const asrBadge=$("#settingsBadgeAsr");
+  if(asrBadge){
+    const bk=String($("#setAsrBackend")&&$("#setAsrBackend").value||"local");
+    const dev=String($("#setAsrDevice")&&$("#setAsrDevice").value||"auto");
+    const devTxt=dev==="cuda"?"GPU强制":dev==="cpu"?"CPU":"自动";
+    asrBadge.textContent=bk==="doubao"?"云端豆包":`本地 · ${devTxt}`;
+  }
+  const visBadge=$("#settingsBadgeVisual");
+  if(visBadge){
+    const ocrSub=$("#ocrRuntimeSub")?$("#ocrRuntimeSub").dataset.device||"":"";
+    const visOn=!!($("#taskVision")&&$("#taskVision").checked);
+    visBadge.textContent=[ocrSub?`OCR ${ocrSub}`:"RapidOCR",visOn?"语义已启":"语义待启用"].join(" · ");
+  }
+  const webBadge=$("#settingsBadgeWeb");
+  if(webBadge)webBadge.textContent=($("#setWeb")&&$("#setWeb").checked)?"已开启":"已关闭";
+}
+function openActionConfirm(title, message, okLabel, onConfirm){
+  const dialog=$("#accountConfirmDialog");
+  if(!dialog||typeof dialog.showModal!=="function"){ onConfirm(); return; }
+  const titleEl=$("#accountConfirmTitle"), msgEl=$("#accountConfirmMessage");
+  const okBtn=$("#accountConfirmOk"), cancelBtn=$("#accountConfirmCancel");
+  if(titleEl)titleEl.textContent=title;
+  if(msgEl)msgEl.textContent=message;
+  if(okBtn)okBtn.textContent=okLabel||"确认";
+  const cleanup=()=>{
+    if(okBtn)okBtn.onclick=null;
+    if(cancelBtn)cancelBtn.onclick=null;
+  };
+  if(okBtn)okBtn.onclick=()=>{ cleanup(); try{dialog.close();}catch(e){} onConfirm(); };
+  if(cancelBtn)cancelBtn.onclick=()=>{ cleanup(); try{dialog.close();}catch(e){} };
+  if(!dialog.open)dialog.showModal();
+}
 async function loadSettings(){
   const saveBtn=$("#setSave");
   settingsLoaded=false;
   if(saveBtn) saveBtn.disabled=true;
   try{
     const [s]=await Promise.all([api("/api/settings"),providersReady]);
+    lastLoadedSettings=Object.assign({},s);
     renderProviderOptions(s.provider||"deepseek");
     setModelValue(s.model||"");
     $("#setBase").value=s.api_base||"";
     $("#setWeb").checked=!!s.web_search;
     updateSearchBox();
     renderSearchProviderOptions(s.search_provider||"");
-    $("#searchKeyHint").dataset.tip=s.search_api_key?("当前密钥："+s.search_api_key):"未配置搜索 API 密钥";
     $("#setSearchKey").value="";
     $("#setAutoSummary").checked=s.auto_summarize_enabled!==false;
     $("#setSpeakerAutoName").checked=!!s.speaker_auto_name_enabled;
@@ -1806,8 +1943,6 @@ async function loadSettings(){
     $("#setVisionProvider").value=normalizeVisionProvider(s.vision_provider,s.vision_api_base);
     $("#setVisionBase").value=s.vision_api_base||"";
     setVisionModelOptions([],s.vision_model||"qwen3.8-omni-flash");
-    $("#visionKeyHint").dataset.tip=s.vision_api_key?("当前密钥："+s.vision_api_key):"未配置画面语义模型密钥";
-    $("#keyHint").dataset.tip = s.api_key ? ("当前密钥："+s.api_key) : "未配置密钥，总结将失败";
     // ASR 配置（step44：无云开关/回退开关，引擎选择 + Key + 进阶词表）
     $("#setAsrBackend").value=s.asr_backend||"local";
     lastAsrBackend=String($("#setAsrBackend").value||"local");
@@ -1815,8 +1950,10 @@ async function loadSettings(){
     asrLanguageSettingSupported=Object.prototype.hasOwnProperty.call(s,"asr_doubao_language");
     setAsrLanguage(asrLanguageSettingSupported
       ?s.asr_doubao_language:store.get(ASR_LANGUAGE_STORAGE_KEY));
-    $("#asrKeyHint").dataset.tip = s.asr_doubao_key ? ("当前密钥："+s.asr_doubao_key) : "未配置豆包密钥，云端字幕转写不可用";
+    syncSecretHints(s);
     updateAsrCloudBox();
+    updateTaskOptionSummary();
+    updateSettingsSectionBadges();
     applySponsorState();
     settingsLoaded=true;
     if(saveBtn) saveBtn.disabled=false;
@@ -1897,14 +2034,25 @@ $("#setSave").onclick=async()=>{
   const ak=$("#setAsrKey").value.trim(); if(ak) values.asr_doubao_key=ak;
   const vk=$("#setVisionKey").value.trim(); if(vk) values.vision_api_key=vk;
   const sk=$("#setSearchKey").value.trim(); if(sk) values.search_api_key=sk;
+  const prevAsrDevice=String((lastLoadedSettings&&lastLoadedSettings.asr_device)||"auto");
   try{ const saved=await api("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values})});
     $("#setKey").value=""; $("#setAsrKey").value=""; $("#setVisionKey").value=""; $("#setSearchKey").value="";
-    toast("已保存：字幕外观与翻译语言立即生效，默认开关与转写设置影响之后新打开的任务","ok");
+    if(saved&&typeof saved==="object"){
+      lastLoadedSettings=Object.assign({},lastLoadedSettings,saved);
+      syncSecretHints(saved);
+    }
+    if(saved&&saved.vision_warning){
+      toast("已保存（注意："+saved.vision_warning+"）","warn");
+    }else{
+      toast("已保存：字幕外观与翻译语言立即生效，默认开关与转写设置影响之后新打开的任务","ok");
+    }
     autoSummaryEnabled=values.auto_summarize_enabled;
     applySubsSettings(values,{applyLive:true});
     applyTranslateSettings(values,{applyLive:true,render:true});
     if(saved&&typeof saved==="object"&&"asr_enabled" in saved) applyGlobalTaskOptions(saved);
+    updateSettingsSectionBadges();
     markSettingsClean();
+    if(String(values.asr_device||"auto")!==prevAsrDevice) loadEnvironment();
     if(!(saved&&typeof saved==="object"&&"asr_enabled" in saved)) loadSettings(); }
   catch(e){ toast("保存失败："+e.message,"warn"); }
 };
@@ -1912,22 +2060,39 @@ $("#setVisionTest").onclick=()=>withDisabled("#setVisionTest",async()=>{
   toast("测试中…");
   try{ const r=await api("/api/settings/test-vision",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({values:visionDraft()})});
-    if(r.ok) toast("画面语义模型可用："+r.model,"ok");
-    else toast("画面语义模型不可用："+r.error,"warn"); }
-  catch(e){ toast("画面语义模型测试失败："+e.message,"warn"); }
+    if(r.ok){
+      toast("画面语义模型可用："+r.model+(r.warning?"（提示："+r.warning+"）":""),r.warning?"warn":"ok");
+    }else{
+      toast("画面语义模型不可用："+r.error,"warn");
+    } }
+  catch(e){
+    toast("画面语义模型测试失败："+e.message,"warn");
+  }
 });
-$("#setVisionKeyClear").onclick=async()=>{
-  try{ await api("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({values:{vision_api_key:"__CLEAR__"}})});
-    $("#setVisionKey").value=""; toast("已清除画面语义模型密钥","ok"); loadSettings(); }
-  catch(e){ toast("清除失败："+e.message,"warn"); }
-};
-$("#setAsrKeyClear").onclick=async()=>{
-  try{ await api("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({values:{asr_doubao_key:"__CLEAR__"}})});
-    $("#setAsrKey").value=""; toast("已清除豆包密钥","ok"); loadSettings(); }
-  catch(e){ toast("清除失败："+e.message,"warn"); }
-};
+async function clearSecretField(key, inputSel, label){
+  try{
+    const saved=await api("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({values:{[key]:"__CLEAR__"}})});
+    const inp=$(inputSel); if(inp)inp.value="";
+    if(saved&&typeof saved==="object"){
+      lastLoadedSettings=Object.assign({},lastLoadedSettings,saved);
+      syncSecretHints(saved);
+    }else{
+      lastLoadedSettings[key]="";
+      syncSecretHints(lastLoadedSettings);
+    }
+    updateSettingsSectionBadges();
+    toast(`已清除${label}`,"ok");
+  }catch(e){ toast("清除失败："+e.message,"warn"); }
+}
+function runWithTrustConfirm(e, title, msg, okLabel, fn){
+  if(e&&e.isTrusted) openActionConfirm(title,msg,okLabel,fn);
+  else return fn();
+}
+$("#setVisionKeyClear").onclick=e=>runWithTrustConfirm(e,"清除画面语义密钥","清除后将移除已保存的画面语义 API Key（保留你的其他未保存设置）。","清除密钥",
+  ()=>clearSecretField("vision_api_key","#setVisionKey","画面语义模型密钥"));
+$("#setAsrKeyClear").onclick=e=>runWithTrustConfirm(e,"清除豆包密钥","清除后将移除已保存的豆包 API Key（保留你的其他未保存设置）。","清除密钥",
+  ()=>clearSecretField("asr_doubao_key","#setAsrKey","豆包密钥"));
 $("#setAsrTest").onclick=()=>withDisabled("#setAsrTest",async()=>{
   toast("测试中…");
   try{ const r=await api("/api/settings/test-asr",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -1936,12 +2101,8 @@ $("#setAsrTest").onclick=()=>withDisabled("#setAsrTest",async()=>{
     else toast("连接失败："+r.error,"warn"); }
   catch(e){ toast("连接失败："+e.message,"warn"); }
 });
-$("#setKeyClear").onclick=async()=>{
-  try{ await api("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({values:{api_key:"__CLEAR__"}})});
-    $("#setKey").value=""; toast("已清除，改用环境变量","ok"); loadSettings(); }
-  catch(e){ toast("清除失败："+e.message,"warn"); }
-};
+$("#setKeyClear").onclick=e=>runWithTrustConfirm(e,"清除 AI 总结密钥","清除后将移除已保存的 AI 总结 API Key，改用环境变量（保留你的其他未保存设置）。","清除密钥",
+  ()=>clearSecretField("api_key","#setKey","密钥，改用环境变量"));
 $("#setTest").onclick=()=>withDisabled("#setTest",async()=>{
   toast("测试中…");
   try{ const r=await api("/api/settings/test",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -2364,11 +2525,12 @@ async function loadList(){
         vision_status:v.vision_status,ocr_error:v.ocr_error,vision_error:v.vision_error});
     }
     updateCurrentTaskRowStatus({announce:false});
-    const waiting=v.status==="awaiting_confirm", broken=v.status==="interrupted";
-    $("#banner").classList.toggle("show",waiting||broken);
-    $("#bannerText").textContent=waiting?`该视频时长 ${(v.duration/3600).toFixed(1)} 小时，超过 2 小时提醒线。`:broken?"上次处理因服务重启中断。":"";
-    $("#bannerHint").textContent=waiting?"继续处理会显著增加耗时与显存占用。":broken?"将重新处理该视频；处理期间旧结果有备份，失败时自动恢复，成功后旧结果将被新结果替换。":"";
-    $("#continueBtn").textContent=waiting?"继续处理":"重新处理";
+    const waiting=v.status==="awaiting_confirm", broken=v.status==="interrupted", failed=v.status==="failed";
+    $("#banner").classList.toggle("show",waiting||broken||failed);
+    $("#bannerText").textContent=waiting?`该视频时长 ${(v.duration/3600).toFixed(1)} 小时，超过 2 小时提醒线。`:broken?"上次处理因服务重启中断。":failed?`上次处理失败${v.error?`：${stageDisplay(v.error).slice(0,120)}`:""}`:"";
+    $("#bannerHint").textContent=waiting?"继续处理会显著增加耗时与显存占用。":broken?"将重新处理该视频；处理期间旧结果有备份，失败时自动恢复，成功后旧结果将被新结果替换。":failed?"可点击右侧按钮重试或切换字幕转写引擎。":"";
+    $("#continueBtn").textContent=waiting?"继续处理":failed?"重新处理 / 换引擎":"重新处理";
+    $("#continueBtn").dataset.action=failed?"reprocess":"continue";
   }
   syncIdlePoll();
 }
@@ -3302,9 +3464,12 @@ $("#speakerTabs").onclick=e=>{
 /* ---- 说话人改名：原生对话框；取消不发 PUT，空白不提交 ---- */
 let renameTarget=null;
 function openRenameDialog(){
-  if(speakerFilter===null||!data)return;
-  const speaker=(data.speakers||[]).find(s=>String(s.id)===String(speakerFilter));
-  renameTarget=String(speakerFilter);
+  const explicitSpeakerId=arguments[0];
+  const targetId=(explicitSpeakerId!==undefined&&explicitSpeakerId!==null&&explicitSpeakerId!=="")
+    ?String(explicitSpeakerId):(speakerFilter!==null?String(speakerFilter):null);
+  if(targetId===null||!data)return;
+  const speaker=(data.speakers||[]).find(s=>String(s.id)===targetId);
+  renameTarget=targetId;
   const input=$("#renameSpeakerName");
   input.value=speaker?speaker.label:"";
   $("#renameError").textContent="";
@@ -3402,13 +3567,42 @@ function setPaneContent(key, html, bind){
   if(bind)bind(pane);
   pane.scrollTop=(viewState[key]&&viewState[key].scrollTop)||0;
 }
+let dismissedTaskWarnKey="";
+function renderTaskWarnBanner(){
+  const box=$("#taskWarnBanner"); if(!box)return;
+  const v=data&&data.video;
+  if(!v||(v.status!=="done"&&v.status!=="processing")){ box.hidden=true; return; }
+  const notes=[];
+  if(v.error)notes.push(stageDisplay(v.error));
+  if(v.status==="done"){
+    if(v.ocr_status==="failed"||v.ocr_status==="partial")
+      notes.push(visualErrorText(v.ocr_status==="failed"?"画面文字转写失败":"画面文字转写部分完成",v.ocr_error));
+    if(v.vision_status==="failed"||v.vision_status==="partial")
+      notes.push(visualErrorText(v.vision_status==="failed"?"画面语义转写失败":"画面语义转写部分完成",v.vision_error));
+  }
+  const msg=notes.filter(Boolean).join("；");
+  const key=`${v.id}|${msg}`;
+  if(!msg||dismissedTaskWarnKey===key){ box.hidden=true; return; }
+  box.hidden=false;
+  box.innerHTML=`<span>⚠ ${esc(msg)}</span><button type="button" class="task-warn-close" aria-label="关闭提示">×</button>`;
+  const close=box.querySelector(".task-warn-close");
+  if(close)close.onclick=()=>{ dismissedTaskWarnKey=key; box.hidden=true; };
+}
 function transcriptEmptyHtml(){
   const v=data.video||{};
   if(taskContentKind()==="image")
     return '<div class="empty">静态图片任务没有字幕；请在「画面转写」或素材预览中查看</div>';
   if(v.status==="failed")
     return `<div class="empty">字幕转写失败${v.error?`：${esc(v.error)}`:""}</div>`;
-  if(ACTIVE.includes(v.status)||v.status==="paused")
+  if(v.status==="paused")
+    return '<div class="empty">任务已暂停，点击左侧「继续」恢复转写</div>';
+  if(v.status==="pending")
+    return '<div class="empty">任务排队中，等待前序任务完成…</div>';
+  if(v.status==="downloading")
+    return '<div class="empty">正在下载视频素材…</div>';
+  if(v.status==="awaiting_confirm")
+    return '<div class="empty">超长视频等待确认，请在上方横幅点击「继续处理」</div>';
+  if(ACTIVE.includes(v.status))
     return '<div class="empty">正在转写字幕…</div>';
   return '<div class="empty">暂无字幕内容（可能仍在处理中，或为纯音乐/静音）</div>';
 }
@@ -3437,7 +3631,7 @@ function renderTranscriptView(){
   else html=segments.map((s,i)=>isDynamicSubtitle(s)
     ?dynamicSubtitleRowHtml(s,i)
     :`<div class="row" data-t="${s.start}" data-i="${s.idx!=null?s.idx:i}"><div class="ts">${fmt(s.start)}</div>
-     <div class="txt">${s.speaker!==null&&s.speaker!==undefined?`<span class="spk">${esc(speakerLabel(s.speaker))}</span>`:''}${esc(s.text)}${translateLineHtml(s,i)}</div></div>`).join("");
+     <div class="txt">${s.speaker!==null&&s.speaker!==undefined?`<span class="spk" data-speaker-id="${esc(String(s.speaker))}" title="点击改名">${esc(speakerLabel(s.speaker))}</span>`:''}${esc(s.text)}${translateLineHtml(s,i)}</div></div>`).join("");
   setPaneContent("asr",paneFrame(html),()=>{ bindRows(); syncPaneBuffers(); });
 }
 // 画面文字与画面语义共用一条画面时间轴：按 start 归并，保留各自来源与帧名
@@ -3484,7 +3678,24 @@ function visualRowHtml(b){
     (hasStart?fmt(b.start):'<span class="asset-ref">—</span>');
   return `<div class="row visual-row" ${position} data-src="${b._kind}"${previewAttr}>
     <div class="ts">${ts}</div>
-    <div class="txt"><span class="src-tag src-${b._kind}">${source}</span>${frame}${esc(b.text)}${verbatim}</div></div>`;
+    <div class="txt"><div class="visual-meta"><span class="src-tag src-${b._kind}">${source}</span>${frame}</div><span class="visual-text">${esc(b.text)}</span>${verbatim?`<span class="visual-verbatim">${verbatim}</span>`:""}</div></div>`;
+}
+let visualFilterMode="all";
+function fusedTimeline(scope){
+  const items=[];
+  (data.segments||[]).filter(s=>segmentInCurrentScope(s,scope)).forEach((s,i)=>{
+    items.push({start:Number(s.start)||0,_kind:"asr",_i:i,text:s.text||"",speaker:s.speaker});
+  });
+  visualTimeline().filter(it=>visualInCurrentScope(it,scope)).forEach(it=>items.push(it));
+  items.sort((a,b)=>Number(a.start||0)-Number(b.start||0));
+  return items;
+}
+function fusedRowHtml(item){
+  if(item._kind==="asr"){
+    return `<div class="row" data-t="${item.start}"><div class="ts">${fmt(item.start)}</div>
+      <div class="txt"><span class="src-tag">语音</span>${item.speaker!==null&&item.speaker!==undefined?`<span class="spk" data-speaker-id="${esc(item.speaker)}" title="点击改名">${esc(speakerLabel(item.speaker))}</span>`:""}${esc(item.text)}</div></div>`;
+  }
+  return visualRowHtml(item);
 }
 // 画面类错误前缀去重：后端错误可能已带新旧术语的失败前缀，前端不再重复拼接
 const VISUAL_ERROR_RENAMES = [
@@ -3507,20 +3718,36 @@ function renderVisualView(){
   const os=v.ocr_status||((data.ocr||[]).length?"ok":"pending");
   const vs=v.vision_status||"skipped";
   const parts=[];
-  if(os==="pending"||os==="running") parts.push('<div class="empty">正在转写画面文字…</div>');
+  const taskIdle=v.status==="paused"||v.status==="pending"||v.status==="downloading"||v.status==="awaiting_confirm";
+  if(os==="cancelled") parts.push('<div class="empty">画面文字转写已取消</div>');
+  else if(os==="running") parts.push('<div class="empty">正在转写画面文字…</div>');
+  else if(os==="pending"){
+    parts.push(`<div class="empty">${v.status==="paused"?"任务已暂停，画面文字待恢复":v.status==="awaiting_confirm"?"等待确认后开始画面文字转写":taskIdle?"画面文字转写等待前序步骤完成…":"正在转写画面文字…"}</div>`);
+  }
   else if(os==="skipped") parts.push('<div class="empty">画面文字转写已关闭或已跳过</div>');
   else if(os==="failed") parts.push(`<div class="empty">${esc(visualErrorText("画面文字转写失败", v.ocr_error))}</div>`);
   else if(os==="partial") parts.push(`<div class="empty">${esc(visualErrorText("画面文字转写部分完成", v.ocr_error))}</div>`);
-  if(vs==="running") parts.push('<div class="empty">画面语义转写进行中…</div>');
+  if(vs==="cancelled") parts.push('<div class="empty">画面语义转写已取消</div>');
+  else if(vs==="running") parts.push('<div class="empty">画面语义转写进行中…</div>');
   else if(vs==="failed"||vs==="partial")
     parts.push(`<div class="empty">${esc(visualErrorText(vs==="failed"?"画面语义转写失败":"画面语义转写部分完成", v.vision_error))}</div>`);
   const scope=carouselScope();
-  const timeline=visualTimeline().filter(item=>visualInCurrentScope(item,scope));
-  if(timeline.length) parts.push(timeline.map(visualRowHtml).join(""));
-  else if(!parts.length){
-    const empty=scope.kind==="asset"?"当前素材暂无画面文字或画面语义":
-      (scope.kind==="video"?"当前主视频暂无画面文字或画面语义":"暂无画面文字或画面语义");
-    parts.push(`<div class="empty">${empty}</div>`);
+  const vfBar=$("#visualFilterBar");
+  if(vfBar)vfBar.hidden=false;
+  if(visualFilterMode==="fused"){
+    const merged=fusedTimeline(scope);
+    if(merged.length) parts.push(merged.map(fusedRowHtml).join(""));
+    else if(!parts.length) parts.push('<div class="empty">暂无语音或画面内容</div>');
+  }else{
+    let timeline=visualTimeline().filter(item=>visualInCurrentScope(item,scope));
+    if(visualFilterMode==="ocr") timeline=timeline.filter(it=>it._kind==="ocr");
+    else if(visualFilterMode==="visual") timeline=timeline.filter(it=>it._kind==="visual");
+    if(timeline.length) parts.push(timeline.map(visualRowHtml).join(""));
+    else if(!parts.length){
+      const empty=scope.kind==="asset"?"当前素材暂无画面文字或画面语义":
+        (scope.kind==="video"?"当前主视频暂无画面文字或画面语义":"暂无画面文字或画面语义");
+      parts.push(`<div class="empty">${empty}</div>`);
+    }
   }
   setPaneContent("ocr",paneFrame(parts.join("")),pane=>{ bindRows(); bindFramePreview(pane); });
 }
@@ -3659,9 +3886,16 @@ function renderSearchResults(){
     });
   });
   $("#sumState").textContent=`搜索“${(view.query||"").slice(0,20)}” · ${items.length} 条结果`;
+  const sc=$("#searchCount");
+  if(sc){ sc.textContent=`${items.length} 条`; sc.hidden=false; }
 }
 function renderPane(){
   if(!data)return;
+  renderTaskWarnBanner();
+  const vfBar=$("#visualFilterBar");
+  if(vfBar)vfBar.hidden=(tab!=="ocr"||searchActive);
+  const sc=$("#searchCount");
+  if(sc&&!searchActive){ sc.hidden=true; sc.textContent=""; }
   if(tab!=="asr"||searchActive) $("#followCurrent").hidden=true;   // 「回到当前」只属于转写正文
   const view=viewState[tab];
   if(view&&view.active) return renderSearchResults();
@@ -3815,7 +4049,13 @@ function appendSegmentRow(seg, idx){
   syncPaneBuffers();
 }
 function onSegment(m){
+  if(modelDownloadNote) modelDownloadNote="";
+  if(data&&data.video){
+    if(m.progress!=null) data.video.progress=m.progress;
+    if(m.stage!==undefined) data.video.stage=m.stage;
+  }
   if(m.progress!=null) updateProgress(m.progress);   // 重复段也不能阻断进度条刷新
+  updateCurrentTaskRowStatus({announce:false});
   if(!data) return;
   // idx=0 一定是新一轮的第一段（重新处理/重试/让出后从头继续）：旧段与游标全部作废。
   // 即使跨标签页的阶段事件没收到，也不会把旧段和新段混在一起。
@@ -3881,10 +4121,17 @@ function onSnapshot(m){
   if(current!==m.id)return;
   // 另一个标签页触发的新轮次会以快照阶段到达，同样要立即作废旧段。
   noteStreamStage(m.stage,m.status);
-  if(data&&data.video)Object.assign(data.video,{status:m.status,stage:m.stage,progress:m.progress,error:m.error});
+  if(data&&data.video){
+    Object.assign(data.video,{status:m.status,stage:m.stage,progress:m.progress,error:m.error});
+    if(m.ocr_status) data.video.ocr_status=m.ocr_status;
+    if(m.ocr_error!==undefined) data.video.ocr_error=m.ocr_error;
+    if(m.vision_status) data.video.vision_status=m.vision_status;
+    if(m.vision_error!==undefined) data.video.vision_error=m.vision_error;
+  }
   updateCurrentTaskRowStatus({announce:true});
   updateProgress(m.progress||0);
-  if(m.status==='failed'||m.status==='interrupted'){closeStream();streamOn=false;}
+  renderTaskWarnBanner();
+  if(m.status==='failed'||m.status==='interrupted'||m.status==='awaiting_confirm'){closeStream();streamOn=false;}
   loadList();
   if(m.summary&&m.summary.status&&m.summary.status!=='none')
     onSummary({id:m.id,...m.summary});
@@ -3892,16 +4139,19 @@ function onSnapshot(m){
 function onStatus(m){
   // 其他标签页触发的继续/重试/重新处理：先按新轮次清空旧段和游标，再更新状态。
   noteStreamStage(m.stage,m.status);
+  if(m.status==='failed'||m.status==='done') modelDownloadNote="";
   if(data&&data.video){
     data.video.status=m.status;
     if(m.stage!==undefined)data.video.stage=m.stage;
+    if(m.progress!=null)data.video.progress=m.progress;
     if(m.error!==undefined)data.video.error=m.error;
   }
   updateCurrentTaskRowStatus({announce:true});
+  renderTaskWarnBanner();
   if(m.status==='failed'){
     closeStream(); streamOn=false;   // 终态不再重连，避免无意义的重试循环
     loadList(); }
-  else if(m.status==='interrupted'){
+  else if(m.status==='interrupted'||m.status==='awaiting_confirm'){
     closeStream(); streamOn=false;   // 终态改由低频探活感知其他标签页的新轮次
     loadList();
   }
@@ -4012,6 +4262,7 @@ function onSummary(m){
 }
 async function onDone(id){
   if(current!==id)return;
+  modelDownloadNote="";
   // 不关闭流：自动总结由后台线程完成，稍后会推送 summary 终态
   try{ const d=await api(`/api/videos/${id}/timeline`); if(d.video.id===current){data=d;render();} }catch(e){}
   if(current!==id) return;   // 拉取期间已切走：不得改写当前任务的总结区
@@ -4068,18 +4319,38 @@ function openStream(id, since, after){
       case 'snapshot': onSnapshot(m); break;
       case 'segment': onSegment(m); break;
       case 'ready': onReady(id); break;
-      case 'stage': noteStreamStage(m.stage);
-                    if(data&&data.video&&m.stage!==undefined)data.video.stage=m.stage;
-                    updateCurrentTaskRowStatus({announce:true});
+      case 'stage':
+      case 'progress':
+                    if(m.stage!==undefined) noteStreamStage(m.stage);
+                    if(data&&data.video){
+                      if(m.stage!==undefined)data.video.stage=m.stage;
+                      if(m.progress!=null)data.video.progress=m.progress;
+                    }
+                    updateCurrentTaskRowStatus({announce:m.type==='stage'});
                     if(m.progress!=null) updateProgress(m.progress); break;
       case 'speakers': onSpeakers(m); break;
-      case 'extras': onExtras(); break;
+      case 'speaker_names':
+                    if(m.status==='failed'&&m.error){
+                      if(data&&data.video)data.video.error=data.video.error?(data.video.error+"；"+m.error):m.error;
+                      renderTaskWarnBanner();
+                      updateCurrentTaskRowStatus({announce:true});
+                      toast(m.error,'warn');
+                    } break;
+      case 'extras': if(m.progress!=null&&data&&data.video)data.video.progress=m.progress;
+                     if(m.progress!=null)updateProgress(m.progress);
+                     onExtras(); break;
       case 'ocr': loadList(); break;
       case 'ocr_status':onOcrStatus(m); break;
       case 'ocr_progress':onOcrProgress(m); break;
       case 'vision_status':onVisionStatus(m); break;
+      case 'vision_progress':
+                    if(m.phase==='batch'&&m.total>0&&data&&data.video){
+                      data.video.vision_progress=`${m.current}/${m.total}`;
+                      updateCurrentTaskRowStatus({announce:false});
+                    } break;
       case 'status': onStatus(m); break;
       case 'summary': onSummary(m); break;
+      case 'summary_stage': showSummaryStage(summaryEventStage(m)); break;
       case 'done': onDone(id); break;
       case 'cover': loadList(); break;
       case 'model_download': onModelDownload(m); break;
@@ -4196,7 +4467,15 @@ const SUMMARY_PHASE_TEXT={prepare:"准备总结…",map_start:"开始分段分�
 function summaryEventStage(evt){
   const phase=String(evt.phase||"").toLowerCase();
   let stage=String(evt.stage||evt.message||"").trim();
-  if(!stage)stage=SUMMARY_PHASE_TEXT[phase]||"";
+  if(!stage){
+    if(phase==="map"&&Number(evt.total)>0&&Number(evt.current)>0)
+      stage=`分段分析中（${evt.current}/${evt.total}）…`;
+    else if(phase==="map_done"&&Number(evt.chunks_total)>0)
+      stage=`分段分析完成（成功 ${Number(evt.chunks_ok)||0}/${evt.chunks_total}${evt.degraded?"，已降级采样":""}）`;
+    else if(phase==="retry"&&evt.reason)
+      stage=`正在重试（${String(evt.reason).slice(0,60)}）…`;
+    else stage=SUMMARY_PHASE_TEXT[phase]||"";
+  }
   if(stage&&phase==="receiving"){
     const chars=Number(evt.chars);
     if(Number.isFinite(chars)&&chars>0)stage+=`（${chars} 字）`;
@@ -4381,6 +4660,10 @@ $("#tabs").addEventListener("keydown",e=>{
     e.preventDefault();
     const next=tabs[(currentTab+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length];
     switchTab(next); next.focus();
+  }else if(e.key==="Home"){
+    e.preventDefault(); switchTab(tabs[0]); tabs[0].focus();
+  }else if(e.key==="End"){
+    e.preventDefault(); switchTab(tabs[tabs.length-1]); tabs[tabs.length-1].focus();
   }else if(e.key==="Enter"||e.key===" "){e.preventDefault();switchTab(e.target);}
 });
 /* ---- 步骤7b：转写/画面文字/实体搜索，各自隔离 ---- */
@@ -4472,6 +4755,7 @@ function clearUrlError(){
 $("#url").addEventListener("input",clearUrlError);
 /* 单条添加流程：顶栏 #go 与抖音批量导入共用同一入口，409 门禁与在途去重只写一份 */
 async function submitVideoUrl(raw){
+  const opts=(arguments[1]&&typeof arguments[1]==="object")?arguments[1]:{};
   const input=$("#url");
   const url=String(raw==null?(input?input.value:""):raw).trim();
   if(!url){
@@ -4486,9 +4770,11 @@ async function submitVideoUrl(raw){
   try{
     const r=await api("/api/videos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});
     if(input)input.value="";
-    clearUrlError(); await loadList(); await select(r.id);
+    clearUrlError();
+    if(!opts.skipList) await loadList();
+    if(!opts.skipSelect) await select(r.id);
     // step34 P5：重复提交时后端返回 message，明确告知用户是复用而非失败
-    if(r.reused && r.message) toast(r.message,'ok');
+    if(r.reused && r.message && !opts.skipSelect) toast(r.message,'ok');
     return {ok:true,id:r.id};
   }
   catch(e){
@@ -5784,7 +6070,7 @@ async function douyinImportSelected(){
       if(url){
         if($("#url"))$("#url").value=url;
         if(typeof clearUrlError==="function")clearUrlError();
-        result=await submitVideoUrl(url);
+        result=await submitVideoUrl(url,{skipSelect:okCount>0,skipList:true});
       }
       if(seq!==douyinImportSeq)return;
       if(result&&result.ok){
@@ -5796,6 +6082,7 @@ async function douyinImportSelected(){
         douyinMarkItem(item,"failed");
       }
     }
+    if(okCount>0) await loadList();
     douyinSetProgress(failCount
       ?`导入完成：成功 ${okCount} 条，失败 ${failCount} 条`
       :`导入完成：共 ${okCount} 条`,failCount>0);
@@ -6706,7 +6993,7 @@ async function biliImportSelected(){
       if(url){
         if($("#url"))$("#url").value=url;
         if(typeof clearUrlError==="function")clearUrlError();
-        result=await submitVideoUrl(url);
+        result=await submitVideoUrl(url,{skipSelect:okCount>0,skipList:true});
       }
       if(seq!==biliImportSeq)return;
       if(result&&result.ok){
@@ -6718,6 +7005,7 @@ async function biliImportSelected(){
         biliMarkItem(item,"failed");
       }
     }
+    if(okCount>0) await loadList();
     biliSetProgress(failCount
       ?`导入完成：成功 ${okCount} 条，失败 ${failCount} 条`
       :`导入完成：共 ${okCount} 条`,failCount>0);
@@ -6918,6 +7206,10 @@ $("#url").addEventListener("paste",()=>setTimeout(()=>previewLink(true),80));
 $("#url").addEventListener("change",()=>previewLink(false));
 $("#continueBtn").onclick=async()=>{
   const id=current; if(!id)return;
+  if($("#continueBtn").dataset.action==="reprocess"||(data&&data.video&&data.video.status==="failed")){
+    await openReprocessDialog(id);
+    return;
+  }
   const wasInterrupted=!!(data&&data.video&&data.video.status==='interrupted');
   try{
     await api(`/api/videos/${id}/continue`,{method:"POST"});
@@ -6994,7 +7286,7 @@ function scheduleExportHoverClose(){
   if(!exportMenuOpen)return;
   exportHoverTimer=setTimeout(()=>{
     exportHoverTimer=null;
-    if(exportMenuOpen)closeExportMenu(true);
+    if(exportMenuOpen)closeExportMenu(false);
   },EXPORT_MENU_HOVER_DELAY);
 }
 function exportUrl(fmt){ return current?`/api/videos/${current}/export?fmt=${fmt}`:""; }
@@ -7203,19 +7495,21 @@ function qaAnswerHtml(text){
     .replace(/\[(\d{1,2}):(\d{2})\]/g,(m,mi,se)=>qaCiteButton(m,+mi*60+ +se))
     .replace(/\n/g,"<br>");
 }
-function qaMessageHtml(message,streaming){
+function qaMessageHtml(message,streaming,index){
   const role=message&&message.role==="assistant"?"assistant":"user";
   const name=role==="assistant"?"AI":"我";
   const body=role==="assistant"?qaAnswerHtml(message&&message.content):esc(message&&message.content||"");
   const cursor=streaming?'<span class="qa-cursor" aria-hidden="true"></span>':"";
-  return `<div class="qa-msg ${role}${streaming?" streaming":""}"><span class="qa-role">${name}</span>${body}${cursor}</div>`;
+  const copyBtn=(role==="assistant"&&!streaming&&index!==undefined)
+    ?`<button type="button" class="qa-copy-btn" data-qa-copy="${index}" title="复制回答">复制</button>`:"";
+  return `<div class="qa-msg ${role}${streaming?" streaming":""}"><div style="display:flex;align-items:center;gap:6px"><span class="qa-role">${name}</span>${copyBtn}</div>${body}${cursor}</div>`;
 }
 function renderQa(){
   const box=$("#qaBody"); if(!box)return;
   if(!current){ box.innerHTML='<div class="empty">选中任务后可追问</div>'; return; }
   const live=!!(qaStream&&qaStream.active);
   if(!qaMessages.length&&!live){ box.innerHTML='<div class="empty">尚无追问记录，向当前视频提一个问题即可</div>'; return; }
-  let html=qaMessages.map(message=>qaMessageHtml(message)).join("");
+  let html=qaMessages.map((message,idx)=>qaMessageHtml(message,false,idx)).join("");
   if(live){
     html+=qaMessageHtml({role:"user",content:qaStream.question});
     html+=qaMessageHtml({role:"assistant",content:qaStream.answer||""},true);
@@ -7398,6 +7692,9 @@ function setSumView(view){
   if(sumBody)sumBody.hidden=!onSummary;
   if(qaBody)qaBody.hidden=onSummary;
   if(form)form.hidden=onSummary;
+  const copySum=$("#copySummaryBtn"), clearQaBtn=$("#qaClear");
+  if(copySum)copySum.hidden=!onSummary;
+  if(clearQaBtn)clearQaBtn.hidden=onSummary;
   const status=$("#qaStatus");
   if(status){
     if(onSummary)status.hidden=true;
@@ -7453,7 +7750,8 @@ async function runGlobalSearch(){
     const items=Array.isArray(d&&d.items)?d.items:[];
     if(!items.length){ box.innerHTML=`<div class="empty">未找到“${esc(q)}”</div>`; return; }
     const pattern=new RegExp(escRegExp(esc(q)),"gi");
-    box.innerHTML=items.slice(0,50).map((item,index)=>{
+    const capped=items.length>50?`<div class="hintline" style="padding:4px 8px">显示前 50 / 共 ${items.length} 条结果，可输入更具体关键词缩小范围</div>`:"";
+    box.innerHTML=capped+items.slice(0,50).map((item,index)=>{
       const text=esc(item.text||"").replace(pattern,m=>`<mark>${m}</mark>`);
       const ref=assetRefOf(item);
       const numeric=Number(ref);
@@ -7589,6 +7887,21 @@ function renderEnvironment(env){
     gpuCls=gpu.status==="error"?"env-err":"env-warn";
   }
   rows.push(envRow("GPU / CUDA", gpuValue, gpuCls));
+  const ocrEff=String(gpu.ocr_effective_device||(gpu.ocr_gpu_available&&gpuRequested!=="cpu"?"cuda":"cpu"));
+  const ocrSide=Number(gpu.ocr_det_limit_side_len)||(ocrEff==="cuda"?1280:960);
+  const ocrGpuReady=!!gpu.ocr_gpu_available;
+  const ocrVal=ocrEff==="cuda"
+    ? `GPU 加速已启用（${ocrSide}px 高清）`
+    : (ocrGpuReady&&gpuRequested==="cpu"
+      ? `CPU 模式（${ocrSide}px，因已选择 CPU 设备）`
+      : `CPU 模式（${ocrSide}px，未启用 GPU OCR）`);
+  rows.push(envRow("画面文字 OCR", ocrVal, ocrEff==="cuda"?"env-ok":"env-warn"));
+  const ocrSub=$("#ocrRuntimeSub");
+  if(ocrSub){
+    ocrSub.dataset.device=ocrEff==="cuda"?`GPU ${ocrSide}px`:`CPU ${ocrSide}px`;
+    ocrSub.textContent=`本地 ONNX · 当前 ${ocrSub.dataset.device}`;
+  }
+  updateSettingsSectionBadges();
   const ffmpeg=env.ffmpeg||{};
   rows.push(envRow("ffmpeg",
     ffmpeg.ok?`${esc(ffmpeg.version||"已安装")}${FFMPEG_NOTE}`:"未找到",
@@ -7668,6 +7981,19 @@ async function cleanupStorage(){
 async function reopenSetupWizard(){
   const btn=$("#setupWizardReopen"); if(btn)btn.disabled=true;
   try{
+    let hasShell=true;
+    try{
+      const info=await api("/api/system/info");
+      if(info&&info.desktop_shell===false) hasShell=false;
+    }catch(e){}
+    if(!hasShell){
+      if(setupWizardState&&setupWizardState.completed===false){
+        openSetupConfirm();
+        return;
+      }
+      toast("当前为浏览器模式（无桌面壳窗口），所有配置可直接在当前设置页调整","ok");
+      return;
+    }
     await api("/api/system/setup-wizard/reopen",{method:"POST"});
     toast("已请求打开设置向导，请留意桌面窗口","ok");
   }catch(e){ toast("请求打开设置向导失败："+e.message,"warn"); }
@@ -7733,12 +8059,65 @@ function renderDiarizationModels(payload){
   if(!box)return;
   const models=Array.isArray(payload&&payload.models)?payload.models:[];
   const ready=!!(payload&&payload.ready);
+  const corrupted=!!(payload&&payload.corrupted)||models.some(m=>m&&m.corrupted);
   box.hidden=ready;
   if(hint){
-    hint.textContent=ready?"说话人分离模型已就绪。":(models.length
+    if(ready) hint.textContent="说话人分离模型已就绪。";
+    else if(corrupted) hint.textContent=`检测到模型文件校验失败（已损坏），请勾选许可后点击下方按钮重新下载修复：${models.filter(m=>m&&m.corrupted).map(m=>m.filename).join("、")}`;
+    else hint.textContent=models.length
       ?`说话人分离模型尚未下载：${models.map(m=>`${m.filename}（${m.license||"许可待确认"}${m.installed?"，已安装":""}）`).join("、")}`
-      :"说话人分离模型尚未下载。");
+      :"说话人分离模型尚未下载。";
   }
+}
+let whisperDlTimer=null;
+function renderLocalWhisperStatus(payload){
+  const hint=$("#whisperHint"), dlBtn=$("#whisperDownload"), cancelBtn=$("#whisperCancel");
+  const bar=$("#whisperProgressBar"), txt=$("#whisperProgressText");
+  if(!hint)return;
+  const ready=!!(payload&&payload.installed||payload&&payload.ready);
+  const prog=(payload&&payload.progress)||{};
+  const running=prog.status==="running";
+  if(dlBtn){ dlBtn.hidden=ready||running; dlBtn.disabled=running; }
+  if(cancelBtn) cancelBtn.hidden=!running;
+  if(bar){
+    bar.hidden=!running;
+    if(running){
+      const pct=Math.max(0,Math.min(100,Number(prog.percent)||0));
+      if(Number(prog.total_bytes)>0)bar.setAttribute("value",String(pct));
+      else bar.removeAttribute("value");
+    }
+  }
+  if(running){
+    const pct=Math.max(0,Math.min(100,Number(prog.percent)||0));
+    hint.textContent="正在预下载本地 Whisper large-v3-turbo 模型…";
+    if(txt)txt.textContent=`下载中 ${pct.toFixed(1)}%${prog.total_bytes?` · ${fmtBytes(prog.downloaded_bytes)} / ${fmtBytes(prog.total_bytes)}`:""}`;
+    if(!whisperDlTimer) whisperDlTimer=setInterval(loadLocalWhisperStatus,1500);
+  }else{
+    if(whisperDlTimer){ clearInterval(whisperDlTimer); whisperDlTimer=null; }
+    hint.textContent=ready?"本地 Whisper large-v3-turbo 模型已就绪（离线可用）。"
+      :"尚未预下载本地 Whisper 模型（首次本地转写时会自动下载，也可提前点击预下载）。";
+    if(txt)txt.textContent=prog.status==="failed"&&prog.error?`上次下载失败：${prog.error}`:prog.cancelled?"已取消下载":"";
+  }
+}
+async function loadLocalWhisperStatus(){
+  if(!$("#whisperBox"))return;
+  try{ renderLocalWhisperStatus(await api("/api/models/local")); }
+  catch(e){}
+}
+async function downloadLocalWhisperModel(){
+  const btn=$("#whisperDownload"); if(btn)btn.disabled=true;
+  try{
+    await api("/api/models/local/download",{method:"POST"});
+    toast("已开始预下载本地 Whisper 模型","ok");
+    loadLocalWhisperStatus();
+  }catch(e){ toast("启动预下载失败："+e.message,"warn"); if(btn)btn.disabled=false; }
+}
+async function cancelLocalWhisperModel(){
+  try{
+    await api("/api/models/local/cancel",{method:"POST"});
+    toast("已请求取消本地模型下载","ok");
+    loadLocalWhisperStatus();
+  }catch(e){ toast("取消失败："+e.message,"warn"); }
 }
 async function loadDiarizationStatus(){
   diaLoaded=false;
@@ -7970,8 +8349,13 @@ function positionFramePreview(anchor){
   if(height>maxHeight){ height=maxHeight; width=height*ratio; }
   const minTop=topBound+FRAME_PREVIEW_GAP;
   const maxTop=Math.max(minTop,bottomBound-FRAME_PREVIEW_GAP-height);
-  const centered=(rowRect.top+rowRect.bottom-height)/2;
-  const top=Math.max(minTop,Math.min(centered,maxTop));
+  // 优先避开悬停行正文：放在该行上方或下方，空间不足再退回居中
+  const above=rowRect.top-FRAME_PREVIEW_GAP-height;
+  const below=rowRect.bottom+FRAME_PREVIEW_GAP;
+  let top;
+  if(above>=minTop) top=above;
+  else if(below<=maxTop) top=below;
+  else top=Math.max(minTop,Math.min((rowRect.top+rowRect.bottom-height)/2,maxTop));
   box.style.left=Math.round(left)+"px";
   box.style.top=Math.round(top)+"px";
   box.style.width=width+"px";
@@ -8079,7 +8463,11 @@ function isInteractiveTarget(target){
     '[contenteditable="true"]'].some(sel=>!!target.closest(sel));
 }
 function anyDialogOpen(){
-  try{ return !!document.querySelector("dialog[open]"); }catch(e){ return false; }
+  try{
+    if(document.querySelector("dialog[open]"))return true;
+    const setPanel=$("#settings");
+    return !!(setPanel&&setPanel.classList&&setPanel.classList.contains("show"));
+  }catch(e){ return false; }
 }
 function activeSegmentIndex(player){
   if(!data||!Array.isArray(data.segments)||!data.segments.length)return -1;
@@ -9109,7 +9497,12 @@ function toggleMedia(el){
 function onGlobalShortcut(e){
   if(!e||!e.key)return;
   const key=e.key;
+  if(key==="Escape"){
+    const openPicker=["#douyinCard","#biliCard"].map(s=>$(s)).find(el=>el&&el.open);
+    if(openPicker){ openPicker.open=false; return; }
+  }
   if((e.ctrlKey||e.metaKey)&&String(key).toLowerCase()==="k"){
+    if(anyDialogOpen())return;
     e.preventDefault(); openGlobalSearch(""); return;
   }
   if(isInteractiveTarget(e.target))return;
@@ -9325,6 +9718,18 @@ async function rememberLocalDir(paths){
       body:JSON.stringify({values:{last_local_dir:lastLocalDir}})});
   }catch(e){}
 }
+function renderBatchOptionsStrip(){
+  const box=$("#batchOptionsStrip"); if(!box)return;
+  const opts=taskOptionsFromInputs();
+  const enabled=[opts.asr_enabled&&"字幕转写",opts.ocr_enabled&&"画面文字",
+    opts.vision_enabled&&"画面语义（云端按帧计费）",opts.diarization_enabled&&"说话人分离"].filter(Boolean);
+  const autoSum=$("#setAutoSummary")?$("#setAutoSummary").checked:autoSummaryEnabled;
+  const warns=[];
+  if(opts.vision_enabled)warns.push("已开启云端画面语义");
+  if(autoSum)warns.push("完成后自动调用付费 AI 总结");
+  box.className="batch-options-strip"+(warns.length?" warn":"");
+  box.textContent=`当前默认处理：${enabled.join(" + ")||"未配置"}${warns.length?` · ⚠ ${warns.join("，")}（可在「设置 → 常规」关闭）`:" · 纯本地处理"}`;
+}
 function openBatchDialog(prefill){
   const dialog=$("#batchDialog"); if(!dialog)return;
   const area=$("#batchUrls");
@@ -9332,6 +9737,7 @@ function openBatchDialog(prefill){
   const error=$("#batchError"); if(error)error.textContent="";
   renderLastDir();
   resetUploadStatus();
+  renderBatchOptionsStrip();
   if(!dialog.open&&typeof dialog.showModal==="function")dialog.showModal();
   if(area)area.focus();
 }
@@ -9416,26 +9822,23 @@ $("#setSearchTest").onclick=()=>withDisabled("#setSearchTest",async()=>{
   try{
     const r=await api("/api/settings/test-search",{method:"POST",
       headers:{"Content-Type":"application/json"},body:JSON.stringify({values:searchDraft()})});
-    if(r.ok)toast("搜索 API 可用："+(r.provider||$("#setSearchProvider").value),"ok");
+    if(r.ok) toast("搜索 API 可用："+(r.provider||$("#setSearchProvider").value),"ok");
     else toast("搜索 API 不可用："+(r.error||"请检查服务商与密钥"),"warn");
   }catch(e){ toast("搜索 API 测试失败："+e.message,"warn"); }
 });
-$("#setSearchKeyClear").onclick=async()=>{
-  try{
-    await api("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({values:{search_api_key:"__CLEAR__"}})});
-    $("#setSearchKey").value="";
-    toast("已清除搜索 API 密钥","ok");
-    loadSettings();
-  }catch(e){ toast("清除失败："+e.message,"warn"); }
-};
+$("#setSearchKeyClear").onclick=e=>runWithTrustConfirm(e,"清除搜索 API 密钥","清除后将移除已保存的搜索 API Key（保留你的其他未保存设置）。","清除密钥",
+  ()=>clearSecretField("search_api_key","#setSearchKey","搜索 API 密钥"));
 $("#envRefresh").onclick=()=>{
-  loadEnvironment(); loadStorage(); loadDiarizationStatus();
+  loadEnvironment(); loadStorage(); loadDiarizationStatus(); loadLocalWhisperStatus();
   loadDouyinStatus(true); loadDouyinBrowserStatus(true);
   loadBiliStatus(true); loadCliUpdates(true);
   toast("正在重新检测运行环境…");
 };
-$("#storageCleanup").onclick=cleanupStorage;
+$("#storageCleanup").onclick=e=>runWithTrustConfirm(
+  e,"清理本地缓存","将删除所有已完成任务的原视频、音频与抽帧文件（字幕、OCR 文字与 AI 总结会完整保留），此操作不可恢复。","确认清理",
+  cleanupStorage);
+if($("#whisperDownload"))$("#whisperDownload").onclick=downloadLocalWhisperModel;
+if($("#whisperCancel"))$("#whisperCancel").onclick=cancelLocalWhisperModel;
 $("#setupWizardReopen").onclick=reopenSetupWizard;
 $("#setupConfirmPrivacy").addEventListener("change",syncSetupConfirmButton);
 $("#setupConfirmCopyright").addEventListener("change",syncSetupConfirmButton);
@@ -9494,7 +9897,82 @@ document.addEventListener("click",e=>{
   closeExportMenu(false);
 });
 $("#qaForm").addEventListener("submit",e=>{e.preventDefault();submitQa();});
-$("#qaClear").onclick=clearQa;
+$("#qaClear").onclick=e=>runWithTrustConfirm(
+  e,"清空追问记录","将永久清空当前视频的全部追问对话记录，此操作不可恢复。","确认清空",clearQa);
+async function copyTextToClipboard(text, label){
+  const str=String(text||"").trim();
+  if(!str){ toast(`暂无可复制的${label||"内容"}`,"warn"); return; }
+  try{
+    if(navigator&&navigator.clipboard&&typeof navigator.clipboard.writeText==="function"){
+      await navigator.clipboard.writeText(str);
+      toast(`已复制${label||"内容"}`,"ok");
+      return;
+    }
+  }catch(e){}
+  try{
+    const ta=document.createElement("textarea");
+    ta.value=str; ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta);
+    toast(`已复制${label||"内容"}`,"ok");
+  }catch(e){ toast("复制失败，请手动选中复制","warn"); }
+}
+if($("#copyPaneBtn"))$("#copyPaneBtn").onclick=()=>{
+  if(!data){ toast("请先选择一个任务","warn"); return; }
+  if(tab==="asr"){
+    const lines=(data.segments||[]).map(s=>`[${fmt(s.start)}] ${s.speaker!=null?speakerLabel(s.speaker)+"：":""}${s.text||""}`);
+    copyTextToClipboard(lines.join("\n"),"字幕正文");
+  }else if(tab==="ocr"){
+    const items=visualFilterMode==="fused"?fusedTimeline(carouselScope()):visualTimeline().filter(it=>visualFilterMode==="all"||it._kind===visualFilterMode);
+    const lines=items.map(b=>`[${b.start!=null?fmt(b.start):"—"}] ${b.text||""}${b.verbatim?`（原文：${b.verbatim}）`:""}`);
+    copyTextToClipboard(lines.join("\n"),"画面内容");
+  }else{
+    const lines=(data.llm_entities||[]).map(e=>`${label(e.type)}：${e.name||e.value||""}`);
+    copyTextToClipboard(lines.join("\n"),"关键实体");
+  }
+};
+if($("#copySummaryBtn"))$("#copySummaryBtn").onclick=()=>{
+  if(!summary||!summary.overview){ toast("暂无可复制的 AI 总结","warn"); return; }
+  const out=[summary.overview];
+  if(summary.chapters?.length)out.push("\n## 章节速览\n"+summary.chapters.map(c=>`- [${fmt(c.t||0)}] ${c.title||""}：${c.summary||""}`).join("\n"));
+  if(summary.highlights?.length)out.push("\n## 要点速览\n"+summary.highlights.map(h=>{const o=typeof h==="string"?{text:h,t:0}:h;return `- [${fmt(o.t||0)}] ${o.text||""}`;}).join("\n"));
+  if(summary.takeaways?.length)out.push("\n## 结论与行动项\n"+summary.takeaways.map(t=>`- ${t}`).join("\n"));
+  copyTextToClipboard(out.join("\n"),"AI 总结");
+};
+if($("#visualFilterBar"))$("#visualFilterBar").addEventListener("click",e=>{
+  const btn=e.target&&e.target.closest?e.target.closest(".vf-pill"):null;
+  if(!btn)return;
+  visualFilterMode=btn.dataset.vf||"all";
+  $("#visualFilterBar").querySelectorAll(".vf-pill").forEach(el=>{
+    const on=el===btn;
+    el.classList.toggle("on",on);
+    el.setAttribute("aria-pressed",String(on));
+  });
+  renderVisualView();
+});
+$("#pane").addEventListener("click",e=>{
+  const spk=e.target&&e.target.closest?e.target.closest(".spk[data-speaker-id]"):null;
+  if(!spk)return;
+  e.stopPropagation();
+  openRenameDialog(spk.dataset.speakerId);
+});
+// 抖音/B站选片下拉面板：点击外部关闭 + 自动对齐防左侧溢出视口
+document.addEventListener("click",e=>{
+  ["#douyinCard","#biliCard"].forEach(sel=>{
+    const card=$(sel);
+    if(card&&card.open&&!card.contains(e.target)) card.open=false;
+  });
+});
+["#douyinCard","#biliCard"].forEach(sel=>{
+  const card=$(sel); if(!card)return;
+  card.addEventListener("toggle",()=>{
+    if(!card.open)return;
+    const panel=card.querySelector(".douyin-panel");
+    if(!panel||typeof card.getBoundingClientRect!=="function")return;
+    const rect=card.getBoundingClientRect();
+    panel.classList.toggle("align-left",rect.right<430);
+  });
+});
 $("#qaCancel").onclick=cancelQa;
 $("#qaRetry").onclick=()=>{
   const input=$("#qaInput");
@@ -9504,6 +9982,12 @@ $("#qaRetry").onclick=()=>{
 };
 $("#qaClearStatus").onclick=clearQaStatus;
 $("#qaBody").addEventListener("click",e=>{
+  const copyBtn=e.target&&e.target.closest?e.target.closest("[data-qa-copy]"):null;
+  if(copyBtn){
+    const msg=qaMessages[Number(copyBtn.dataset.qaCopy)];
+    copyTextToClipboard(msg&&msg.content,"AI 回答");
+    return;
+  }
   const imageTarget=e.target&&e.target.closest?e.target.closest(".qa-image-cite"):null;
   if(imageTarget){ selectAsset(imageTarget.dataset.assetIndex); return; }
   const target=e.target&&e.target.closest?e.target.closest(".qa-cite"):null;

@@ -42,7 +42,7 @@ TRUNCATION_BUDGET_MESSAGE = "画面语义输出过长，拆分批次已达调用
 
 DEFAULT_MODEL = "qwen3.8-omni-flash"
 VISION_MODEL_WARNING = "该模型可能不支持视觉理解"
-VISION_MODEL_PRIORITY = ("qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
+VISION_MODEL_PRIORITY = ("qwen3.8-omni-flash", "qwen-vl-plus", "qwen-vl-max", "qwen3-omni-flash")
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_MAX_FRAMES = 32
 DEFAULT_MAX_BATCHES = 8
