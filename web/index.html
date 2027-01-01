@@ -148,7 +148,7 @@
   <h3 id="settingsTitle">设置 <button id="settingsClose" aria-label="关闭设置"><svg class="ico"><use href="#i-close"/></svg></button></h3>
 
   <div class="settings-body">
-  <div class="settings-nav" id="settingsNav" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+  <div class="settings-nav" id="settingsNav" role="tablist" aria-label="设置分类">
     <button class="settings-tab on" id="settingsTab-process" type="button" role="tab" aria-selected="true" aria-controls="settingsSection-process" data-section="process" tabindex="0">常规</button>
     <button class="settings-tab" id="settingsTab-models" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-models" data-section="models" tabindex="-1">模型与 API</button>
     <button class="settings-tab" id="settingsTab-platforms" type="button" role="tab" aria-selected="false" aria-controls="settingsSection-platforms" data-section="platforms" tabindex="-1">平台账号</button>
@@ -300,8 +300,8 @@
         </div>
       </div>
       <details class="terms-editor" id="termsEditor">
-        <summary>自定义热词表</summary>
-        <p class="hintline">每行一个词，用于提升人名、术语、游戏与作品名的转写准确率。</p>
+        <summary>自定义热词与纠错词典</summary>
+        <p class="hintline">每行一条专名（自动按视频匹配并规范大小写），也支持「错词 =&gt; 正词」精准纠错（如 Cano =&gt; Kano）；保存时自动过滤网址与无效条目。</p>
         <textarea id="termsText" rows="5" spellcheck="false" aria-label="自定义热词表"></textarea>
         <div class="field-inline"><span class="hintline" id="termsCount" role="status">尚未加载</span><button class="btn ghost" id="termsSave" type="button">保存热词表（独立生效）</button></div>
       </details>
@@ -480,8 +480,10 @@
       </details>
     </div>
 
-    <div class="sec accent sec-ext">插件配对</div>
+    <div class="sec accent sec-ext">官方插件与配对</div>
     <div class="card" id="extensionGate">
+      <div class="setting-row"><span title="Microsoft Edge 官方扩展商店一键安装">官方插件（Edge 商店）</span><a class="btn" id="openExtensionStore" href="https://microsoftedge.microsoft.com/addons/detail/kjigmjodcilfkbcbmiejgbhclifipgph" target="_blank" rel="noopener noreferrer">前往安装</a></div>
+      <p class="hintline" id="extensionStoreHint">已通过 Microsoft Edge 官方商店审核上架；点击自动打开浏览器安装并支持商店自动更新，安装后在下方生成配对码即可绑定。</p>
       <div class="setting-row"><span title="视频信息提取台插件配对">插件配对</span><button class="btn ghost" id="setExtensionToken" type="button" aria-label="生成插件配对码">生成配对码</button></div>
       <div class="field" id="extensionPairField" hidden><label for="extensionPairCode">插件配对码（仅本次显示）</label><div class="field-inline"><input id="extensionPairCode" readonly /><button class="btn ghost" id="extensionPairCopy" type="button">复制</button></div></div>
       <p class="hintline stop-path" id="extensionStopPath">插件配对本机服务。从右下角托盘退出，或从开始菜单点击「视频信息提取台 停止服务」。关闭浏览器窗口不会停止后台服务。</p>

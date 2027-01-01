@@ -1248,6 +1248,22 @@ def _build_prompt(vid, asr_override=None, ocr_override=None, visual_override=Non
             f"\n【画面语义转写（视觉大模型，共 {len(visual)} 块，需结合帧证据谨慎使用）】\n{visual_text or '（无）'}",
         ])
     parts.append(f"\n【规则抽取的候选实体（仅作拼写参考，不是必选项，不要照抄）】\n{cand_text or '（无）'}")
+    # 仅注入与当前视频内容实际相关的用户术语（事后纠偏拼写，绝不浪费无关 Token）
+    try:
+        import asr_backends as _asr_terms
+        import runtime_paths as _runtime_paths
+        _tpath = _runtime_paths.terms_path()
+        if os.path.isfile(_tpath):
+            with open(_tpath, encoding="utf-8-sig") as _tf:
+                _plain, _rules = _asr_terms.parse_terms(_tf.read().splitlines())
+            _ctx_blob = f"{v.get('title') or ''}\n{description[:600]}\n{asr_text[:4000]}\n{ocr_text[:2000]}"
+            _matched = _asr_terms.select_prompt_terms(_plain, video_context=_ctx_blob, max_terms=16, max_chars=240)
+            _rule_hits = [f"{w}→{r}" for w, r in _rules if w.casefold() in _ctx_blob.casefold() or r.casefold() in _ctx_blob.casefold()][:10]
+            _gloss = _matched + _rule_hits
+            if _gloss:
+                parts.append(f"\n【用户术语拼写参考（仅在内容实际提及时统一写法）】\n{'、'.join(_gloss)}")
+    except Exception:
+        pass
     if sources:
         parts.append("\n" + websearch.format_for_prompt(sources))
     parts.append("\n请按系统要求输出严格 json。")

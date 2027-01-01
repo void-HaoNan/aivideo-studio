@@ -371,12 +371,16 @@ IDLE_DOWNLOAD = {
     "total_bytes": 0, "file": "", "error": "",
 }
 
-# 浏览器插件：随包目录 → 稳定用户目录，复制后用独立配置目录尝试自动加载。
+# 浏览器插件：已上架 Microsoft Edge 官方扩展商店，向导直接打开官方商店页一键安装。
 EXTENSION_DIRNAME = "extension"
 EXTENSION_MANIFEST = "manifest.json"
 EXTENSION_APP_DIR = "AIVideoStudio"
 EXTENSION_PROFILE_DIRNAME = "browser_profile"
 EXTENSION_TUTORIAL_ANCHOR = "extension"
+EXTENSION_STORE_URL = (
+    "https://microsoftedge.microsoft.com/addons/detail/"
+    "kjigmjodcilfkbcbmiejgbhclifipgph"
+)
 DOUYIN_HOME_URL = "https://www.douyin.com/"
 EDGE_EXTENSIONS_URL = "edge://extensions"
 CHROME_EXTENSIONS_URL = "chrome://extensions"
@@ -486,6 +490,31 @@ def _browser_candidates():
         if found:
             candidates.append((browser, found, url))
     return candidates
+
+
+def open_extension_store(url=EXTENSION_STORE_URL):
+    """在浏览器打开 Microsoft Edge 官方插件商店页面；优先 Edge，回退默认浏览器。
+
+    返回 ``(opened, browser, error)``。
+    """
+    target_url = str(url or EXTENSION_STORE_URL).strip() or EXTENSION_STORE_URL
+    errors = []
+    for browser, executable, _ext_url in _browser_candidates():
+        if browser != "edge":
+            continue
+        try:
+            subprocess.Popen(
+                [executable, target_url], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, creationflags=_popen_flags())
+            return True, "edge", ""
+        except OSError as exc:
+            errors.append(str(exc))
+    try:
+        if webbrowser.open(target_url):
+            return True, "default", ""
+    except Exception as exc:
+        errors.append(str(exc))
+    return False, "", (errors[-1] if errors else "未能自动打开浏览器")
 
 
 def open_extensions_page():
@@ -693,6 +722,7 @@ class WizardController:
         self._extension_dir = (os.path.abspath(extension_dir)
                                if extension_dir else None)
         self.extension_install = {}
+        self.extension_store_opened = False
         self.privacy_accepted = False
         self.copyright_accepted = False
         self.components_skipped = False
@@ -811,89 +841,53 @@ class WizardController:
             base, EXTENSION_APP_DIR, EXTENSION_PROFILE_DIRNAME))
 
     def extension_installed(self):
-        return os.path.isfile(os.path.join(self.extension_target_dir(),
-                                           EXTENSION_MANIFEST))
+        return bool(self.extension_store_opened) or os.path.isfile(
+            os.path.join(self.extension_target_dir(), EXTENSION_MANIFEST))
 
     @staticmethod
     def _manifest_version(directory):
         return _manifest_version(directory)
 
     def extension_version(self):
-        directory = (self.extension_target_dir() if self.extension_installed()
+        directory = (self.extension_target_dir()
+                     if os.path.isfile(os.path.join(self.extension_target_dir(),
+                                                    EXTENSION_MANIFEST))
                      else self.extension_source_dir())
         return self._manifest_version(directory)
 
     def install_extension(self, target_dir=None):
-        """复制随包插件到用户目录，尝试自动加载并打开扩展页/教程。
+        """打开 Microsoft Edge 官方插件商店页，引导用户一键安装官方过审插件。
 
-        返回 ``{installed, path, error, opened, browser, open_error, auto,
-        tutorial}``。复制失败不打开浏览器；自动加载只是尽力而为，浏览器不会
-        回报扩展是否真正启用（``auto.confirmed`` 恒为 False），因此同时给出
-        手动步骤与 ``docs/tutorials/cloud.html#extension`` 教程兜底。
+        返回 ``{installed, store_url, path, error, opened, browser, open_error}``。
         """
-        target = os.path.abspath(target_dir or self.extension_target_dir())
-        source = self.extension_source_dir()
-        empty_auto = {"attempted": False, "browser": "", "command": [],
-                      "profile": "", "confirmed": False, "error": ""}
+        _ = target_dir
         result = {
-            "installed": False, "path": target, "error": "",
-            "opened": False, "browser": "", "open_error": "",
-            "auto": dict(empty_auto),
-            "tutorial": {"opened": False, "url": "", "error": ""},
+            "installed": False,
+            "store_url": EXTENSION_STORE_URL,
+            "path": EXTENSION_STORE_URL,
+            "error": "",
+            "opened": False,
+            "browser": "",
+            "open_error": "",
         }
-        if not os.path.isfile(os.path.join(source, EXTENSION_MANIFEST)):
-            result["error"] = "未找到随包浏览器插件：%s" % source
-            self.extension_install = dict(result)
-            return result
         try:
-            shutil.copytree(source, target, dirs_exist_ok=True)
-        except OSError as exc:
-            result["error"] = "复制浏览器插件失败：%s" % exc
-            self.extension_install = dict(result)
-            return result
-        if not os.path.isfile(os.path.join(target, EXTENSION_MANIFEST)):
-            result["error"] = "复制后缺少 manifest.json，请重试"
-            self.extension_install = dict(result)
-            return result
-
-        result["installed"] = True
-        # 显式目标安装后，后续状态检测/指引都以该目录为准。
-        self._extension_dir = target
-
-        try:
-            launcher = self._launcher or launch_browser_with_extension
-            auto = launcher(target, self.extension_profile_dir())
-        except Exception as exc:
-            LOGGER.debug("自动加载浏览器插件失败", exc_info=True)
-            auto = dict(empty_auto, error="自动加载失败：%s" % exc)
-        if not isinstance(auto, dict):
-            auto = dict(empty_auto, error="自动加载返回了未知结果")
-        auto = dict(empty_auto, **auto)
-        auto["confirmed"] = False
-        result["auto"] = dict(auto)
-
-        try:
-            opener = self._opener or open_extensions_page
+            opener = self._opener or open_extension_store
             opened, browser, open_error = opener()
         except Exception as exc:
-            LOGGER.debug("打开浏览器扩展页失败", exc_info=True)
-            opened, browser, open_error = False, "", "打开扩展页失败：%s" % exc
-        result.update(opened=bool(opened), browser=str(browser or ""),
-                      open_error=str(open_error or ""))
-
-        # 浏览器无法回报扩展是否真正加载：始终打开教程页作为可执行的兜底。
-        url = extension_tutorial_url()
-        tutorial = {"opened": False, "url": url, "error": ""}
-        try:
-            tutorial_opener = self._tutorial_opener or open_extension_tutorial
-            opened_tutorial, tutorial_error = tutorial_opener(url)
-        except Exception as exc:
-            LOGGER.debug("打开插件教程页失败", exc_info=True)
-            opened_tutorial, tutorial_error = False, "打开教程页失败：%s" % exc
-        tutorial.update(opened=bool(opened_tutorial),
-                        error=str(tutorial_error or ""))
-        result["tutorial"] = tutorial
-
+            LOGGER.debug("打开官方插件商店页失败", exc_info=True)
+            opened, browser, open_error = False, "", "打开官方插件商店页失败：%s" % exc
+        opened = bool(opened)
+        browser = str(browser or "")
+        open_error = str(open_error or "")
+        result.update(
+            installed=opened,
+            opened=opened,
+            browser=browser,
+            open_error=open_error,
+            error="" if opened else (open_error or "未能自动打开浏览器，请手动访问商店页安装"),
+        )
+        if opened:
+            self.extension_store_opened = True
         self.extension_install = dict(result)
         return result
 
@@ -901,30 +895,14 @@ class WizardController:
         state = self.extension_install
         opened = bool(state.get("opened"))
         browser = str(state.get("browser") or "")
-        auto = _row(state.get("auto"))
-        tutorial = _row(state.get("tutorial"))
-        if auto.get("attempted") and auto.get("browser"):
-            name = {"edge": "Edge", "chrome": "Chrome"}.get(
-                str(auto.get("browser")), "浏览器")
-            text = ("已用 %s 的独立配置目录尝试自动加载插件；受浏览器安全策略"
-                    "限制无法确认是否真正启用，请到扩展页核对。" % name)
-        elif opened:
-            name = {"edge": "Edge", "chrome": "Chrome"}.get(browser, "浏览器")
-            text = ("已在浏览器打开扩展页（%s）：启用开发者模式 → 加载解压缩的"
-                    "扩展 → 选择上方「已复制到」的目录；随后在本软件"
-                    "「设置 → 赞助与插件」生成配对码完成配对。" % name)
-        else:
-            text = ("未能自动打开扩展页：请手动打开 edge://extensions 或 "
-                    "chrome://extensions，再启用开发者模式 → 加载解压缩的扩展 → "
-                    "选择上方目录，最后在「设置 → 赞助与插件」生成配对码。")
-        if auto.get("attempted"):
-            text += (" 手动核对：打开扩展页 → 启用开发者模式 → 加载解压缩的扩展"
-                     " → 选择上方目录 → 生成配对码。")
-        if tutorial.get("opened"):
-            text += " 已打开图文教程的浏览器插件章节。"
-        elif tutorial.get("error"):
-            text += " 教程页未打开，可稍后重新安装再试或按上述手动步骤操作。"
-        return text
+        if opened:
+            name = {"edge": "Microsoft Edge", "chrome": "Chrome",
+                    "default": "系统默认浏览器"}.get(browser, "浏览器")
+            return ("已在 %s 打开官方插件商店页：点击「获取」完成安装后，"
+                    "回到软件「设置 → 赞助与插件」生成配对码即可完成绑定。" % name)
+        return ("未能自动打开浏览器，请手动在 Edge 中访问官方插件商店页安装："
+                "%s，安装完成后在「设置 → 赞助与插件」生成配对码绑定。"
+                % EXTENSION_STORE_URL)
 
     def extension_status(self):
         """完成页摘要状态：installed / skipped / missing。"""
@@ -1364,33 +1342,45 @@ class WizardController:
         return item
 
     def _extension_item(self):
-        installed = self.extension_installed()
-        path = self.extension_target_dir()
+        opened_store = bool(self.extension_store_opened)
+        legacy_local = os.path.isfile(
+            os.path.join(self.extension_target_dir(), EXTENSION_MANIFEST))
         error = str(self.extension_install.get("error") or "")
         item = {
-            "key": "extension", "title": "浏览器插件（Edge/Chrome）",
+            "key": "extension", "title": "浏览器插件（Edge 官方商店）",
             "badge": "未安装", "badge_kind": "warn",
-            "detail": "随安装包提供；复制到本机后会尝试用独立浏览器配置自动加载。",
-            "action": "安装", "action_id": "install", "action_kind": "primary",
+            "detail": ("已上架 Microsoft Edge 官方扩展商店，点击一键打开商店页安装；"
+                       "装完后在「设置 → 赞助与插件」生成配对码绑定。"),
+            "action": "前往安装", "action_id": "install", "action_kind": "primary",
             "action_enabled": True,
-            "action_tip": "复制扩展，尝试用 Edge/Chrome 自动加载并打开扩展页",
+            "action_tip": "自动打开浏览器前往 Microsoft Edge 官方扩展商店安装插件",
+            "store_url": EXTENSION_STORE_URL,
             "progress": None, "progress_detail": "",
         }
-        if installed:
-            detail = "已复制到 %s" % path
+        if opened_store:
+            item.update(
+                badge="已前往安装", badge_kind="ok",
+                detail=("已打开 Microsoft Edge 官方商店页（%s）；在页面点击「获取」"
+                        "即可完成安装并自动获取后续更新。" % EXTENSION_STORE_URL),
+                action="再次打开", action_kind="ghost",
+                action_tip="再次打开 Microsoft Edge 官方扩展商店插件页面",
+            )
+        elif legacy_local:
             version = self.extension_version()
-            if version:
-                detail += " · v%s" % version
-            auto = _row(self.extension_install.get("auto"))
-            if auto.get("attempted"):
-                detail += " · 已尝试自动加载（无法确认）"
-            item.update(badge="已安装", badge_kind="ok", detail=detail,
-                        action="重新安装", action_kind="ghost",
-                        action_tip="重新复制扩展，尝试自动加载并打开扩展页")
+            suffix = (" · v%s" % version) if version else ""
+            item.update(
+                badge="已安装", badge_kind="ok",
+                detail=("检测到本地旧版插件副本%s；推荐前往 Edge 官方商店安装"
+                        "官方正式版，自动同步更新。" % suffix),
+                action="前往商店", action_kind="ghost",
+                action_tip="前往 Microsoft Edge 官方扩展商店安装官方正式版",
+            )
         elif error:
-            item.update(badge="安装失败", badge_kind="err", detail=error,
-                        action="重试",
-                        action_tip="重新复制扩展，尝试自动加载并打开扩展页")
+            item.update(
+                badge="打开失败", badge_kind="err", detail=error,
+                action="重试",
+                action_tip="重新尝试打开 Microsoft Edge 官方扩展商店插件页面",
+            )
         return item
 
     @staticmethod
@@ -2848,10 +2838,10 @@ def _build_dialog(controller, parent=None):
 
     class ComponentsPage(QtWidgets.QWidget):
         title = "组件与下载"
-        subtitle = ("本地模型按需下载，浏览器插件可复制到本机加载；"
+        subtitle = ("本地模型按需下载，浏览器插件已上架 Microsoft Edge 官方商店；"
                     "外部 CLI 可一键安装本软件支持版本，每项都可跳过。")
-        hint = ("模型下载需要联网；插件随安装包提供；外部 CLI 由官方/社区维护，"
-                "一键安装只写入受控目录、不改动你自行安装的副本，"
+        hint = ("模型下载需要联网；浏览器插件点击「前往安装」自动打开官方商店页；"
+                "外部 CLI 由官方/社区维护，一键安装只写入受控目录、"
                 "跳过不影响其它本地功能。")
 
         def __init__(self, dialog):
@@ -3006,16 +2996,13 @@ def _build_dialog(controller, parent=None):
             elif action == "install":
                 result = self.dialog.controller.install_extension()
                 self.update_rows()
-                if result.get("installed"):
-                    auto = result.get("auto") or {}
-                    color = (p["accent_ink"]
-                             if result.get("opened") and auto.get("attempted")
-                             else p["warn"])
+                if result.get("opened"):
                     self._set_note(
-                        self.dialog.controller.extension_hint_text(), color)
+                        self.dialog.controller.extension_hint_text(),
+                        p["accent_ink"])
                 else:
                     self._set_note(
-                        result.get("error") or "安装浏览器插件失败，请重试。",
+                        self.dialog.controller.extension_hint_text(),
                         p["err"])
 
         def _skip_all(self):

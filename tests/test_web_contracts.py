@@ -334,22 +334,22 @@ class DeepLinkAndSourceLinkContractTest(unittest.TestCase):
                         "全量重绘后应先标记选中行再绑定行事件")
 
     def test_source_link_is_http_only_and_rendered_before_delete(self):
-        block = _function_block(self.src, "async function loadList(){")
+        block = _function_block(self.src, "function openJobActionMenu(id, x, y){")
         self.assertIn(r"const externalUrl = u => /^https?:\/\//i.test(", self.src)
         self.assertIn("const srcUrl=externalUrl(v.source)", block)
         self.assertIn('href="${esc(srcUrl)}"', block, "原链接必须转义后再写入 href")
         self.assertIn('target="_blank"', block)
         self.assertIn('rel="noopener noreferrer"', block)
-        self.assertLess(block.index('class="job-act job-link"'),
-                        block.index('class="job-act danger"'),
+        self.assertLess(block.index('class="job-menu-item job-link"'),
+                        block.index('class="job-menu-item danger"'),
                         "原链接应位于删除按钮之前")
 
     def test_source_link_is_not_bound_to_job_action(self):
-        block = _function_block(self.src, "async function loadList(){")
-        # 原链接是 <a>：若一起进 .job-act 绑定会被当成删除/暂停操作
-        self.assertIn('querySelectorAll("button.job-act")', block)
-        self.assertIn('querySelectorAll(".job-link")', block)
-        self.assertIn("a.onclick=e=>{e.stopPropagation();}", block,
+        block = _function_block(self.src, "function openJobActionMenu(id, x, y){")
+        # 原链接是 <a>：不得进 button.job-menu-item 绑定被当成删除/暂停操作
+        self.assertIn('querySelectorAll("button.job-menu-item")', block)
+        self.assertIn('querySelectorAll("a.job-menu-item")', block)
+        self.assertIn("a.onclick=e=>{ e.stopPropagation(); closeJobActionMenu(); }", block,
                       "点击原链接不得冒泡触发行选中")
 
     def test_source_link_icon_symbol_exists(self):
@@ -488,15 +488,19 @@ class ObservabilityContractTest(unittest.TestCase):
     def test_stage_timings_and_live_progress_stay_in_one_task_row_line(self):
         block = _function_block(self.src, "async function loadList(){")
         self.assertIn("function jobStageTimings(", self.src)
-        self.assertIn("jobLiveStatus(statusVideoForList(v))", block)
+        self.assertIn("jobLiveStatus(sv)", block)
         self.assertIn('class="job-live"', block)
+        self.assertIn("jobModeGridHtml(sv)", block)
+        self.assertIn("jobTimeButtonHtml(sv", block)
         self.assertIn("applyJobLiveStatus(", block)
         self.assertIn("title=", block)
         self.assertNotIn("job-stages", block)
-        # 状态行只保留单行文本，完整内容放 title；播放器下方不再有状态区
+        # 耗时仅保留在左侧任务卡，播放器下方不得出现耗时栏或悬停遮挡浮卡
         self.assertIn("function jobLiveStatus(", self.src)
         self.assertIn("parts.push(...jobStageTimings(v))", self.src)
         self.assertNotIn("#stageText", self.src)
+        self.assertNotIn("#taskMetricsBar", self.src)
+        self.assertNotIn("#jobMetricsPopover", self.src)
         self.assertNotIn("renderModuleStatus", self.src)
 
     def test_processing_status_is_not_rendered_below_player(self):
@@ -1910,7 +1914,8 @@ class SettingsPageStructureContractTest(unittest.TestCase):
     """
 
     TABS = [("process", "常规"), ("models", "模型与 API"),
-            ("system", "本机环境"), ("account", "赞助与插件")]
+            ("platforms", "平台账号"), ("system", "本机环境"),
+            ("storage", "存储与更新"), ("account", "赞助与插件")]
     MODELS_CARDS = ["settingsDetailSummary", "settingsDetailAsr",
                     "settingsDetailVisual", "settingsDetailWeb"]
     SECTION_FIELDS = {
@@ -1931,10 +1936,17 @@ class SettingsPageStructureContractTest(unittest.TestCase):
             "setVisionTest", "setWeb", "searchBox", "setSearchProvider",
             "setSearchKey", "setSearchKeyClear", "setSearchTest",
         ],
+        "platforms": [
+            "accountCard", "accountRow-douyin", "accountRow-bili",
+        ],
         "system": [
             "envRefresh", "envStatus", "diaBox", "diaHint", "diaConsent",
-            "diaDownload", "diaProgressBar", "diaProgressText", "storageStats",
-            "storageCleanup", "setupWizardReopen", "setupWizardStatus",
+            "diaDownload", "diaProgressBar", "diaProgressText",
+            "setupWizardReopen", "setupWizardStatus",
+        ],
+        "storage": [
+            "storageStats", "storageCleanup", "appVersionCurrent",
+            "appUpdateCheck", "setAutoUpdate",
         ],
         "account": [
             "sponsorConfirm", "sponsorReset", "sponsorHint", "extensionGate",
@@ -2118,10 +2130,7 @@ class SettingsPageStructureContractTest(unittest.TestCase):
         for index, (tag, card_id) in enumerate(zip(top_level, card_ids)):
             self.assertIn("settings-detail", tag, "四个卡片应共用 settings-detail 样式")
             self.assertNotIn("hidden", tag, "%s 不得用 hidden 折叠" % card_id)
-            if index == 0:
-                self.assertIn(" open", tag, "首卡（AI 总结）默认展开")
-            else:
-                self.assertNotIn(" open", tag, "其余卡片默认折叠")
+            self.assertNotIn(" open", tag, "模型页四张卡片（含 AI 总结模型）应默认折叠")
             body_start = starts[index] + len(tag)
             self.assertIsNotNone(re.match(r"\s*<summary\b", models[body_start:]),
                                  "%s 的 summary 必须是第一个子元素" % card_id)
@@ -2176,12 +2185,17 @@ class SettingsPageStructureContractTest(unittest.TestCase):
 
     def test_system_page_keeps_environment_models_and_storage(self):
         system = self._section("system")
-        order = ['id="envStatus"', 'id="diaBox"', 'id="storageStats"']
+        order = ['id="envStatus"', 'id="diaBox"', 'id="setupWizardReopen"']
         positions = [system.index(token) for token in order]
         self.assertEqual(positions, sorted(positions),
-                         "本机环境顺序：环境体检 → 本地模型/说话人模型 → 存储")
-        for text in ("本机能力体检", "说话人", "存储"):
+                         "本机环境顺序：环境体检 → 本地模型/说话人模型 → 设置向导")
+        for text in ("本机能力体检", "说话人"):
             self.assertIn(text, system)
+        storage = self._section("storage")
+        self.assertIn('id="storageStats"', storage)
+        self.assertIn('id="appUpdateCheck"', storage)
+        platforms = self._section("platforms")
+        self.assertIn('id="accountCard"', platforms)
 
     def test_model_tests_disclose_real_request_cost(self):
         """“测试连接”会真实调用服务商，文案不得再宣称不产生费用。"""
@@ -2257,9 +2271,9 @@ class SettingsPageStructureContractTest(unittest.TestCase):
         self.assertIn("已请求打开设置向导，请留意桌面窗口", self.src)
 
     def test_storage_cleanup_copy_mentions_audio(self):
-        system = self._section("system")
+        storage = self._section("storage")
         self.assertIn(
-            "清理已完成任务的原视频、音频与抽帧（保留字幕与总结）", system)
+            "清理已完成任务的原视频、音频与抽帧（保留字幕与总结）", storage)
         self.assertIn("remove_audio:true", self.src.replace(" ", ""))
 
     def test_dead_layout_styles_are_removed(self):
@@ -2321,12 +2335,12 @@ class SettingsPageStructureContractTest(unittest.TestCase):
 
     def test_narrow_screen_rules_still_apply(self):
         self.assertRegex(self.css,
-                         r"\.settings-nav\{[^}]*grid-template-columns:repeat\(4,",
-                         "四页 tabs 应等分设置面板宽度")
+                         r"\.settings-nav\{[^}]*grid-template-columns:repeat\(3,",
+                         "六分类设置页应采用 3×2 顶部紧凑胶囊导航")
         self.assertRegex(self.css,
                          r"@media \(max-width:420px\)\{[^}]*\.settings-nav\{"
                          r"grid-template-columns:repeat\(2,",
-                         "超窄屏下四页 tabs 应改为 2×2")
+                         "超窄屏下导航应改为 2 列")
         self.assertRegex(self.css, r"\.settings-tab\{[^}]*white-space:normal",
                          "窄屏下 tab 标签必须可换行")
         self.assertRegex(self.css, r"\.settings\{[^}]*max-width:calc\(100vw - 32px\)",

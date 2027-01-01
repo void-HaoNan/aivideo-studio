@@ -2696,6 +2696,14 @@ def process(vid):
         asr_cfg["backend"] = override
     backend_actual = (asr_cfg.get("backend") or "local").lower()
     asr_cfg.setdefault("doubao", {})["enable_speaker_info"] = speaker_enabled
+    # 把当前视频的标题/简介/标签传给本地转写，只挑选与本视频真正相关的专名进入 prompt
+    ctx_parts = [str(v.get("title") or "").strip()]
+    if v.get("description"):
+        ctx_parts.append(str(v.get("description"))[:800])
+    v_tags = v.get("tags") or []
+    if isinstance(v_tags, list) and v_tags:
+        ctx_parts.append(" ".join(str(t) for t in v_tags if t))
+    asr_cfg.setdefault("local", {})["video_context"] = "\n".join(p for p in ctx_parts if p)
 
     prog = _ProgressTracker(vid, {
         "prep": 8 if (asr_on or (video_visual and (ocr_on or vision_on))) else 0,

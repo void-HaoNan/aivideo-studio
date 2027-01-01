@@ -357,7 +357,192 @@ def decode_audio_pcm16_float32(audio_path):
 
 
 # 字幕断句标点：句末（。！？；!?;）+ 从句（，、），在自然边界断句而非短语中途。
-_SUB_BREAK_PUNCT = "。！？；!?;，、"
+# 字幕断句标点：优先句末（。！？；!?;），次选从句（，、,），在自然边界断句而非短语中途。
+_SENTENCE_END_PUNCT = "。！？；!?;"
+_CLAUSE_BREAK_PUNCT = "，、,"
+_SUB_BREAK_PUNCT = _SENTENCE_END_PUNCT + _CLAUSE_BREAK_PUNCT
+_DEFAULT_ZH_PUNCT_PROMPT = "以下是普通话的句子，带有规范的中文标点符号。你好，今天我们来聊聊这个话题，你觉得呢？"
+_TRAILING_PARTICLES = frozenset("了着过呢吗吧啊呀嘛啦的")
+
+_DIRTY_URL_RE = re.compile(r"(?:https?|ftp)://|^www\.|\.[a-z]{2,4}/", re.I)
+_DIRTY_PATH_RE = re.compile(r"^[A-Za-z]:\\|^/(?:Users|home|tmp|var|etc)/")
+_DIRTY_LICENSE_RE = re.compile(
+    r"^(?:CC\s+BY|BY-NC|BY-SA|MIT\s+License|Apache[- ]2\.0|GPL|LGPL|BSD-\d)", re.I)
+_REPLACE_PAIR_RE = re.compile(r"^(.+?)\s*(?:=>|->|＝＞|→)\s*(.+?)$")
+_BV_ID_RE = re.compile(r"^(?:BV[0-9A-Za-z]{8,}|av\d+)$")
+_TITLE_LATIN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9._+-]{1,23}(?![A-Za-z0-9])")
+_TITLE_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "this", "that", "from", "into", "your", "you",
+    "are", "was", "were", "have", "has", "not", "but", "how", "what", "why",
+    "all", "new", "top", "best", "full", "free", "pro", "max", "mini", "plus",
+    "video", "audio", "mp4", "mkv", "wav", "jpg", "png", "http", "https", "www",
+    "com", "cn", "org", "net", "html", "vs", "ep", "part", "vol", "hd", "4k",
+})
+
+
+def is_dirty_term(term):
+    """过滤会污染 Whisper 解码或无意义的脏热词（网址、本机路径、许可协议、纯数字/符号、超长句）。"""
+    text = str(term or "").strip()
+    if not text or text.startswith("#"):
+        return True
+    pair = _REPLACE_PAIR_RE.match(text)
+    if pair:
+        wrong, right = pair.group(1).strip(), pair.group(2).strip()
+        if not wrong or not right or wrong == right:
+            return True
+        if _DIRTY_URL_RE.search(wrong) or _DIRTY_URL_RE.search(right):
+            return True
+        return False
+    if len(text) > 40:
+        return True
+    if _DIRTY_URL_RE.search(text) or _DIRTY_PATH_RE.search(text):
+        return True
+    if _DIRTY_LICENSE_RE.search(text):
+        return True
+    if all(ch.isdigit() or not ch.isalnum() for ch in text):
+        return True
+    if len(text) == 1 and text.isascii():
+        return True
+    return False
+
+
+def parse_terms(lines):
+    """把热词行解析为 (plain_terms, replacement_rules)，自动清洗脏条目与去重。
+
+    支持：
+    - 普通专名（如 `ComfyUI`、`DeepSeek`）：按视频相关性注入 prompt + 事后大小写/空格规范化；
+    - 精确纠错对（如 `Cano => Kano`、`抽正 => 抽帧`）：仅用于转写后精确替换，零误伤且不污染解码。
+    """
+    plain, rules = [], []
+    seen_plain, seen_rules = set(), set()
+    for raw in lines or []:
+        for line in str(raw or "").splitlines():
+            text = line.strip()
+            if is_dirty_term(text):
+                continue
+            pair = _REPLACE_PAIR_RE.match(text)
+            if pair:
+                wrong, right = pair.group(1).strip(), pair.group(2).strip()
+                rkey = wrong.casefold()
+                if rkey not in seen_rules:
+                    seen_rules.add(rkey)
+                    rules.append((wrong, right))
+                pkey = right.casefold()
+                if not is_dirty_term(right) and pkey not in seen_plain:
+                    seen_plain.add(pkey)
+                    plain.append(right)
+                continue
+            pkey = text.casefold()
+            if pkey not in seen_plain:
+                seen_plain.add(pkey)
+                plain.append(text)
+    rules.sort(key=lambda item: len(item[0]), reverse=True)
+    return plain, rules
+
+
+def _extract_title_terms(video_context, limit=4):
+    """从当前视频标题（首行）提取干净的专名（如 Visa、Kano、ComfyUI），跳过 BV 号与常用词。"""
+    if not video_context:
+        return []
+    title_line = str(video_context).splitlines()[0].strip()
+    if not title_line:
+        return []
+    out, seen = [], set()
+    for m in _TITLE_LATIN_RE.finditer(title_line):
+        tok = m.group(0).strip("._+-")
+        low = tok.lower()
+        if (len(tok) < 2 or low in _TITLE_STOPWORDS or _BV_ID_RE.match(tok)
+                or tok.isdigit() or _DIRTY_URL_RE.search(tok)):
+            continue
+        if low not in seen:
+            seen.add(low)
+            out.append(tok)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def select_prompt_terms(plain_terms, video_context=None, max_terms=6, max_chars=55):
+    """按视频上下文筛选真正相关的少量专名进入 initial_prompt，杜绝跨领域热词污染解码。"""
+    chosen, seen, total = [], set(), 0
+
+    def _add(term):
+        nonlocal total
+        key = term.casefold()
+        if key in seen or len(chosen) >= max_terms:
+            return
+        add_len = len(term) + (1 if chosen else 0)
+        if total + add_len > max_chars:
+            return
+        seen.add(key)
+        chosen.append(term)
+        total += add_len
+
+    if video_context is not None:
+        ctx = str(video_context)
+        ctx_low = ctx.casefold()
+        ctx_compact = re.sub(r"\s+", "", ctx_low)
+        for term in plain_terms or []:
+            tlow = term.casefold()
+            tcompact = re.sub(r"\s+", "", tlow)
+            if (len(tcompact) >= 2 and (tlow in ctx_low or (len(tcompact) >= 4 and tcompact in ctx_compact))):
+                _add(term)
+        for tok in _extract_title_terms(ctx, limit=4):
+            _add(tok)
+        return chosen
+
+    # 未传 video_context（如底层直调或单元测试）：保持向后兼容，按字符上限取前排清洗后的词
+    for term in plain_terms or []:
+        _add(term)
+    return chosen
+
+
+def _compile_term_corrector(plain_terms, replacement_rules):
+    """预编译事后纠错规则：显式 `错词 => 正词` + 英文/驼峰专名规范化（零误伤）。"""
+    compiled = []
+    for wrong, right in replacement_rules or []:
+        if wrong.isascii():
+            pat = re.compile(r"(?<![A-Za-z0-9])" + re.escape(wrong) + r"(?![A-Za-z0-9])", re.I)
+            compiled.append((pat, right))
+        else:
+            compiled.append((wrong, right))
+
+    seen_canon = set()
+    for term in sorted(plain_terms or [], key=len, reverse=True):
+        if len(term) < 3 or not any("A" <= c <= "z" for c in term):
+            continue
+        # 仅规范含大写或特殊符号的专名（如 ComfyUI、DeepSeek、Visa、AGENTS.md），跳过纯小写普通词
+        if term.islower() and term.isalpha():
+            continue
+        key = term.casefold()
+        if key in seen_canon:
+            continue
+        seen_canon.add(key)
+        # 支持驼峰专名中间被 Whisper 插空格（如 Comfy UI -> ComfyUI、Deep Seek -> DeepSeek）
+        camel_parts = re.findall(r"[A-Z]+[a-z0-9]*|[a-z0-9]+|[^A-Za-z0-9]+", term)
+        if len(camel_parts) >= 2 and all(p.isalnum() for p in camel_parts):
+            expr = r"\s*".join(re.escape(p) for p in camel_parts)
+        else:
+            expr = re.escape(term)
+        pat = re.compile(r"(?<![A-Za-z0-9])" + expr + r"(?![A-Za-z0-9])", re.I)
+        compiled.append((pat, term))
+    return compiled
+
+
+def apply_term_corrections(text, plain_terms=None, replacement_rules=None, _compiled=None):
+    """对转写产出的单段文本做确定性专名纠错（100% 在解码后执行，永不伤标点与速度）。"""
+    if not text:
+        return text
+    rules = _compiled if _compiled is not None else _compile_term_corrector(
+        plain_terms, replacement_rules)
+    out = text
+    for matcher, target in rules:
+        if isinstance(matcher, str):
+            if matcher in out:
+                out = out.replace(matcher, target)
+        else:
+            out = matcher.sub(target, out)
+    return out
 
 
 def _make_part(wlist):
@@ -383,11 +568,8 @@ def _split_words(wlist, offset):
 _JIEBA = None
 
 
-def _jieba_boundaries(text):
-    """中文分词词边界（字符偏移），供整词断句；jieba 不可用时静默回退。"""
+def _get_jieba():
     global _JIEBA
-    if not text:
-        return []
     try:
         if _JIEBA is None:
             import logging as _logging
@@ -395,8 +577,21 @@ def _jieba_boundaries(text):
             jieba.setLogLevel(_logging.ERROR)
             jieba.initialize()
             _JIEBA = jieba
+        return _JIEBA
+    except Exception:           # noqa: BLE001 - 分词失败不影响断句主流程
+        return None
+
+
+def _jieba_boundaries(text):
+    """中文分词词边界（字符偏移），供整词断句；jieba 不可用时静默回退。"""
+    if not text:
+        return []
+    jb = _get_jieba()
+    if jb is None:
+        return []
+    try:
         bounds, acc = [], 0
-        for word in _JIEBA.cut(text):
+        for word in jb.cut(text):
             acc += len(word)
             bounds.append(acc)
         return bounds
@@ -404,25 +599,174 @@ def _jieba_boundaries(text):
         return []
 
 
-def _best_break_offset(cur, cur_text, min_chars):
-    """超预算时的最佳断点：空格/从句标点、词间停顿、中文分词词边界，整词不拆。
+def _splits_ascii_token(full_text, offset):
+    """判断 offset 是否落在连续英文单词或数字/小数内部（禁止切出 C|omfy 或 77.|0）。"""
+    if offset <= 0 or offset >= len(full_text):
+        return False
+    left, right = full_text[offset - 1], full_text[offset]
+    if left.isascii() and right.isascii():
+        if left.isalnum() and right.isalnum():
+            return True
+        if (left == "." and right.isdigit()) or (right == "." and left.isdigit()):
+            return True
+    return False
 
-    返回 head 的字符偏移（≥min_chars 且 < 总长）；无自然边界返回 -1。
-    取最靠近预算上限的自然边界，既保长度又在词边界断，避免词首被切到上段尾。
+
+def _best_break_offset(cur, cur_text, min_chars, next_word=""):
+    """超预算时的分级最佳断点：句末标点 > 从句标点/空格/停顿 > 联合分词词边界。
+
+    联合 `cur_text + next_word` 计算词边界，避免因盲视下词把「下载」「回到」
+    「Comfy」等词从中间劈成两半。返回 head 的字符偏移（≥min_chars 且 < len(cur_text)）。
     """
-    candidates = []
-    for ch in [" "] + list(_SUB_BREAK_PUNCT):
+    full_text = cur_text + (next_word or "")
+    limit = len(cur_text)
+
+    def _pick(cands):
+        valid = [c for c in cands
+                 if min_chars <= c < limit and not _splits_ascii_token(full_text, c)]
+        return max(valid) if valid else -1
+
+    # 1. 最优先：句末标点（。！？；!?;）
+    sent_cands = []
+    for ch in _SENTENCE_END_PUNCT:
         idx = cur_text.rfind(ch)
         if idx >= 0:
-            candidates.append(idx + 1)
+            sent_cands.append(idx + 1)
+    best = _pick(sent_cands)
+    if best > 0:
+        return best
+
+    # 2. 次优先：从句标点（，、,）、空格、词间明显停顿
+    clause_cands = []
+    for ch in [" "] + list(_CLAUSE_BREAK_PUNCT):
+        idx = cur_text.rfind(ch)
+        if idx >= 0:
+            clause_cands.append(idx + 1)
     acc = 0
     for i in range(1, len(cur)):
         acc += len(cur[i - 1]["word"])
         if cur[i]["start"] - cur[i - 1]["end"] >= 0.08:
-            candidates.append(acc)
-    candidates.extend(_jieba_boundaries(cur_text))
-    valid = [c for c in candidates if min_chars <= c < len(cur_text)]
-    return max(valid) if valid else -1
+            clause_cands.append(acc)
+    best = _pick(clause_cands)
+    if best > 0:
+        return best
+
+    # 3. 兜底：结合下词一起分词的词边界，确保整词不拆
+    return _pick(_jieba_boundaries(full_text))
+
+
+def _is_cjk_char(ch):
+    return bool(ch) and "\u4e00" <= ch <= "\u9fff"
+
+
+def _snap_moved_word_time(moved, prev_words, next_words):
+    """若被前段吸走的孤字与下一段间存在异常大静音，把时间戳对齐到下一段真实起播前。"""
+    if not next_words:
+        return
+    nxt_start = next_words[0]["start"]
+    if nxt_start - moved["end"] >= 0.35:
+        floor = prev_words[-1]["end"] if prev_words else 0.0
+        moved["start"] = round(max(floor, nxt_start - 0.18), 3)
+        moved["end"] = round(nxt_start, 3)
+
+
+def _repair_split_word_boundaries(part_words, max_chars):
+    """后处理修复跨段被劈开的词：
+    1) 英文/数字词被劈开（如 ...炸全家C | omfy → ...炸全家 | Comfy）；
+    2) Whisper 词时间戳错位把下一句首字吸到停顿前（如 ...视频下 | 载完成 → ...视频 | 下载完成）。
+    """
+    if len(part_words) < 2:
+        return part_words
+    jb = _get_jieba()
+    punct_end = _SUB_BREAK_PUNCT + ".。:：\"”'’）)]】》"
+
+    for i in range(len(part_words) - 1):
+        prev_w = part_words[i]
+        next_w = part_words[i + 1]
+        if len(prev_w) < 2 or not next_w:
+            continue
+        prev_text = "".join(w["word"] for w in prev_w)
+        next_text = "".join(w["word"] for w in next_w)
+        if not prev_text or not next_text:
+            continue
+        if prev_text[-1] in punct_end or prev_text[-1].isspace():
+            continue
+
+        # 1) 修复英文词被从中间劈开（例如 C | omfy）
+        next_lead = next_text.lstrip()
+        if (prev_text[-1].isascii() and prev_text[-1].isalpha()
+                and next_lead and next_lead[0].isascii() and next_lead[0].isalpha()):
+            moved_tokens = []
+            while (len(prev_w) > 1
+                   and prev_w[-1]["word"].isascii()
+                   and prev_w[-1]["word"].isalpha()
+                   and len(next_text) + sum(len(x["word"]) for x in moved_tokens) + len(prev_w[-1]["word"]) <= max_chars + 6):
+                moved_tokens.append(prev_w.pop())
+            if moved_tokens:
+                moved_tokens.reverse()
+                for tok in reversed(moved_tokens):
+                    _snap_moved_word_time(tok, prev_w, next_w)
+                    next_w.insert(0, tok)
+                continue
+
+        # 2) 修复中文双字/多字词首字被吸到上段尾（如 视频下|载完成、复制链接回|到提取台）
+        if jb is None:
+            continue
+        last_tok = prev_w[-1]["word"]
+        last_stripped = last_tok.strip()
+        if (not last_stripped or len(last_stripped) > 2
+                or not all(_is_cjk_char(c) for c in last_stripped)):
+            continue
+        if not next_lead or not _is_cjk_char(next_lead[0]):
+            continue
+        if len(next_text) + len(last_tok) > max_chars + 4:
+            continue
+        tail_ctx = prev_text[-6:]
+        head_ctx = next_text[:6]
+        cut_pos = len(tail_ctx)
+        try:
+            tokens = list(jb.cut(tail_ctx + head_ctx))
+        except Exception:
+            continue
+        pos = 0
+        split_inside = False
+        for tok in tokens:
+            tok_end = pos + len(tok)
+            if pos < cut_pos < tok_end:
+                # 只有当移除上段末尾单个 token 恰好落在完整词首边界时才移动
+                if cut_pos - pos == len(last_stripped):
+                    split_inside = True
+                break
+            pos = tok_end
+        if split_inside:
+            moved = prev_w.pop()
+            _snap_moved_word_time(moved, prev_w, next_w)
+            next_w.insert(0, moved)
+            continue
+
+        # 3) 逗号/顿号后仅剩 1 个孤立汉字且紧接下一段（如「...逐句对应,在 | 设置里...」），
+        #    该单字通常是下句介词/主语被 Whisper 错配到停顿前，移回下段开头。
+        if (len(prev_w) >= 3 and len(last_stripped) == 1
+                and _is_cjk_char(last_stripped)
+                and prev_w[-2]["word"].rstrip()
+                and prev_w[-2]["word"].rstrip()[-1] in _CLAUSE_BREAK_PUNCT):
+            moved = prev_w.pop()
+            _snap_moved_word_time(moved, prev_w, next_w)
+            next_w.insert(0, moved)
+            continue
+
+        # 4) 禁止以句尾/结构助词开头（如「...跟AI讲 | 了卡帕西...」「...鼻青脸肿 | 的塑料卡片...」）：
+        #    无明显停顿时把句首单个助词归回上段末尾。
+        first_tok = next_w[0]["word"]
+        first_stripped = first_tok.strip()
+        if (len(next_w) >= 2 and len(first_stripped) == 1
+                and first_stripped in _TRAILING_PARTICLES
+                and next_w[0]["start"] - prev_w[-1]["end"] < 0.35
+                and len(prev_text) + len(first_tok) <= max_chars + 4):
+            moved = next_w.pop(0)
+            prev_w.append(moved)
+
+    return [wlist for wlist in part_words if wlist]
 
 
 def _sentence_units(text):
@@ -590,9 +934,11 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
         pause_gap = float(pause_gap)
     except (TypeError, ValueError):
         pause_gap = 0.6
-    # 最小段长：短段先合并，达到最小长度后才在句末/停顿断刀，避免 2-8 字碎段。
+    # 最小段长：句末标点（。！？；）≥6 字即可自然断句；停顿/逗号仍保持最小段长防碎段。
     min_chars = max(12, max_chars // 4)
-    parts, cur, cur_text = [], [], ""
+    sent_min_chars = min(6, min_chars)
+    clause_min_chars = max(min_chars, (max_chars * 2) // 3)
+    part_words, cur, cur_text = [], [], ""
     cur_start = None
     prev_end = None
 
@@ -600,8 +946,7 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
         nonlocal cur, cur_text, cur_start
         text = cur_text.strip()
         if cur and text:
-            parts.append({"start": round(cur_start, 3),
-                          "end": round(cur[-1]["end"], 3), "text": text})
+            part_words.append(list(cur))
         cur, cur_text, cur_start = [], "", None
 
     for w in words or []:
@@ -621,16 +966,13 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
                 flush()
         if cur and (len(cur_text) + len(word) > max_chars
                     or we - cur_start > max_duration):
-            # 超字符/时长预算时回溯到空格/从句标点/词间停顿/分词词边界断刀，
-            # 整词留到下一段，避免把词的首字切到上一段尾（应从空格/自然边界分）。
-            over = (len(cur_text) + len(word) > max_chars
-                    or we - cur_start > max_duration)
-            off = _best_break_offset(cur, cur_text, min_chars) if over else -1
+            # 超字符/时长预算时结合 incoming word 回溯到自然边界断刀，
+            # 整词留到下一段，避免把词首切到上一段尾。
+            off = _best_break_offset(cur, cur_text, min_chars, next_word=word)
             if off > 0:
                 head, tail = _split_words(cur, off)
-                part = _make_part(head)
-                if part:
-                    parts.append(part)
+                if head and "".join(x["word"] for x in head).strip():
+                    part_words.append(head)
                 cur = tail
                 cur_text = "".join(x["word"] for x in cur)
                 cur_start = cur[0]["start"] if cur else None
@@ -642,9 +984,15 @@ def segment_by_words(words, max_chars=40, max_duration=7.0, pause_gap=0.6):
         cur_text += word
         prev_end = we
         stripped = cur_text.strip()
-        if stripped and stripped[-1] in _SUB_BREAK_PUNCT and len(stripped) >= min_chars:
-            flush()
+        if stripped:
+            last_ch = stripped[-1]
+            if last_ch in _SENTENCE_END_PUNCT and len(stripped) >= sent_min_chars:
+                flush()
+            elif last_ch in _CLAUSE_BREAK_PUNCT and len(stripped) >= clause_min_chars:
+                flush()
     flush()
+    part_words = _repair_split_word_boundaries(part_words, max_chars)
+    parts = [p for p in (_make_part(wl) for wl in part_words) if p]
     # 字符预算硬切可能留下极小尾巴（也切开英文词）：把过短尾段并入前一段。
     # 合并必须仍满足字符/时长预算——否则被拉长的词尾时间戳（whisper 把末词
     # 对齐到跨静音的段尾）会经合并继承进前段，击穿 max_duration/max_chars。
@@ -737,17 +1085,44 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
     # 的 hotwords：实测 hotwords 会偏置解码、压制标点（任意语言/长度标点→0），全量时
     # 还与前文叠加超 448 token 崩溃；initial_prompt 作为上下文提示与 cond_prev=True
     # 共存，反而大幅提升标点与专名识别（240s 样本标点 18→109，专名 MiniMax 识别正确）。
-    terms_prompt = conf.get("hotwords") or ""
+    raw_term_lines = []
+    if conf.get("hotwords"):
+        raw_term_lines.extend(str(conf.get("hotwords")).splitlines())
     term_file = conf.get("term_file")
     if term_file and not os.path.isabs(term_file):
         term_file = os.path.join(BASE, term_file)   # 第2批-4：相对路径基于项目根
     if term_file and os.path.isfile(term_file):
-        with open(term_file, encoding="utf-8") as f:
-            terms_prompt = " ".join([terms_prompt] + [ln.strip() for ln in f if ln.strip()]).strip()
-    # 短而精的提示效果最佳（实测短术语表标点 109 vs 全量 87），过长偏置解码：
-    # 按字符预算保留整词截断，不破坏术语。initial_prompt 计入前文上下文（≤223 token），
-    # 不会单独溢出。
+        with open(term_file, encoding="utf-8-sig") as f:
+            raw_term_lines.extend(f.read().splitlines())
+    plain_terms, replacement_rules = parse_terms(raw_term_lines)
+    video_context = conf.get("video_context")
+    title_terms = _extract_title_terms(video_context, limit=4) if video_context else []
+    compiled_corrector = _compile_term_corrector(
+        plain_terms + title_terms, replacement_rules)
+
+    # 三层解耦：
+    # 1) 若显式传入完整自然句子作 hotwords（含中文句末标点），原样保留；
+    # 2) 否则只按当前视频上下文（video_context）筛选真正命中的少量专名（≤6 词、≤55 字）
+    #    放在 prompt 前部，末尾始终以自然中文标点句收尾，杜绝无关热词污染解码与吞标点；
+    # 3) 全量热词表 + 「错词 => 正词」在解码后由 compiled_corrector 确定性纠错，100% 生效。
+    explicit_hotwords = str(conf.get("hotwords") or "").strip()
+    _lang_hint = str(conf.get("language") or "").strip().lower()
+    _want_zh_punct = bool(conf.get("punctuation_prompt", True)) and (
+        not _lang_hint or _lang_hint.startswith("zh")
+    )
     _max_prompt_chars = 150
+    if explicit_hotwords and any(ch in explicit_hotwords for ch in "。！？"):
+        terms_prompt = explicit_hotwords
+    else:
+        prompt_terms = select_prompt_terms(
+            plain_terms, video_context=video_context, max_terms=6, max_chars=55)
+        if _want_zh_punct:
+            if prompt_terms:
+                terms_prompt = f"常见术语：{'、'.join(prompt_terms)}。{_DEFAULT_ZH_PUNCT_PROMPT}"
+            else:
+                terms_prompt = _DEFAULT_ZH_PUNCT_PROMPT
+        else:
+            terms_prompt = " ".join(prompt_terms)
     if len(terms_prompt) > _max_prompt_chars:
         _kept, _len = [], 0
         for _term in terms_prompt.split():
@@ -932,6 +1307,10 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
                 if seen < skip:
                     seen += 1
                     continue
+                if compiled_corrector and part.get("text"):
+                    part = dict(part)
+                    part["text"] = apply_term_corrections(
+                        part["text"], _compiled=compiled_corrector)
                 segments.append(part)
                 if on_segment:
                     _emit_segment(on_segment, part, len(segments) - 1, "local")
@@ -961,12 +1340,15 @@ def transcribe_local(audio_path, conf, models_dir, on_segment=None, should_stop=
                 pending.extend({"word": w.word, "start": w.start, "end": w.end}
                                for w in words)
                 pending_chars += len(seg["text"])
-                ends_sentence = bool(seg["text"]) and seg["text"][-1] in _SUB_BREAK_PUNCT
-                if pending_chars >= max_chars or (ends_sentence
-                                                  and pending_chars >= merge_target):
+                ends_sentence = bool(seg["text"]) and seg["text"][-1] in _SENTENCE_END_PUNCT
+                if pending_chars >= max_chars * 2 or (ends_sentence
+                                                      and pending_chars >= merge_target):
                     flush_pending()
             else:
                 flush_pending()
+                if compiled_corrector and seg.get("text"):
+                    seg["text"] = apply_term_corrections(
+                        seg["text"], _compiled=compiled_corrector)
                 parts = (refine_segments([seg], max_chars, max_duration)
                          if split_enabled else [seg])
                 emit_parts(parts)
@@ -1789,6 +2171,25 @@ def transcribe(audio_path, asr_conf, models_dir, audio_public_url=None, on_segme
                     pass
             result = transcribe_doubao(audio_path, asr_conf.get("doubao") or {}, audio_public_url,
                                        **doubao_kw)
+            # 云端转写同样享受事后确定性热词/纠错词典规范化（不依赖云端热词接口）
+            lconf = _local_conf(asr_conf)
+            raw_term_lines = []
+            if lconf.get("hotwords"):
+                raw_term_lines.extend(str(lconf.get("hotwords")).splitlines())
+            tfile = lconf.get("term_file")
+            if tfile and not os.path.isabs(tfile):
+                tfile = os.path.join(BASE, tfile)
+            if tfile and os.path.isfile(tfile):
+                with open(tfile, encoding="utf-8-sig") as tf:
+                    raw_term_lines.extend(tf.read().splitlines())
+            p_terms, r_rules = parse_terms(raw_term_lines)
+            t_terms = _extract_title_terms(lconf.get("video_context"), limit=4)
+            corrector = _compile_term_corrector(p_terms + t_terms, r_rules)
+            if corrector and result.get("segments"):
+                for seg in result["segments"]:
+                    if seg.get("text"):
+                        seg["text"] = apply_term_corrections(
+                            seg["text"], _compiled=corrector)
             # 豆包是批处理接口：结果返回后逐段补发，保持前端体验与本地一致
             if on_segment:
                 for i, seg in enumerate(result["segments"]):

@@ -1540,6 +1540,12 @@ const scenarios = {
     const speakerVisible = !bar.hidden;
     APP.fns.switchTab(ocrTab);
     const visualRows = pane.querySelectorAll('.visual-row').length;
+    const vfBar = document.querySelector('#visualFilterBar');
+    const vfFused = vfBar ? vfBar.querySelector('.vf-pill[data-vf="fused"]') : null;
+    if (vfBar && vfFused) APP.fire(vfBar, 'click', { target: vfFused });
+    const fusedVisualRows = pane.querySelectorAll('.fused-visual-row').length;
+    const vfOcr = vfBar ? vfBar.querySelector('.vf-pill[data-vf="ocr"]') : null;
+    if (vfBar && vfOcr) APP.fire(vfBar, 'click', { target: vfOcr });
     const speakerHiddenOnVisual = bar.hidden;
     const followHiddenOnVisual = follow.hidden;
     const searchValueOnVisual = document.querySelector('#search').value;
@@ -1560,7 +1566,7 @@ const scenarios = {
     const speakerHiddenAfterFilter = bar.hidden;
     APP.fns.switchTab(asrTab);
     return {
-      tabs, transcriptRows, speakerVisible, visualRows, entityChips, tabAria, tabTitles,
+      tabs, transcriptRows, speakerVisible, visualRows, fusedVisualRows, entityChips, tabAria, tabTitles,
       speakerHiddenOnVisual, followHiddenOnVisual, searchValueOnVisual,
       speakerHiddenOnEntity, followHiddenOnEntity,
       transcriptScrollRestored, speakerVisibleAgain, followHiddenAgain,
@@ -1584,8 +1590,11 @@ const scenarios = {
     data.video.vision_status = 'ok';
     APP.set({ current: 'v1', data, tab: 'ocr', speakerFilter: null, searchActive: false });
     APP.fns.render();
+    const vfBar2 = document.querySelector('#visualFilterBar');
+    const vfFused2 = vfBar2 ? vfBar2.querySelector('.vf-pill[data-vf="fused"]') : null;
+    if (vfBar2 && vfFused2) APP.fire(vfBar2, 'click', { target: vfFused2 });
     const pane = document.querySelector('#pane');
-    const rows = [...pane.querySelectorAll('.visual-row')];
+    const rows = [...pane.querySelectorAll('.fused-visual-row')];
     document.querySelector('#player').src = '/api/videos/v1/stream';
     rows[0].onclick();
     return {
@@ -1922,31 +1931,41 @@ const scenarios = {
 
   async job_source_link() {
     await flush();
-    const remote = linkOf('aaaa11112222');
-    const local = linkOf('bbbb33334444');
-    const unsafe = linkOf('cccc55556666');
-    const plainHttp = linkOf('dddd77778888');
-    const acts = rowOf('aaaa11112222') ? rowOf('aaaa11112222').querySelector('.job-acts') : null;
-    const kids = acts ? [...acts.children] : [];
+    const openMenuFor = id => {
+      const btn = rowOf(id) ? rowOf(id).querySelector('.job-menu-btn') : null;
+      if (btn && typeof btn.onclick === 'function') btn.onclick({ stopPropagation() {} });
+      return document.querySelector('#jobActionMenu');
+    };
+    const menuRemote = openMenuFor('aaaa11112222');
+    const remote = menuRemote ? menuRemote.querySelector('.job-link') : null;
+    const kids = menuRemote ? [...menuRemote.children] : [];
     const linkIndex = remote ? kids.indexOf(remote) : -1;
     const delIndex = kids.findIndex(el => el.getAttribute('data-act') === 'del');
     let stopped = false;
     if (remote && typeof remote.onclick === 'function') {
       remote.onclick({ target: remote, stopPropagation() { stopped = true; } });
     }
-    return {
+    const remoteSnap = {
       remoteHref: remote ? remote.getAttribute('href') : null,
       remoteTarget: remote ? remote.getAttribute('target') : null,
       remoteRel: remote ? remote.getAttribute('rel') : null,
       remoteAria: remote ? remote.getAttribute('aria-label') : null,
-      plainHttpHref: plainHttp ? plainHttp.getAttribute('href') : null,
-      localLink: !!local,
-      unsafeLink: !!unsafe,
       linkBeforeDelete: linkIndex >= 0 && delIndex >= 0 && linkIndex < delIndex,
       deleteTag: delIndex >= 0 ? kids[delIndex]._tag : null,
-      stopped,
-      current: APP.peek().current
+      stopped
     };
+    const menuLocal = openMenuFor('bbbb33334444');
+    const localLink = !!(menuLocal && menuLocal.querySelector('.job-link'));
+    const menuUnsafe = openMenuFor('cccc55556666');
+    const unsafeLink = !!(menuUnsafe && menuUnsafe.querySelector('.job-link'));
+    const menuPlain = openMenuFor('dddd77778888');
+    const plainLink = menuPlain ? menuPlain.querySelector('.job-link') : null;
+    return Object.assign(remoteSnap, {
+      plainHttpHref: plainLink ? plainLink.getAttribute('href') : null,
+      localLink,
+      unsafeLink,
+      current: APP.peek().current
+    });
   },
 
   async job_stage_timings() {
@@ -1977,15 +1996,16 @@ const scenarios = {
       })
     ];
     await APP.fns.loadList();
-    const main = rowOf('stg1').querySelector('.job-main');
-    const kids = [...main.children];
+    const menuBtn = rowOf('stg1').querySelector('.job-menu-btn');
+    if (menuBtn && typeof menuBtn.onclick === 'function') menuBtn.onclick({ stopPropagation() {} });
+    const menuActs = [...document.querySelectorAll('#jobActionMenu .job-menu-item')].map(el =>
+      el.getAttribute('data-act') || (el.classList.contains('job-link') ? 'link' : el._tag));
+    const tiles = [...rowOf('stg1').querySelectorAll('.job-mode-tile')].map(el => el.dataset.mode);
     const local = {
       status: statusOf('stg1'),
       elapsed: elapsedOf('stg1'),
-      acts: [...rowOf('stg1').querySelectorAll('.job-act')].map(el =>
-        el.getAttribute('data-act') || (el.classList.contains('job-link') ? 'link' : el._tag)),
-      statusBeforeActs: kids.indexOf(main.querySelector('.job-live')) >= 0 &&
-        kids.indexOf(main.querySelector('.job-live')) < kids.indexOf(main.querySelector('.job-acts'))
+      acts: menuActs,
+      tiles
     };
     const cloud = { status: statusOf('stg2'), elapsed: elapsedOf('stg2') };
     const failed = { status: statusOf('stg3') };
@@ -3749,7 +3769,8 @@ class FrontendBehaviorTest(unittest.TestCase):
         self.assertTrue(all(len(t) > 0 for t in r["tabTitles"]), "tab 说明还应通过 title 提供")
         self.assertEqual(r["transcriptRows"], 2)
         self.assertTrue(r["speakerVisible"])
-        self.assertEqual(r["visualRows"], 2, "画面视图应只渲染 OCR+视觉时间轴")
+        self.assertEqual(r["visualRows"], 1, "默认画面文字模式应只渲染 OCR 行")
+        self.assertEqual(r["fusedVisualRows"], 2, "语音+画面融合应合并 OCR+视觉行")
         self.assertEqual(r["entityChips"], 1)
         self.assertTrue(r["speakerHiddenOnVisual"], "画面视图不应残留说话人栏")
         self.assertTrue(r["followHiddenOnVisual"], "非转写面板不应显示「回到当前」")
@@ -3760,7 +3781,7 @@ class FrontendBehaviorTest(unittest.TestCase):
         self.assertTrue(r["speakerVisibleAgain"], "回到转写后说话人栏应恢复")
         self.assertTrue(r["followHiddenAgain"], "切回转写不得凭空显示「回到当前」")
         self.assertEqual(r["filteredRows"], 1, "说话人筛选应只作用于转写")
-        self.assertEqual(r["visualRowsWithFilter"], 2, "说话人筛选不得影响画面时间轴")
+        self.assertEqual(r["visualRowsWithFilter"], 1, "说话人筛选不得影响画面时间轴")
         self.assertTrue(r["speakerHiddenAfterFilter"], "画面面板不应因转写筛选显示说话人栏")
         self.assertIn("字幕转写", r["searchPlaceholderAsr"])
 
@@ -4219,9 +4240,10 @@ class FrontendBehaviorTest(unittest.TestCase):
                          "任务行状态必须用 title 提供完整文本")
         self.assertNotIn("\n", local["status"]["text"])
         self.assertIn("⏱", local["elapsed"], "任务行应保留总耗时")
-        self.assertEqual(local["acts"], ["reprocess", "pause", "reveal", "del"],
-                         "处理项由设置与重新处理负责，任务行不再保留 OCR 局部开关")
-        self.assertTrue(local["statusBeforeActs"], "状态行应位于操作按钮之前")
+        self.assertEqual(local["tiles"], ["asr", "ocr", "vision", "diarize"],
+                         "任务卡应固定显示 4 格等宽处理矩阵")
+        self.assertEqual(local["acts"], ["reprocess", "toggle-stage", "reveal", "del"],
+                         "任务操作菜单应包含重处理/展开明细/打开文件夹/删除，不含局部 OCR 开关")
         cloud = r["cloud"]["status"]
         self.assertIn("处理中", cloud["text"])
         self.assertIn("字幕转写", cloud["text"])

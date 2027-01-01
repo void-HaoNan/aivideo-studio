@@ -173,7 +173,7 @@ class ResponsiveLayoutContractTest(unittest.TestCase):
         self.assertRegex(CSS, r"\.right\{height:clamp\(")
 
     def test_desktop_three_columns_use_clamp_and_center_has_no_scrollbar(self):
-        self.assertRegex(CSS, r"main\{[^}]*grid-template-columns:clamp\(200px")
+        self.assertRegex(CSS, r"main\{[^}]*grid-template-columns:clamp\(280px")
         self.assertRegex(CSS, r"main\{[^}]*clamp\(280px")
         self.assertRegex(CSS, r"\.center-stack\{[^}]*overflow:hidden")
         self.assertRegex(CSS, r"\.center-stack\.carousel-active\{[^}]*dvh")
@@ -216,56 +216,51 @@ def _css_section(marker):
 
 
 class JobCardLayoutContractTest(unittest.TestCase):
-    """任务列表方案 A：固定行高、大封面左置、操作按钮 hover 浮层。"""
+    """任务列表方案 B：等宽 4 格处理矩阵 + 卡内按需明细 + 右上角零遮挡操作菜单。"""
 
     def test_job_rows_have_one_fixed_height_and_a_96x72_cover(self):
         job = _css_rule(".job")
         self.assertIn("position:relative", job)
-        self.assertIn("height:96px", job)
+        self.assertIn("display:flex", job)
+        self.assertIn("flex-direction:column", job)
         self.assertIn("box-sizing:border-box", job)
-        self.assertIn("grid-template-columns:96px minmax(0,1fr)", job)
         cover = _css_rule(".job-cover")
-        self.assertIn("width:96px", cover)
-        self.assertIn("height:72px", cover)
-        self.assertIn("box-sizing:border-box", cover)
-        self.assertIn("align-self:start", cover)
+        self.assertIn("width:70px", cover)
+        self.assertIn("height:44px", cover)
         self.assertIn("object-fit:cover", _css_rule(".job-cover img"))
+        grid = _css_rule(".job-mode-grid")
+        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))", grid)
 
     def test_title_metadata_and_live_status_never_grow_the_fixed_row(self):
         title = _css_rule(".job .t")
         self.assertIn("-webkit-line-clamp:2", title)
         self.assertIn("overflow:hidden", title)
-        meta = _css_rule(".job .m")
-        for declaration in ("white-space:nowrap", "overflow:hidden",
-                            "text-overflow:ellipsis", "flex-wrap:nowrap"):
-            self.assertIn(declaration, meta)
         live = _css_rule(".job-live")
         for declaration in ("white-space:nowrap", "overflow:hidden", "text-overflow:ellipsis"):
             self.assertIn(declaration, live)
-        self.assertRegex(CSS, r"\.job-main\{[^}]*overflow:hidden")
+        tile = _css_rule(".job-mode-tile")
+        self.assertIn("height:44px", tile)
 
     def test_job_actions_overlay_reveals_on_hover_and_keyboard_focus(self):
-        acts = _css_rule(".job-acts")
-        for declaration in ("position:absolute", "right:8px", "bottom:8px",
-                            "opacity:0", "flex-wrap:nowrap"):
-            self.assertIn(declaration, acts)
-        self.assertNotIn("margin-top", acts, "浮层操作区不得再占一行高度")
-        self.assertIn("opacity:1", _css_rule(".job:hover .job-acts"))
-        self.assertIn(".job:focus-within .job-acts", CSS)
-        self.assertIn("opacity:1", _css_rule(".job:focus-within .job-acts"))
+        menu = _css_rule(".job-action-menu")
+        self.assertIn("position:fixed", menu)
+        self.assertIn('id="jobActionMenu"', HTML)
+        self.assertNotIn('id="jobMetricsPopover"', HTML)
+        self.assertIn("job-menu-btn", JS)
+        self.assertIn("oncontextmenu", JS)
 
     def test_narrow_viewport_uses_88px_rows_and_80x60_covers(self):
         media = _css_media("@media (max-width:1100px)")
         self.assertTrue(media, "缺少窄侧栏断点")
-        self.assertRegex(media, r"\.job\{[^}]*height:88px")
-        self.assertRegex(media, r"\.job-cover\{[^}]*width:80px")
-        self.assertRegex(media, r"\.job-cover\{[^}]*height:60px")
+        self.assertRegex(media, r"\.job-cover\{[^}]*width:60px")
+        self.assertRegex(media, r"\.job-mode-tile\{[^}]*height:40px")
 
 
 class TaskLiveStatusContractTest(unittest.TestCase):
     def test_processing_status_lives_only_in_the_task_row(self):
-        for removed in ('id="stage"', 'id="stageText"', 'id="moduleStatus"'):
-            self.assertNotIn(removed, HTML, "播放器下方不得保留状态栏：%s" % removed)
+        for removed in ('id="stage"', 'id="stageText"', 'id="moduleStatus"',
+                        'id="taskMetricsBar"', 'id="jobMetricsPopover"'):
+            self.assertNotIn(removed, HTML, "播放器下方/悬停不得保留耗时栏：%s" % removed)
         self.assertNotIn("#stage{", CSS)
         self.assertNotIn("module-status", CSS)
         self.assertNotIn('$("#stageText")', JS)
@@ -277,8 +272,7 @@ class TaskLiveStatusContractTest(unittest.TestCase):
         self.assertRegex(CSS, r"\.job-live\{[^}]*text-overflow:ellipsis")
         self.assertRegex(CSS, r"\.job-live\{[^}]*overflow:hidden")
         self.assertIn(".job-live:empty{display:none}", CSS)
-        self.assertNotIn(".job-stages", CSS)
-        self.assertNotIn(".job-stage", CSS)
+        self.assertIn(".job-stage-detail", CSS)
 
     def test_job_live_status_text_includes_stage_progress_and_model_download(self):
         self.assertIn("function jobLiveStatus(", JS)
@@ -475,7 +469,7 @@ class SettingsConditionalContractTest(unittest.TestCase):
 class SettingsReorgContractTest(unittest.TestCase):
     """设置页重组为四 tab，模型页用四个原生 details 卡片收纳配置。"""
 
-    TABS = ("常规", "模型与 API", "本机环境", "赞助与插件")
+    TABS = ("常规", "模型与 API", "平台账号", "本机环境", "存储与更新", "赞助与插件")
 
     @classmethod
     def setUpClass(cls):
@@ -497,12 +491,12 @@ class SettingsReorgContractTest(unittest.TestCase):
         return section
 
     def test_there_are_exactly_four_tabs_without_a_separate_appearance_tab(self):
-        self.assertEqual(len(self.tabs), 4)
+        self.assertEqual(len(self.tabs), 6)
         self.assertEqual(tuple(_normalized_text(tab) for tab in self.tabs), self.TABS)
-        self.assertEqual(len(self.sections), 4, "每个设置 tab 必须恰好对应一个分区")
+        self.assertEqual(len(self.sections), 6, "每个设置 tab 必须恰好对应一个分区")
         self.assertIsNone(_by_id(self.settings, "settingsTab-appearance"))
         self.assertIsNone(_by_id(self.settings, "settingsSection-appearance"))
-        self.assertNotIn("外观", [ _normalized_text(tab) for tab in self.tabs ])
+        self.assertNotIn("外观", [_normalized_text(tab) for tab in self.tabs])
 
     def test_tabs_and_sections_keep_aria_roving_tabindex_and_one_to_one_mapping(self):
         selected = [tab for tab in self.tabs
@@ -558,8 +552,11 @@ class SettingsReorgContractTest(unittest.TestCase):
                             "setAsrTest", "setOcrDedup", "setOcrScene",
                             "setVisionBase", "setVisionKey", "setVisionTest",
                             "setWeb", "setSearchKey", "setSearchTest"),
+            "平台账号": ("accountCard", "accountRow-douyin", "accountRow-bili"),
             "本机环境": ("envRefresh", "envStatus", "diaDownload", "diaHint",
-                          "storageStats", "storageCleanup"),
+                          "setupWizardReopen"),
+            "存储与更新": ("storageStats", "storageCleanup", "appUpdateCheck",
+                            "setAutoUpdate"),
             "赞助与插件": ("sponsorConfirm", "sponsorHint", "setExtensionToken"),
         }
         for label, element_ids in expected.items():
@@ -582,10 +579,7 @@ class SettingsReorgContractTest(unittest.TestCase):
             self.assertEqual(len(direct_summaries), 1)
             summary = direct_summaries[0]
             summaries.append(_normalized_text(summary))
-            if index == 0:
-                self.assertIn("open", card.attrs, "首卡默认展开")
-            else:
-                self.assertNotIn("open", card.attrs, "其余卡片默认折叠")
+            self.assertNotIn("open", card.attrs, "模型页卡片（含 AI 总结）应默认折叠")
             for node in summary.walk():
                 self.assertNotIn(node.tag, ("button", "input", "select", "textarea", "a"),
                                  "summary 内不得嵌交互控件")
@@ -628,11 +622,11 @@ class SettingsPageLayoutContractTest(unittest.TestCase):
 
     def test_four_tabs_use_a_min_width_safe_grid_without_horizontal_overflow(self):
         self.assertRegex(CSS, r"\.settings-nav\{[^}]*display:grid")
-        self.assertRegex(CSS, r"\.settings-nav\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)")
+        self.assertRegex(CSS, r"\.settings-nav\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)")
         self.assertRegex(CSS, r"\.settings-tab\{[^}]*min-width:0")
         self.assertRegex(CSS, r"\.settings-tab\{[^}]*white-space:normal")
         self.assertRegex(CSS, r"\.settings-tab\{[^}]*overflow-wrap:anywhere")
-        self.assertRegex(CSS, r"\.settings\{[^}]*overflow-x:hidden")
+        self.assertRegex(CSS, r"\.settings-panels\{[^}]*overflow-x:hidden")
         self.assertRegex(CSS, r"@media \(max-width:420px\)\{[\s\S]*?\.settings-nav\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)")
 
     def test_details_cards_have_a_tappable_summary_and_do_not_duplicate_native_hiding(self):
@@ -670,9 +664,9 @@ class SettingsPageLayoutContractTest(unittest.TestCase):
         self.assertNotRegex(CSS, r"\.settings details:not\(\.terms-editor\)\{[^}]*width:[0-9]+px")
 
     def test_sticky_save_bar_reserves_scroll_room_for_every_section(self):
-        self.assertRegex(CSS, r"\.settings\{[^}]*scroll-padding-bottom:calc\(")
-        self.assertRegex(CSS, r"\.settings-section\{[^}]*padding-bottom:calc\(")
-        self.assertRegex(CSS, r"\.set-sticky\{[^}]*position:sticky")
+        self.assertRegex(CSS, r"\.settings-panels\{[^}]*overflow-y:auto")
+        self.assertRegex(CSS, r"\.settings-section\{[^}]*padding-bottom:var\(")
+        self.assertRegex(CSS, r"\.set-sticky\{[^}]*flex-shrink:0")
         self.assertRegex(CSS, r"\.set-sticky\{[^}]*background:var\(--glass-solid\)")
         self.assertNotRegex(CSS, r"\.set-sticky\{[^}]*position:fixed")
 
@@ -1062,14 +1056,12 @@ class HeaderAndJobActionsLayoutContractTest(unittest.TestCase):
                          "四个处理项应在设置面板内用网格铺开，不挤压顶栏")
 
     def test_job_actions_stay_on_one_overlay_row_without_clipping_buttons(self):
-        self.assertRegex(CSS, r"\.job-acts\{[^}]*flex-wrap:nowrap",
-                         "浮层操作区应保持单行，避免向上叠高盖住标题")
-        self.assertRegex(CSS, r"\.job-acts\{[^}]*position:absolute",
-                         "操作区应脱离文档流，不占额外行高")
+        self.assertRegex(CSS, r"\.job-top-right\{[^}]*display:flex",
+                         "卡片右上角独立操作槽位应保持单行")
         self.assertRegex(CSS, r"\.job-act\{[^}]*flex:none",
                          "操作按钮不应被压缩到不可点击")
-        self.assertNotRegex(CSS, r"\.job-acts\{[^}]*overflow:hidden",
-                            "操作区不得用裁剪隐藏按钮")
+        self.assertRegex(CSS, r"\.job-action-menu\{[^}]*position:fixed",
+                         "更多操作菜单应挂在顶层避免被裁剪")
 
 
 class NonFlowFeedbackContractTest(unittest.TestCase):
@@ -1538,12 +1530,12 @@ class BiliDiscoveryCardLayoutTest(unittest.TestCase):
 class AccountPlatformUiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.system = _by_id(DOCUMENT, "settingsSection-system")
+        cls.platforms = _by_id(DOCUMENT, "settingsSection-platforms")
 
     def test_system_page_has_two_platform_account_rows(self):
-        self.assertIsNotNone(self.system)
-        card = _by_id(self.system, "accountCard")
-        self.assertIsNotNone(card, "本机环境页缺少“平台账号”卡片")
+        self.assertIsNotNone(self.platforms)
+        card = _by_id(self.platforms, "accountCard")
+        self.assertIsNotNone(card, "独立「平台账号」页缺少“平台账号”卡片")
         for platform, name in (("douyin", "抖音"), ("bili", "B站")):
             row = _by_id(card, "accountRow-%s" % platform)
             self.assertIsNotNone(row, "缺少 %s 账号行" % name)

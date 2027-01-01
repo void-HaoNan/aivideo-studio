@@ -174,27 +174,18 @@
 </section>
 
 <section id="extension">
-  <h2>浏览器插件安装<span class="tag">#extension</span></h2>
-  <p>浏览器插件用于把当前页面的视频链接一键送到本机软件。首次设置向导会先把随包插件
-     复制到用户目录，并尝试用 Edge 的独立配置目录带 <code>--load-extension</code> 启动。</p>
-  <h3>自动加载（推荐先试）</h3>
+  <h2>浏览器插件安装（Microsoft Edge 官方商店）<span class="tag">#extension</span></h2>
+  <p>浏览器插件已通过审核并正式上架 Microsoft Edge 官方扩展商店，可一键安装并随商店自动更新，用于在支持的视频页一键投递链接到本机软件。</p>
+  <h3>官方商店一键安装（推荐）</h3>
   <ol>
-    <li>在「组件与下载」页点击浏览器插件的「安装」。</li>
-    <li>软件会创建 <code>%LOCALAPPDATA%\AIVideoStudio\browser_profile</code>，
-        并尝试启动 Edge 加载插件；受浏览器安全策略限制，软件无法确认插件是否真正启用。</li>
-    <li>看到扩展页后，确认「视频信息提取台」插件已出现；若没有，按下面的手动步骤加载。</li>
+    <li>点击打开 <a href="https://microsoftedge.microsoft.com/addons/detail/kjigmjodcilfkbcbmiejgbhclifipgph" target="_blank" rel="noreferrer">Microsoft Edge 官方插件商店 — 视频信息提取台插件</a>（也可在软件「首次设置向导」或「设置 → 赞助与插件」点击「前往安装」自动跳转）。</li>
+    <li>在商店页面点击「获取」完成安装，建议将插件固定到浏览器工具栏。</li>
+    <li>回到本机软件「设置 → 赞助与插件」，点击「生成配对码」。</li>
+    <li>点击浏览器工具栏里的插件图标，粘贴配对码即可完成一次性绑定。</li>
   </ol>
-  <h3>手动加载</h3>
-  <ol>
-    <li>打开 <code>edge://extensions</code> 或 <code>chrome://extensions</code>。</li>
-    <li>打开右上角「开发者模式」。</li>
-    <li>点击「加载解压缩的扩展」，选择
-        <code>%LOCALAPPDATA%\AIVideoStudio\extension</code>。</li>
-    <li>回到软件「设置 → 赞助与插件」，生成一次性配对码。</li>
-    <li>点击浏览器工具栏里的插件图标，粘贴配对码完成配对。</li>
-  </ol>
-  <div class="ok">插件只在你点击时读取当前标签页地址，不会后台浏览历史，也不会读取其他网站数据。</div>
-  <p>插件清单：随安装包 <code>extension/manifest.json</code>；源码模式位于仓库根 <code>extension/</code>。</p>
+  <div class="ok">官方商店版支持自动更新，无需开启开发者模式；插件只在你点击时读取当前标签页地址，不会后台读取浏览历史或其它网站数据。</div>
+  <h3>离线 / 手动开发加载（仅备用）</h3>
+  <p>如果所在网络无法访问 Microsoft Edge 扩展商店，可在 <code>edge://extensions</code> 或 <code>chrome://extensions</code> 打开开发者模式，点击「加载解压缩的扩展」并选择安装包或仓库根目录下的 <code>extension/</code> 文件夹。</p>
 </section>
 
 </main>

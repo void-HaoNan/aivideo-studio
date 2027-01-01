@@ -453,9 +453,9 @@ function buildJobModeTiles(v){
 
   // 1. 字幕
   const asrMs=num("asr")||num("live_asr");
-  let asr={key:"asr",label:"字幕",tone:"asr",state:"off",value:"—"};
+  let asr={key:"asr",label:"字幕",tone:"asr",state:"off",value:"未处理"};
   if(asrMs>0) asr={...asr,state:"done",value:fmtCompactMs(asrMs)};
-  else if(isImageOnly||opts.asr_enabled===false) asr={...asr,state:"off",value:"—"};
+  else if(isImageOnly||opts.asr_enabled===false) asr={...asr,state:"off",value:"未处理"};
   else if(isActive&&/transcrib|asr|字幕|语音/i.test(stageStr)) asr={...asr,state:"running",value:"转写中"};
   else if(status==="failed") asr={...asr,state:"failed",value:"失败"};
   else if(isActive||status==="pending"||status==="paused"||status==="awaiting_confirm") asr={...asr,state:"pending",value:status==="paused"?"已暂停":"等待中"};
@@ -464,30 +464,30 @@ function buildJobModeTiles(v){
   // 2. 画面文字
   const ocrMs=num("ocr")||num("image_ocr");
   const os=String(v&&v.ocr_status||"");
-  let ocr={key:"ocr",label:"画面文字",tone:"ocr",state:"off",value:"—"};
+  let ocr={key:"ocr",label:"画面文字",tone:"ocr",state:"off",value:"未处理"};
   if(os==="failed") ocr={...ocr,state:"failed",value:"失败"};
   else if(os==="running"||(isActive&&/ocr|画面文字|抽帧/i.test(stageStr)))
     ocr={...ocr,state:"running",value:extractFrameProgress(stageStr)||"识别中"};
   else if(ocrMs>0) ocr={...ocr,state:"done",value:fmtCompactMs(ocrMs)};
   else if(os==="ok"||os==="partial") ocr={...ocr,state:"done",value:"已完成"};
-  else if(os==="skipped"||os==="cancelled"||opts.ocr_enabled===false) ocr={...ocr,state:"off",value:"—"};
+  else if(os==="skipped"||os==="cancelled"||opts.ocr_enabled===false) ocr={...ocr,state:"off",value:"未处理"};
   else if(os==="pending"||(isActive&&opts.ocr_enabled===true)) ocr={...ocr,state:"pending",value:"等待中"};
 
   // 3. 画面语义
   const visMs=num("vision")||num("image_vision");
   const vs=String(v&&v.vision_status||"");
-  let vision={key:"vision",label:"画面语义",tone:"vision",state:"off",value:"—"};
+  let vision={key:"vision",label:"画面语义",tone:"vision",state:"off",value:"未处理"};
   if(vs==="failed") vision={...vision,state:"failed",value:"失败"};
   else if(vs==="running"||(isActive&&/vision|画面语义|视觉/i.test(stageStr))) vision={...vision,state:"running",value:"理解中"};
   else if(visMs>0) vision={...vision,state:"done",value:fmtCompactMs(visMs)};
   else if(vs==="ok"||vs==="partial") vision={...vision,state:"done",value:"已完成"};
-  else if(vs==="skipped"||vs==="cancelled"||opts.vision_enabled===false||!vs) vision={...vision,state:"off",value:"—"};
+  else if(vs==="skipped"||vs==="cancelled"||opts.vision_enabled===false||!vs) vision={...vision,state:"off",value:"未处理"};
   else if(vs==="pending"||(isActive&&opts.vision_enabled===true)) vision={...vision,state:"pending",value:"等待中"};
 
   // 4. 说话人
   const diaMs=num("diarize");
   const diaOn=opts.diarization_enabled===true||v&&v.diarization_enabled===true;
-  let diarize={key:"diarize",label:"说话人",tone:"diarize",state:"off",value:"—"};
+  let diarize={key:"diarize",label:"说话人",tone:"diarize",state:"off",value:"未处理"};
   if(diaMs>0) diarize={...diarize,state:"done",value:fmtCompactMs(diaMs)};
   else if(isActive&&/diariz|说话人/i.test(stageStr)) diarize={...diarize,state:"running",value:"分离中"};
   else if(diaOn) diarize={...diarize,state:status==="done"?"done":"pending",value:status==="done"?"已完成":"等待中"};
@@ -547,7 +547,7 @@ function openJobActionMenu(id, x, y){
     items.push(`<button type="button" class="job-menu-item" role="menuitem" data-act="toggle-stage" data-id="${esc(v.id)}"><svg class="ico"><use href="#i-list"/></svg> ${isExp?"收起阶段明细":"展开阶段明细"}</button>`);
   }
   if(srcUrl){
-    items.push(`<a class="job-menu-item job-link" role="menuitem" href="${esc(srcUrl)}" target="_blank" rel="noopener noreferrer"><svg class="ico"><use href="#i-link"/></svg> 打开原始页面</a>`);
+    items.push(`<a class="job-menu-item job-link" role="menuitem" href="${esc(srcUrl)}" target="_blank" rel="noopener noreferrer" aria-label="打开原始页面（新标签）"><svg class="ico"><use href="#i-link"/></svg> 打开原始页面</a>`);
   }
   items.push(`<button type="button" class="job-menu-item" role="menuitem" data-act="reveal" data-id="${esc(v.id)}"><svg class="ico"><use href="#i-folder"/></svg> 打开所在文件夹</button>`);
   items.push('<div class="job-menu-sep" role="separator"></div>');
@@ -1546,6 +1546,17 @@ $("#sponsorReset").onclick=()=>{
   applySponsorState();
   const hint=$("#sponsorHint"); if(hint)hint.textContent="已撤回本机赞助记录，所有功能始终可用。";
   toast("已撤回本机赞助记录，所有功能不受影响","ok");
+};
+if($("#openExtensionStore"))$("#openExtensionStore").onclick=async e=>{
+  // 桌面壳（WebView2）或想优先唤起 Edge 时走后端打开系统浏览器；普通浏览器直接新标签打开商店页。
+  if(typeof window!=="undefined"&&window.pywebview){
+    e.preventDefault();
+    try{
+      const r=await api("/api/system/open-extension-store",{method:"POST"});
+      if(r&&r.ok){ toast("已在浏览器打开 Microsoft Edge 官方插件商店","ok"); return; }
+    }catch(_err){}
+    window.open($("#openExtensionStore").href,"_blank","noopener,noreferrer");
+  }
 };
 $("#setExtensionToken").onclick=async()=>{
   try{
@@ -2809,9 +2820,9 @@ async function loadList(){
     return `<div class="job" data-id="${v.id}" data-status="${v.status}" data-queue-position="${v.queue_position||""}" data-cover="${esc(v.cover_path||"")}" role="listitem" tabindex="0"
          aria-label="打开任务 ${esc(v.title||v.source)}">
       <div class="job-top">
-        <div class="job-meta-left">
+        <div class="job-meta-left m">
           <span class="chip ${v.status}">${STATUS[v.status]||v.status}</span>${queueChip(v)}
-          <span class="job-meta-sub">${esc(metaSub)}</span>
+          <span class="job-meta-sub">${esc(platformLabel(v.platform))}</span>${v.duration?`<span class="job-meta-sub">${fmt(v.duration)}</span>`:""}
         </div>
         <div class="job-top-right">
           ${jobTimeButtonHtml(sv,isExp)}
@@ -3976,7 +3987,10 @@ function setPaneContent(key, html, bind){
   const pane=$("#pane");
   pane.innerHTML=html;
   if(bind)bind(pane);
+  followScroll=true;
   pane.scrollTop=(viewState[key]&&viewState[key].scrollTop)||0;
+  if(typeof requestAnimationFrame==="function") requestAnimationFrame(()=>{ followScroll=false; });
+  else followScroll=false;
 }
 let dismissedTaskWarnKey="";
 function renderTaskWarnBanner(){
@@ -4130,6 +4144,8 @@ function visualRowHtml(b){
     ${textBody}</div>`;
 }
 let visualFilterMode="ocr";
+let visualFilterVid=null;
+let visualFilterManual=false;
 let visualScopeAll=false;
 function fusedTimeline(scope){
   const items=[];
@@ -4200,7 +4216,17 @@ function renderVisualView(){
   const ocrItems=allVisual.filter(it=>it._kind==="ocr");
   const visItems=allVisual.filter(it=>it._kind==="visual");
   const fusedItems=fusedTimeline(scope);
+  if(visualFilterVid!==current){
+    visualFilterVid=current;
+    visualFilterManual=false;
+    visualFilterMode="ocr";
+  }
   if(visualFilterMode!=="ocr"&&visualFilterMode!=="visual"&&visualFilterMode!=="fused"){
+    visualFilterMode="ocr";
+  }
+  if(!visualFilterManual&&visualFilterMode==="ocr"&&!ocrItems.length&&visItems.length){
+    visualFilterMode="visual";
+  }else if(!visualFilterManual&&visualFilterMode==="visual"&&!visItems.length&&ocrItems.length){
     visualFilterMode="ocr";
   }
   if(vfBar){
@@ -5090,19 +5116,32 @@ if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener(
 })();
 $("#player").addEventListener("seeking",()=>{followSuppressedUntil=Number.POSITIVE_INFINITY;});
 $("#player").addEventListener("seeked",()=>{followSuppressedUntil=performance.now()+1000;});
-$("#player").addEventListener("timeupdate",()=>{
+function syncPlaybackFollow(opts={}){
   const player=$("#player");
-  if((tab!=="asr"&&tab!=="ocr")||!data||searchActive)return;
-  const t=player.currentTime;
+  if(!player||(tab!=="asr"&&tab!=="ocr")||!data||searchActive)return;
+  const t=Number(player.currentTime)||0;
+  const force=!!opts.forceScroll;
+  // 静态未播放（t=0 且暂停）切回标签时保留原浏览位置；只要已播放或正在播放，切回即同步到当前播放内容
+  if(force&&t<=0&&player.paused)return;
   if(tab==="asr"){
-    let activeIdx=null;
+    let activeIdx=null, fallbackIdx=null;
     // 动态字幕的 start/end 是附属视频片段内时间，不属于主视频时间轴
-    data.segments.forEach((s,i)=>{
+    (data.segments||[]).forEach((s,i)=>{
       if(isDynamicSubtitle(s))return;
-      if(s.start<=t&&t<=s.end+0.3)activeIdx=s.idx??i;
+      const idx=s.idx??i;
+      if(s.start<=t&&t<=s.end+0.3) activeIdx=idx;
+      if(s.start<=t+0.15) fallbackIdx=idx;
     });
+    if(activeIdx===null&&force) activeIdx=fallbackIdx;
     document.querySelectorAll("#pane .row").forEach(el=>
-      el.classList.toggle("on",Number(el.dataset.i)===activeIdx));
+      el.classList.toggle("on",activeIdx!==null&&Number(el.dataset.i)===activeIdx));
+    if(force){
+      followEnabled=true;
+      const followBtn=$("#followCurrent"); if(followBtn)followBtn.hidden=true;
+      lastActiveIdx=activeIdx;
+      if(activeIdx!==null) centerActiveSubtitle();
+      return;
+    }
     if(player.paused||player.seeking||!followEnabled||
        performance.now()<followSuppressedUntil||activeIdx===lastActiveIdx)return;
     lastActiveIdx=activeIdx;
@@ -5127,11 +5166,19 @@ $("#player").addEventListener("timeupdate",()=>{
   }
   document.querySelectorAll("#pane .row").forEach(el=>el.classList.toggle("on",el===activeEl));
   const activeKey=activeEl?`ocr:${rows.indexOf(activeEl)}:${activeEl.dataset.t}`:null;
+  if(force){
+    followEnabled=true;
+    const followBtn=$("#followCurrent"); if(followBtn)followBtn.hidden=true;
+    lastActiveIdx=activeKey;
+    if(activeEl) centerActiveSubtitle();
+    return;
+  }
   if(player.paused||player.seeking||!followEnabled||
      performance.now()<followSuppressedUntil||activeKey===lastActiveIdx)return;
   lastActiveIdx=activeKey;
   centerActiveSubtitle();
-});
+}
+$("#player").addEventListener("timeupdate",()=>syncPlaybackFollow());
 $("#pane").addEventListener("scroll",()=>{
   refreshFramePreview();
   if(viewState[tab]) viewState[tab].scrollTop=$("#pane").scrollTop||0;
@@ -5141,7 +5188,7 @@ $("#pane").addEventListener("scroll",()=>{
 });
 $("#followCurrent").onclick=()=>{
   followEnabled=true; $("#followCurrent").hidden=true; lastActiveIdx=null;
-  centerActiveSubtitle();
+  syncPlaybackFollow({forceScroll:true});
 };
 // 默认视图的唯一落点：tab 变量 → 高亮/aria/roving tabindex/面板标签/搜索占位符。
 // 打开任务（select）、用户切面板（switchTab）与任何重绘（render）都走这里，避免内容与高亮脱节。
@@ -5169,6 +5216,7 @@ function switchTab(el){
   $("#followCurrent").hidden=true;        // 「回到当前」只属于转写，切面板绝不残留
   renderSpeakerTabs();
   renderPane();
+  if((tab==="asr"||tab==="ocr")&&!searchActive) syncPlaybackFollow({forceScroll:true});
   if(tab==="ocr"&&current&&framesState.vid!==current)loadFrames(current);
   if(!searchActive) updateCounts();
 }
@@ -8381,9 +8429,10 @@ function searchDraft(){
 /* ---- 运行环境体检 / 存储清理 / 说话人模型 ---- */
 let envLoaded=false, storageLoaded=false, diaLoaded=false, diaTimer=null;
 let searchProvidersLoaded=false;
-function envChipHtml(key,value,cls,titleText){
+function envChipHtml(key,value,cls,titleText,extraCls){
   const tip=titleText?` title="${esc(titleText)}"`:"";
-  return `<div class="env-chip ${cls||""}"${tip}><span class="env-chip-head"><i class="env-dot" aria-hidden="true"></i><span class="env-chip-k">${esc(key)}</span></span><span class="env-chip-v">${value}</span></div>`;
+  const extra=extraCls?` ${extraCls}`:"";
+  return `<div class="env-chip env-row ${cls||""}${extra}"${tip}><span class="env-chip-head"><i class="env-dot" aria-hidden="true"></i><span class="env-chip-k k">${esc(key)}</span></span><span class="env-chip-v v ${cls||""}">${value}</span></div>`;
 }
 function renderEnvironment(env){
   const box=$("#envStatus"); if(!box)return;
@@ -8403,22 +8452,22 @@ function renderEnvironment(env){
   const gpuCount=Number(gpu.device_count)||1;
   let gpuValue, gpuCls, gpuTip="";
   if(!gpu.requested_device){
-    gpuValue=gpu.cuda_available?`${gpuName}${gpuCount>1?`×${gpuCount}`:""}`:`CPU/${esc(gpu.recommended_compute||"int8")}`;
+    gpuValue=gpu.cuda_available?`${gpuName}${gpuCount>1?`×${gpuCount}`:""}`:`使用 CPU/${esc(gpu.recommended_compute||"int8")}`;
     gpuCls=gpu.cuda_available?"env-ok":"env-warn";
     gpuTip=gpuReason;
   }else if(gpu.usable===false){
-    gpuValue="GPU 不可用";
+    gpuValue="已强制 GPU（不可用）";
     gpuCls="env-err";
     gpuTip=`已强制 GPU，转写将报错${gpuReason?`：${gpuReason}`:""}`;
   }else if(gpuEffective==="cuda"){
-    gpuValue=`${gpuName} · ${esc(gpuCompute)}`;
+    gpuValue=`${gpuName} · 使用 GPU/${esc(gpuCompute)}`;
     gpuCls="env-ok";
   }else if(gpuRequested==="cpu"){
-    gpuValue=`CPU/${esc(gpuCompute)}`;
+    gpuValue=`使用 CPU/${esc(gpuCompute)}`;
     gpuCls="env-ok";
     gpuTip=`已选择 CPU，使用 CPU/${esc(gpuCompute)}`;
   }else{
-    gpuValue=`CPU/${esc(gpuCompute)}`;
+    gpuValue=`使用 CPU/${esc(gpuCompute)}`;
     gpuCls=gpu.status==="error"?"env-err":"env-warn";
     gpuTip=`不可用${gpuReason?`（${gpuReason}）`:""} · 使用 CPU/${esc(gpuCompute)}`;
   }
@@ -8442,11 +8491,12 @@ function renderEnvironment(env){
     envChipHtml("画面文字 OCR", ocrVal, ocrCls, ocrEff==="cuda"?"GPU 高清推理":"CPU 模式")
   ];
 
+  const FFMPEG_NOTE=" · 音视频处理组件";
   const ffmpeg=env.ffmpeg||{};
   const ffCls=ffmpeg.ok?"env-ok":"env-warn";
   track(ffCls);
   const depChips=[
-    envChipHtml("ffmpeg", ffmpeg.ok?esc(ffmpeg.version||"可用"):"未找到", ffCls, "音视频处理组件")
+    envChipHtml("ffmpeg", ffmpeg.ok?`${esc(ffmpeg.version||"可用")}${FFMPEG_NOTE}`:"未找到", ffCls, "音视频处理组件", "span-full")
   ];
   [["ffprobe","ffprobe"],["curl","curl"],["yt_dlp","yt-dlp"],["edge","Edge"]].forEach(([key,name])=>{
     const item=env[key]||{};
@@ -8459,13 +8509,25 @@ function renderEnvironment(env){
   const whisperReady=whisper.length>0&&whisper.every(m=>m.complete);
   const wCls=whisperReady?"env-ok":"env-warn";
   track(wCls);
+  const whisperVal=whisper.length
+    ? whisper.map(m=>`${esc(m.name||"")}${m.complete?"":"（不完整）"}`).join(" · ")
+    : "未下载";
   const diarization=Array.isArray(env.diarization_models)?env.diarization_models:[];
+  const diaState=m=>{
+    if(!m.exists)return "（缺失）";
+    if(m.sha256_ok===false)return "（校验失败）";
+    if(m.sha256_ok===true)return "（校验通过）";
+    return "";
+  };
   const diaCorrupt=diarization.some(m=>m.exists&&m.sha256_ok===false);
   const dCls=env.diarization_ready?"env-ok":(diaCorrupt?"env-err":"env-warn");
   track(dCls);
+  const diaVal=env.diarization_ready?"已就绪":(diarization.length
+    ? diarization.map(m=>`${esc(m.name||m.filename||"")}${diaState(m)}`).join(" · ")
+    : "未下载");
   const modelChips=[
-    envChipHtml("本地 Whisper", whisper.length?(whisperReady?"已就绪":"不完整"):"未下载", wCls, whisper.map(m=>m.name||"").join(" · ")),
-    envChipHtml("说话人模型", env.diarization_ready?"已就绪":(diaCorrupt?"校验失败":"未下载"), dCls)
+    envChipHtml("本地 Whisper", whisperVal, wCls, whisperVal),
+    envChipHtml("说话人模型", diaVal, dCls, diaVal)
   ];
 
   const summaryPill=$("#envSummaryPill");
@@ -8877,7 +8939,7 @@ async function loadFrames(id){
     const d=await api(`/api/videos/${id}/frames`);
     if(!data||data.video.id!==id)return;
     framesState={vid:id,items:Array.isArray(d&&d.items)?d.items:[]};
-    if(tab==="ocr"&&!searchActive)renderPane();
+    if(tab==="ocr"&&!searchActive){ renderPane(); syncPlaybackFollow({forceScroll:true}); }
   }catch(e){
     if(data&&data.video.id===id)framesState={vid:id,items:[]};
   }
@@ -10535,8 +10597,10 @@ if($("#visualFilterBar"))$("#visualFilterBar").addEventListener("click",e=>{
     return;
   }
   visualFilterMode=btn.dataset.vf||"ocr";
+  visualFilterManual=true;
   lastActiveIdx=null;
   renderVisualView();
+  if(!searchActive) syncPlaybackFollow({forceScroll:true});
 });
 $("#pane").addEventListener("click",e=>{
   const expBtn=e.target&&e.target.closest?e.target.closest(".visual-expand-btn"):null;

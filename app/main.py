@@ -60,13 +60,13 @@ import cli_runtime
 import cli_versions
 import providers
 import vision_understanding
+import asr_backends
 try:
-    import asr_backends as _asr_backends_init
-    _asr_backends_init._configure_cuda_ptx_cache()
+    asr_backends._configure_cuda_ptx_cache()
 except Exception:
     pass
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 SERVICE_ID = "video-asr"
 # 启动后的版本检查延迟：先让首屏与数据库就绪，再在后台访问两个版本接口。
 # 生产环境默认关闭交互式 API 文档；桌面壳/开发环境可显式打开。
@@ -1830,7 +1830,7 @@ def _terms_path():
     return runtime_paths.terms_path()
 
 
-def _normalize_terms(raw):
+def _normalize_terms(raw, filter_dirty=True):
     if isinstance(raw, str):
         raw = raw.splitlines()
     terms = []
@@ -1843,6 +1843,8 @@ def _normalize_terms(raw):
                 continue
             if len(term) > TERM_MAX_LEN:
                 raise HTTPException(400, f"热词长度不能超过 {TERM_MAX_LEN} 个字符")
+            if filter_dirty and asr_backends.is_dirty_term(term):
+                continue
             terms.append(term)
     return terms
 
@@ -1903,9 +1905,12 @@ def get_terms():
 @app.put("/api/terms")
 def put_terms(req: TermsReq):
     raw = req.terms if req.terms is not None else (req.content or "")
-    terms = _dedupe_terms(_normalize_terms(raw))
+    raw_lines = [ln.strip() for ln in (raw.splitlines() if isinstance(raw, str) else raw)
+                 if isinstance(ln, str) and ln.strip()]
+    terms = _dedupe_terms(_normalize_terms(raw, filter_dirty=True))
+    skipped = max(0, len(raw_lines) - len(terms))
     _write_terms(terms)
-    return {"ok": True, "terms": terms, "count": len(terms)}
+    return {"ok": True, "terms": terms, "count": len(terms), "skipped_count": skipped}
 
 
 def _entity_terms(vid):
@@ -3853,6 +3858,31 @@ def generate_extension_token():
     db.save_settings({"extension_pair_code": token, "extension_token": "",
                       "extension_origin": ""})
     return {"token": token}
+
+
+EXTENSION_STORE_URL = (
+    "https://microsoftedge.microsoft.com/addons/detail/"
+    "kjigmjodcilfkbcbmiejgbhclifipgph"
+)
+
+
+@app.post("/api/system/open-extension-store")
+def open_extension_store_api():
+    """在用户本机浏览器中直接打开官方 Microsoft Edge 扩展商店安装页。"""
+    try:
+        from packaging import setup_wizard
+        opened, browser, error = setup_wizard.open_extension_store(EXTENSION_STORE_URL)
+    except Exception:
+        import webbrowser
+        opened = bool(webbrowser.open(EXTENSION_STORE_URL))
+        browser = "default" if opened else ""
+        error = "" if opened else "未能自动打开浏览器"
+    return {
+        "ok": bool(opened),
+        "url": EXTENSION_STORE_URL,
+        "browser": browser,
+        "error": error,
+    }
 
 
 @app.post("/api/extension/pair")

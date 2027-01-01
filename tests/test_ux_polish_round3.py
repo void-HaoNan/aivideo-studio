@@ -274,6 +274,110 @@ process.stdout.write(JSON.stringify(eval(code)));
         self.assertIn("过滤 2 处固定水印", by_key["ocr"]["note"])
         self.assertEqual(by_key["asr"]["barPct"], 100)
 
+    @unittest.skipUnless(shutil.which("node"), "需要 Node.js")
+    def test_scheme_b_job_mode_tiles_visual_filters_and_follow_playback(self):
+        with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(ROOT, "web", "app.css"), encoding="utf-8") as f:
+            css = f.read()
+        app_js = os.path.join(ROOT, "web", "app.js")
+        with open(app_js, encoding="utf-8") as f:
+            src = f.read()
+
+        # 1. 播放器下方无耗时栏，无悬停浮卡；画面筛选严格只有 3 种且无隐藏缩略图开关
+        self.assertNotIn('id="taskMetricsBar"', html)
+        self.assertNotIn('id="jobMetricsPopover"', html)
+        self.assertIn('id="jobActionMenu"', html)
+        self.assertIn('data-vf="ocr"', html)
+        self.assertIn('data-vf="visual"', html)
+        self.assertIn('data-vf="fused"', html)
+        self.assertNotIn('data-vf="all"', html)
+        self.assertIn('id="visualExpandAllBtn"', html)
+
+        # 2. 160x90 缩略图、4 行折叠、融合统一 52px 左轨
+        self.assertIn("grid-template-columns:160px minmax(0,1fr)", css)
+        self.assertIn("width:160px;height:90px", css)
+        self.assertIn("-webkit-line-clamp:4", css)
+        self.assertIn(".fused-visual-row{display:grid;grid-template-columns:52px minmax(0,1fr)", css)
+
+        # 3. 画面转写与融合跟播同步（含切 tab / 切子模式自动回到当前播放位置）
+        self.assertIn('function syncPlaybackFollow(opts={}){', src)
+        self.assertIn('if((tab==="asr"||tab==="ocr")&&!searchActive) syncPlaybackFollow({forceScroll:true});', src)
+
+        # 4. 4 格处理矩阵逻辑（已完成/未处理/进行中带帧进度/失败/纯图）
+        script = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8");
+function extractFn(name) {
+  const marker = "function " + name + "(";
+  const idx = src.indexOf(marker);
+  if (idx < 0) throw new Error("missing " + marker);
+  let i = src.indexOf("{", idx), depth = 0, inStr = null, escFlag = false;
+  for (; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (escFlag) { escFlag = false; continue; }
+      if (ch === "\\") { escFlag = true; continue; }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") { inStr = ch; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return src.slice(idx, i + 1); }
+  }
+  throw new Error("unclosed " + name);
+}
+const code = [
+  src.match(/const ACTIVE = \[[^\n]+\];/)[0],
+  extractFn("fmtCompactMs"),
+  extractFn("extractFrameProgress"),
+  extractFn("buildJobModeTiles"),
+  `({
+    doneTwo: buildJobModeTiles({
+      status: "done", ocr_status: "ok", vision_status: "skipped",
+      stage_timings: { asr: 20800, ocr: 18200 }
+    }),
+    runningOcr: buildJobModeTiles({
+      status: "processing", stage: "画面文字转写中 48/96 帧",
+      ocr_status: "running", vision_status: "pending",
+      stage_timings: { asr: 19400 }
+    }),
+    failedVision: buildJobModeTiles({
+      status: "done", ocr_status: "ok", vision_status: "failed",
+      stage_timings: { asr: 6400, ocr: 5800 }
+    }),
+    pureImage: buildJobModeTiles({
+      status: "done", content_kind: "image", ocr_status: "ok", vision_status: "ok",
+      stage_timings: { image_ocr: 3200, image_vision: 4800 }
+    })
+  })`
+].join("\n");
+process.stdout.write(JSON.stringify(eval(code)));
+"""
+        proc = subprocess.run(
+            ["node", "-e", script, app_js],
+            capture_output=True, text=True, encoding="utf-8", timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        res = json.loads(proc.stdout)
+        self.assertEqual([(t["key"], t["state"], t["value"]) for t in res["doneTwo"]], [
+            ("asr", "done", "20.8s"),
+            ("ocr", "done", "18.2s"),
+            ("vision", "off", "未处理"),
+            ("diarize", "off", "未处理"),
+        ])
+        self.assertEqual([(t["key"], t["state"], t["value"]) for t in res["runningOcr"]], [
+            ("asr", "done", "19.4s"),
+            ("ocr", "running", "48/96帧"),
+            ("vision", "pending", "等待中"),
+            ("diarize", "off", "未处理"),
+        ])
+        self.assertEqual(res["failedVision"][2]["state"], "failed")
+        self.assertEqual(res["pureImage"][0]["state"], "off")
+        self.assertEqual(res["pureImage"][0]["value"], "未处理")
+        self.assertEqual(res["pureImage"][1]["value"], "3.2s")
+        self.assertEqual(res["pureImage"][2]["value"], "4.8s")
+
 
 if __name__ == "__main__":
     unittest.main()

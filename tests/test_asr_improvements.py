@@ -195,6 +195,33 @@ class LocalTranscribeTest(unittest.TestCase):
         self.assertGreater(len(prompt), 0)
         self.assertNotIn("术语199", prompt, "超出预算的尾部术语应被截断")
 
+    def test_default_chinese_punctuation_prompt_injected_when_terms_empty(self):
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "测试句子。")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu"}, "models")
+        self.assertIn("标点", holder["kwargs"].get("initial_prompt", ""))
+
+    def test_terms_prompt_ends_with_punctuated_chinese_guidance(self):
+        terms = os.path.join(self.temp.name, "terms.txt")
+        with open(terms, "w", encoding="utf-8") as file:
+            file.write("Claude Code\nAGENTS.md\nDeepSeek\n")
+        holder = {}
+        fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "测试。")], holder)
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            asr_backends.transcribe_local(
+                self.audio, {"model": "fake", "device": "cpu", "term_file": terms},
+                "models")
+        prompt = holder["kwargs"]["initial_prompt"]
+        self.assertIn("Claude Code", prompt, "含空格的多词术语应完整保留")
+        self.assertTrue(prompt.endswith(asr_backends._DEFAULT_ZH_PUNCT_PROMPT),
+                        "带标点的中文引导句必须置于末尾，防止英文热词压制标点：%r" % prompt)
+
     def test_local_decode_defaults_to_no_repetition_suppression(self):
         holder = {}
         fake, _ = _fake_module([_FakeSegment(0.0, 1.0, "第一段")], holder)
@@ -606,6 +633,40 @@ class WordSegmentTest(unittest.TestCase):
             self.assertLessEqual(a["end"], b["start"] + 1e-6,
                                  "重叠：%r -> %r" % (a, b))
 
+    def test_repair_moves_orphaned_chinese_and_ascii_leading_chars_across_pauses(self):
+        # 复现真实视频问题：Whisper 错位把「下」「C」吸附到停顿前，断句后应自动归位成「下载」「Comfy」。
+        w1 = [{"word": ch, "start": i * 0.2, "end": (i + 1) * 0.2}
+              for i, ch in enumerate("浏览器插件在视频页直接提交当前视频下")]
+        w2 = [{"word": ch, "start": 5.6 + i * 0.2, "end": 5.8 + i * 0.2}
+              for i, ch in enumerate("载完成后自动播放任务状态就在左侧列表里")]
+        parts = asr_backends.segment_by_words(w1 + w2, max_chars=40, pause_gap=0.6)
+        self.assertEqual(len(parts), 2)
+        self.assertTrue(parts[0]["text"].endswith("当前视频"), parts)
+        self.assertTrue(parts[1]["text"].startswith("下载完成后"), parts)
+        self.assertGreaterEqual(parts[1]["start"], 5.0, "归位孤字不应把下句起始时间拉早几秒")
+
+        e1 = [{"word": ch, "start": i * 0.2, "end": (i + 1) * 0.2}
+              for i, ch in enumerate("包极快从此告别装一个炸全家")] + [
+              {"word": "C", "start": 2.8, "end": 3.0}]
+        e2 = [{"word": "omfy", "start": 7.5, "end": 7.9},
+              {"word": " UI玩家最爽的来了", "start": 7.9, "end": 9.0}]
+        eparts = asr_backends.segment_by_words(e1 + e2, max_chars=40, pause_gap=0.6)
+        self.assertEqual(len(eparts), 2)
+        self.assertFalse(eparts[0]["text"].endswith("C"), eparts)
+        self.assertTrue(eparts[1]["text"].startswith("Comfy"), eparts)
+
+    def test_sentence_end_punctuation_preferred_over_early_comma(self):
+        # 14 字处遇到逗号不应过早碎切，应继续等到完整句末标点再断。
+        words = [
+            {"word": "在设置里可以改画质和字幕语言，", "start": 0.0, "end": 2.0},
+            {"word": "然后切到画面转写查看结果。", "start": 2.0, "end": 4.0},
+            {"word": "下一句从这里重新开始。", "start": 4.0, "end": 6.0},
+        ]
+        parts = asr_backends.segment_by_words(words, max_chars=40, pause_gap=5.0)
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(parts[0]["text"], "在设置里可以改画质和字幕语言，然后切到画面转写查看结果。")
+        self.assertEqual(parts[1]["text"], "下一句从这里重新开始。")
+
 
 class RefineSegmentsTest(unittest.TestCase):
     def test_short_segment_is_unchanged(self):
@@ -669,6 +730,158 @@ class RefineSegmentsTest(unittest.TestCase):
                         "max_segment_chars": 5}, "models")
         self.assertEqual(len(result["segments"]), 1)
         self.assertFalse(result["meta"]["split_long_segments"])
+
+
+class HotwordThreeLayerTest(unittest.TestCase):
+    def test_is_dirty_term_and_parse_terms_clean_urls_licenses_and_parse_pairs(self):
+        raw = [
+            "Claude Code",
+            "https://firecrawl.dev",
+            "http://127.0.0.1.7801",
+            "https://space.bilibili.com/386992101",
+            "CC BY-NC-SA 4.0",
+            "BY-NC-SA",
+            "C:\\Users\\demo\\file.txt",
+            "123456",
+            "a",
+            "# comment line",
+            "这是一个超过四十个字的超长无意义整句热词条目不应该被放进热词表里去污染模型解码和提示词质量",
+            "Cano => Kano",
+            "抽正 => 抽帧",
+            "visa => Visa",
+            "Kano => Kano",
+            "DeepSeek",
+        ]
+        plain, rules = asr_backends.parse_terms(raw)
+        self.assertEqual(plain, ["Claude Code", "Kano", "抽帧", "Visa", "DeepSeek"])
+        self.assertIn(("Cano", "Kano"), rules)
+        self.assertIn(("抽正", "抽帧"), rules)
+        self.assertIn(("visa", "Visa"), rules)
+        self.assertNotIn(("Kano", "Kano"), rules)
+
+    def test_select_prompt_terms_scopes_to_video_context(self):
+        pool = ["Claude Code", "Matt Pocock", "MyGO", "DeepSeek", "Kano", "ComfyUI"]
+        visa_ctx = "Visa是什么？不存钱，不放贷，凭什么躺着赚钱？\n聊聊国际卡组织商业模式"
+        chosen_visa = asr_backends.select_prompt_terms(pool, video_context=visa_ctx)
+        self.assertEqual(chosen_visa, ["Visa"])
+        self.assertNotIn("Claude Code", chosen_visa)
+        self.assertNotIn("Matt Pocock", chosen_visa)
+
+        kano_ctx = "【AI绘画】绘世全新升级！Kano启动器正式发布！一键安装ComfyUI"
+        chosen_kano = asr_backends.select_prompt_terms(pool, video_context=kano_ctx)
+        self.assertIn("Kano", chosen_kano)
+        self.assertIn("ComfyUI", chosen_kano)
+        self.assertNotIn("Matt Pocock", chosen_kano)
+        self.assertNotIn("MyGO", chosen_kano)
+
+    def test_apply_term_corrections_exact_and_camel_case_without_collateral_damage(self):
+        plain = ["ComfyUI", "DeepSeek", "Visa", "key", "env"]
+        rules = [("Cano", "Kano"), ("抽正", "抽帧")]
+        text = "使用 Cano 启动器打开 comfy ui 和 deepseek，用 VISA 付款，按场景抽正，别误伤 Volcano。"
+        fixed = asr_backends.apply_term_corrections(text, plain, rules)
+        self.assertEqual(
+            fixed,
+            "使用 Kano 启动器打开 ComfyUI 和 DeepSeek，用 Visa 付款，按场景抽帧，别误伤 Volcano。",
+        )
+
+    def test_transcribe_local_and_doubao_apply_scoped_prompt_and_post_correction(self):
+        temp = tempfile.TemporaryDirectory(prefix="video-asr-terms-")
+        self.addCleanup(temp.cleanup)
+        audio = os.path.join(temp.name, "audio.16k.wav")
+        _write_wav(audio)
+        terms_file = os.path.join(temp.name, "terms.txt")
+        with open(terms_file, "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                "Claude Code",
+                "Matt Pocock",
+                "https://firecrawl.dev",
+                "ComfyUI",
+                "Cano => Kano",
+                "抽正 => 抽帧",
+            ]) + "\n")
+
+        fake, _ = _fake_module([
+            _FakeSegment(0.0, 4.0, "今天试试 Cano 启动器和 comfy ui，以及按场景抽正和 VISA 支付。")
+        ])
+        with mock.patch.dict(sys.modules, {"faster_whisper": fake}), \
+                mock.patch.object(asr_backends, "_MODEL_CACHE", {}), \
+                mock.patch.object(asr_backends, "_setup_cuda_dlls"):
+            result = asr_backends.transcribe_local(
+                audio,
+                {
+                    "model": "fake",
+                    "device": "cpu",
+                    "term_file": terms_file,
+                    "video_context": "Visa 是什么？不存钱不放贷",
+                },
+                "models",
+            )
+        prompt = result["meta"]["initial_prompt"]
+        self.assertIn("Visa", prompt)
+        self.assertNotIn("Claude Code", prompt)
+        self.assertNotIn("Matt Pocock", prompt)
+        self.assertNotIn("firecrawl.dev", prompt)
+        self.assertTrue(prompt.endswith(asr_backends._DEFAULT_ZH_PUNCT_PROMPT))
+        self.assertEqual(
+            result["segments"][0]["text"],
+            "今天试试 Kano 启动器和 ComfyUI，以及按场景抽帧和 Visa 支付。",
+        )
+
+        # 云端 doubao 后端同样享受事后确定性纠错
+        doubao_res = {
+            "backend": "doubao",
+            "model": "bigmodel",
+            "language": "zh",
+            "duration": 4.0,
+            "elapsed": 0.5,
+            "meta": {},
+            "segments": [{"start": 0.0, "end": 4.0, "text": "用 Cano 跑 comfy ui 按场景抽正"}],
+        }
+        with mock.patch.object(asr_backends, "transcribe_doubao", return_value=doubao_res):
+            cloud_out = asr_backends.transcribe(
+                audio,
+                {
+                    "backend": "doubao",
+                    "doubao": {"api_key": "k"},
+                    "local": {"term_file": terms_file, "video_context": "测试"},
+                },
+                "models",
+                effective_backend="doubao",
+            )
+        self.assertEqual(cloud_out["segments"][0]["text"], "用 Kano 跑 ComfyUI 按场景抽帧")
+
+    def test_llm_summary_prompt_injects_only_matched_user_glossary(self):
+        import db
+        import llm_summary
+        import runtime_paths
+
+        temp = tempfile.TemporaryDirectory(prefix="video-summary-terms-")
+        self.addCleanup(temp.cleanup)
+        tpath = os.path.join(temp.name, "terms.txt")
+        with open(tpath, "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                "DeepSeek",
+                "MCP",
+                "MyGO",
+                "https://firecrawl.dev",
+                "Cano => Kano",
+            ]) + "\n")
+        tl = {
+            "video": {"title": "DeepSeek 与 Kano 实战", "description": "", "duration": 60},
+            "segments": [{"start": 0.0, "end": 5.0, "text": "今天介绍 DeepSeek 和 MCP 以及 Cano 启动器。"}],
+            "ocr": [],
+            "visual": [],
+            "entities": [],
+        }
+        with mock.patch.object(runtime_paths, "terms_path", return_value=tpath), \
+                mock.patch.object(db, "get_timeline", return_value=tl):
+            prompt, _ = llm_summary._build_prompt("v1")
+        self.assertIn("【用户术语拼写参考", prompt)
+        self.assertIn("DeepSeek", prompt)
+        self.assertIn("MCP", prompt)
+        self.assertIn("Cano→Kano", prompt)
+        self.assertNotIn("MyGO", prompt)
+        self.assertNotIn("firecrawl.dev", prompt)
 
 
 if __name__ == "__main__":

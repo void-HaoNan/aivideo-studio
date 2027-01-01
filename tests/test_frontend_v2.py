@@ -4417,7 +4417,7 @@ const acLabels = platform => {
 const acOpenSettings = async () => {
   v2q('#settingsBtn').onclick();
   await v2flush(200);
-  v2fire(v2q('#settings'), 'click', { target: v2q('#settingsTab-system') });
+  v2fire(v2q('#settings'), 'click', { target: v2q('#settingsTab-platforms') });
   await v2flush(200);
 };
 const acIndex = (method, url) => v2details()
@@ -5581,29 +5581,22 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
     await globalThis.__app.fns.loadList();
     const rows = v2all('#list .job');
     const snapshot = row => {
-      const main = row.querySelector('.job-main');
       const title = row.querySelector('.t');
-      const meta = row.querySelector('.m');
       const live = row.querySelector('.job-live');
-      const acts = row.querySelector('.job-acts');
+      const menuBtn = row.querySelector('.job-menu-btn');
+      if (menuBtn && typeof menuBtn.onclick === 'function') menuBtn.onclick({ stopPropagation() {} });
+      const menuItems = [...v2all('#jobActionMenu .job-menu-item')];
+      const actionTags = menuItems.map(el =>
+        el.getAttribute('data-act') || (el.classList.contains('job-link') ? 'link' : el._tag));
       return {
-        mainChildren: main ? [...main.children].map(el => el.className) : [],
+        tiles: [...row.querySelectorAll('.job-mode-tile')].map(el => el.dataset.mode),
         titleText: title ? title.textContent : '',
         titleAttr: title ? title.getAttribute('title') : '',
-        metaText: meta ? meta.textContent : '',
         liveText: live ? live.textContent : '',
         liveTitle: live ? live.getAttribute('title') : '',
-        actsInsideMain: !!(main && acts && main.contains(acts)),
-        actCount: acts ? [...acts.querySelectorAll('.job-act')].length : 0,
-        actionTags: acts ? [...acts.querySelectorAll('.job-act')].map(el =>
-          el.getAttribute('data-act') ||
-          (el.classList.contains('job-link') ? 'link' : el._tag)) : []
+        hasMenuBtn: !!menuBtn,
+        actionTags
       };
-    };
-    const stateOpacity = (hover, focusWithin) => {
-      const base = declarations('.job-acts').opacity;
-      const revealed = declarations('.job:hover .job-acts').opacity;
-      return hover || focusWithin ? (revealed || base) : base;
     };
     return {
       rows: rows.length,
@@ -5613,16 +5606,10 @@ globalThis.__v2scenarios = Object.assign(globalThis.__v2scenarios || {}, {
         job: declarations('.job'),
         cover: declarations('.job-cover'),
         title: declarations('.job .t'),
-        meta: declarations('.job .m'),
         live: declarations('.job-live'),
-        bar: declarations('.job .bar'),
-        acts: declarations('.job-acts'),
-        reveal: declarations('.job:hover .job-acts')
-      },
-      opacity: {
-        idle: stateOpacity(false, false),
-        hover: stateOpacity(true, false),
-        focusWithin: stateOpacity(false, true)
+        grid: declarations('.job-mode-grid'),
+        tile: declarations('.job-mode-tile'),
+        menu: declarations('.job-action-menu')
       }
     };
   }
@@ -9239,37 +9226,29 @@ class FrontendV2Test(unittest.TestCase):
         r = self.run_scenario("v2_job_card_layout", cfg)
         self.assertEqual(r["rows"], 2, "长标题不得改变任务行数量")
         done, running = r["done"], r["running"]
-        self.assertEqual(done["mainChildren"],
-                         ["t", "m", "job-live", "job-acts"],
-                         "已完成任务的固定内容行被撑开")
-        self.assertEqual(running["mainChildren"],
-                         ["t", "m", "job-live", "bar", "job-acts"],
-                         "进行中任务的内容行被撑开")
+        self.assertEqual(done["tiles"], ["asr", "ocr", "vision", "diarize"],
+                         "已完成任务应展示 4 格等宽处理矩阵")
+        self.assertEqual(running["tiles"], ["asr", "ocr", "vision", "diarize"],
+                         "进行中任务应展示 4 格等宽处理矩阵")
         self.assertEqual(done["titleText"], long_title)
         self.assertEqual(done["titleAttr"], long_title, "完整标题应保留在 title 属性")
         self.assertEqual(running["liveTitle"], running["liveText"],
                          "实时状态单行省略后需在 title 中保留全文")
-        self.assertTrue(done["actsInsideMain"])
-        self.assertEqual(done["actCount"], 4,
-                         "本地已完成任务应有重处理/暂停/打开文件夹/删除")
+        self.assertTrue(done["hasMenuBtn"])
+        self.assertEqual(done["actionTags"], ["reprocess", "reveal", "del"],
+                         "本地已完成任务操作菜单应包含重处理/打开文件夹/删除")
         self.assertEqual(running["actionTags"], ["pause", "link", "reveal", "del"],
-                         "进行中任务应保留暂停、原链接、打开文件夹、删除")
+                         "进行中任务操作菜单应包含暂停/原链接/打开文件夹/删除")
         css = r["css"]
-        self.assertEqual(css["job"]["height"], "96px")
+        self.assertEqual(css["job"]["display"], "flex")
         self.assertEqual(css["job"]["box-sizing"], "border-box")
-        self.assertEqual(css["cover"]["width"], "96px")
-        self.assertEqual(css["cover"]["height"], "72px")
-        self.assertEqual(css["cover"]["align-self"], "start")
+        self.assertEqual(css["cover"]["width"], "70px")
+        self.assertEqual(css["cover"]["height"], "44px")
         self.assertIn("-webkit-line-clamp", css["title"])
-        self.assertEqual(css["meta"]["white-space"], "nowrap")
-        self.assertEqual(css["meta"]["text-overflow"], "ellipsis")
         self.assertEqual(css["live"]["white-space"], "nowrap")
-        self.assertEqual(css["bar"]["position"], "absolute")
-        self.assertEqual(css["acts"]["position"], "absolute")
-        self.assertEqual(css["acts"]["right"], "8px")
-        self.assertEqual(css["acts"]["bottom"], "8px")
-        self.assertEqual(r["opacity"], {"idle": "0", "hover": "1", "focusWithin": "1"},
-                         "操作浮层应仅在 hover 或键盘 focus-within 时可见")
+        self.assertEqual(css["grid"]["grid-template-columns"], "repeat(4,minmax(0,1fr))")
+        self.assertEqual(css["tile"]["height"], "44px")
+        self.assertEqual(css["menu"]["position"], "fixed")
 
     # ---------------- 中心列默认视图 / 图片不裁切 / 简介按钮可达 ----------------
     def test_default_tab_follows_content_kind_and_highlight_stays_in_sync(self):

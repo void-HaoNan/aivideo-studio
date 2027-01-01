@@ -254,7 +254,7 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertIn("Edge", rows["environment"]["detail"])
 
         self.assertEqual(rows["extension"]["badge"], "未安装")
-        self.assertEqual(rows["extension"]["action"], "安装")
+        self.assertEqual(rows["extension"]["action"], "前往安装")
         self.assertTrue(rows["extension"]["action_enabled"])
 
     def _environment_item(self, environment):
@@ -618,104 +618,84 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertTrue(controller.extension_installed())
         self.assertEqual(controller.extension_version(), "2.0.2")
 
-    def test_install_extension_copies_full_tree_and_overwrites(self):
+    def test_open_extension_store_prefers_edge_then_default_browser(self):
+        calls = []
+
+        def fake_popen(argv, **_kwargs):
+            calls.append(argv)
+            return mock.Mock()
+
+        with mock.patch.object(
+                setup_wizard, "_browser_candidates",
+                return_value=[("edge", "msedge.exe", "edge://extensions"),
+                              ("chrome", "chrome.exe", "chrome://extensions")]), \
+                mock.patch.object(setup_wizard.subprocess, "Popen", side_effect=fake_popen):
+            self.assertEqual(setup_wizard.open_extension_store(),
+                             (True, "edge", ""))
+        self.assertEqual(calls, [["msedge.exe", setup_wizard.EXTENSION_STORE_URL]])
+
+        with mock.patch.object(setup_wizard, "_browser_candidates", return_value=[]), \
+                mock.patch.object(setup_wizard.webbrowser, "open", return_value=True) as wb:
+            self.assertEqual(setup_wizard.open_extension_store(),
+                             (True, "default", ""))
+        wb.assert_called_once_with(setup_wizard.EXTENSION_STORE_URL)
+
+    def test_install_extension_opens_official_edge_store_without_local_copy(self):
         opener = mock.Mock(return_value=(True, "edge", ""))
         controller = self.make(opener=opener)
-        target = os.path.join(self._env_root, "install-target")
+        target = os.path.join(self._env_root, "never-copied")
 
         result = controller.install_extension(target)
         self.assertTrue(result["installed"], result)
-        self.assertEqual(result["path"], os.path.abspath(target))
-        self.assertEqual(result["error"], "")
         self.assertTrue(result["opened"])
         self.assertEqual(result["browser"], "edge")
+        self.assertEqual(result["store_url"], setup_wizard.EXTENSION_STORE_URL)
+        self.assertEqual(result["error"], "")
+        self.assertFalse(os.path.exists(target), "官方商店安装不应复制本地解压缩副本")
         opener.assert_called_once_with()
-        for relative in ("manifest.json", "popup.html", "popup.js",
-                         "service-worker.js", "content.js", "presets.js",
-                         "sites.js", os.path.join("icons", "brand-16.png")):
-            self.assertTrue(
-                os.path.isfile(os.path.join(target, relative)), relative)
-
-        # 已存在时覆盖更新：目标里的旧版本被随包 manifest 覆盖。
-        with open(os.path.join(target, "manifest.json"), "w",
-                  encoding="utf-8") as handle:
-            handle.write('{"manifest_version": 3, "version": "0.0.1"}')
-        self.assertEqual(controller.extension_version(), "0.0.1")
-        result = controller.install_extension(target)
-        self.assertTrue(result["installed"], result)
-        source_version = setup_wizard._manifest_version(
-            controller.extension_source_dir())
-        with open(os.path.join(target, "manifest.json"),
-                  encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle).get("version"), source_version)
-        self.assertEqual(controller.extension_version(), source_version)
-
-    def test_install_extension_without_source_reports_error(self):
-        opener = mock.Mock(return_value=(True, "edge", ""))
-        controller = self.make(opener=opener)
-        controller.extension_source_dir = lambda: os.path.join(
-            self._env_root, "missing-extension")
-        target = os.path.join(self._env_root, "never-created")
-
-        result = controller.install_extension(target)
-        self.assertFalse(result["installed"])
-        self.assertIn("未找到随包浏览器插件", result["error"])
-        self.assertFalse(os.path.exists(target))
-        opener.assert_not_called()
+        self.assertTrue(controller.extension_installed())
         rows = {row["key"]: row for row in controller.component_items()}
-        self.assertEqual(rows["extension"]["badge"], "安装失败")
-        self.assertIn("未找到随包浏览器插件", rows["extension"]["detail"])
-
-    def test_install_extension_copy_failure_reports_error(self):
-        controller = self.make()
-        blocked = os.path.join(self._env_root, "blocked")
-        with open(blocked, "w", encoding="utf-8") as handle:
-            handle.write("not a directory")
-        result = controller.install_extension(blocked)
-        self.assertFalse(result["installed"])
-        self.assertTrue(result["error"])
-        self.assertFalse(result["opened"])
+        self.assertEqual(rows["extension"]["badge"], "已前往安装")
+        self.assertEqual(rows["extension"]["action"], "再次打开")
+        self.assertIn(setup_wizard.EXTENSION_STORE_URL, rows["extension"]["detail"])
 
     def test_install_extension_uses_module_open_hook(self):
-        target = os.path.join(self._env_root, "install-target")
         with mock.patch.object(
-                setup_wizard, "open_extensions_page",
+                setup_wizard, "open_extension_store",
                 return_value=(True, "edge", "")) as opener:
             controller = self.make()
-            result = controller.install_extension(target)
+            result = controller.install_extension()
             opener.assert_called_once_with()
         self.assertTrue(result["installed"], result)
+        self.assertEqual(result["store_url"], setup_wizard.EXTENSION_STORE_URL)
 
-    def test_install_extension_keeps_installed_when_browser_open_fails(self):
-        opener = mock.Mock(return_value=(False, "", "未找到 Edge 或 Chrome"))
+    def test_install_extension_reports_error_when_browser_open_fails(self):
+        opener = mock.Mock(return_value=(False, "", "未能自动打开浏览器"))
         controller = self.make(opener=opener)
-        target = os.path.join(self._env_root, "install-target")
-        result = controller.install_extension(target)
-        self.assertTrue(result["installed"], result)
+        result = controller.install_extension()
+        self.assertFalse(result["installed"], result)
         self.assertFalse(result["opened"])
-        self.assertIn("未找到", result["open_error"])
+        self.assertIn("未能自动打开浏览器", result["error"])
 
         hint = controller.extension_hint_text()
-        self.assertIn("启用开发者模式", hint)
-        self.assertIn("加载解压缩的扩展", hint)
-        self.assertIn("上方", hint)
+        self.assertIn(setup_wizard.EXTENSION_STORE_URL, hint)
         self.assertIn("配对码", hint)
-        self.assertIn("手动打开", hint)
+        self.assertNotIn("加载解压缩的扩展", hint)
         rows = {row["key"]: row for row in controller.component_items()}
-        self.assertIn(os.path.abspath(target), rows["extension"]["detail"])
+        self.assertEqual(rows["extension"]["badge"], "打开失败")
+        self.assertEqual(rows["extension"]["action"], "重试")
 
-    def test_extension_hint_mentions_browser_and_pairing(self):
-        opener = mock.Mock(return_value=(True, "chrome", ""))
+    def test_extension_hint_mentions_store_and_pairing(self):
+        opener = mock.Mock(return_value=(True, "edge", ""))
         controller = self.make(opener=opener)
-        target = os.path.join(self._env_root, "install-target")
-        controller.install_extension(target)
+        controller.install_extension()
         hint = controller.extension_hint_text()
-        self.assertIn("已在浏览器打开扩展页（Chrome）", hint)
-        self.assertIn("加载解压缩的扩展", hint)
-        self.assertIn("上方", hint)
-        self.assertIn("生成配对码完成配对", hint)
-        rows = {row["key"]: row for row in controller.component_items()}
-        self.assertIn(os.path.abspath(target), rows["extension"]["detail"])
+        self.assertIn("Microsoft Edge", hint)
+        self.assertIn("官方插件商店页", hint)
+        self.assertIn("获取", hint)
+        self.assertIn("生成配对码", hint)
+        self.assertNotIn("开发者模式", hint)
+        self.assertNotIn("加载解压缩的扩展", hint)
 
     def test_extension_status_for_finish_summary(self):
         opener = mock.Mock(return_value=(True, "edge", ""))
@@ -790,85 +770,6 @@ class ControllerTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertTrue(url.startswith("file:///"), url)
         self.assertIn("docs/tutorials/cloud.html", url)
         self.assertTrue(url.endswith("#extension"), url)
-
-    def test_install_extension_records_auto_load_attempt(self):
-        target = os.path.join(self._env_root, "install-target")
-        launcher = mock.Mock(return_value={
-            "attempted": True, "browser": "edge",
-            "command": ["edge.exe", "--load-extension=" + target],
-            "profile": os.path.join(self._env_root, "AIVideoStudio",
-                                    "browser_profile"),
-            "confirmed": False, "error": ""})
-        tutorial = mock.Mock(return_value=(True, ""))
-        controller = self.make(launcher=launcher, tutorial_opener=tutorial,
-                               opener=mock.Mock(return_value=(True, "edge", "")))
-        result = controller.install_extension(target)
-        self.assertTrue(result["installed"], result)
-        launcher.assert_called_once()
-        args = launcher.call_args[0]
-        self.assertEqual(os.path.abspath(args[0]), os.path.abspath(target))
-        self.assertEqual(os.path.abspath(args[1]),
-                         os.path.abspath(controller.extension_profile_dir()))
-        auto = result["auto"]
-        self.assertTrue(auto["attempted"])
-        self.assertEqual(auto["browser"], "edge")
-        self.assertFalse(auto["confirmed"])
-        hint = controller.extension_hint_text()
-        self.assertIn("无法确认", hint)
-        self.assertNotIn("已开启开发者模式", hint)
-        self.assertIn("加载解压缩的扩展", hint)
-        self.assertIn("生成配对码", hint)
-        self.assertTrue(result["tutorial"]["opened"])
-
-    def test_install_extension_falls_back_to_tutorial_when_auto_load_fails(self):
-        target = os.path.join(self._env_root, "install-target")
-        launcher = mock.Mock(return_value={
-            "attempted": False, "browser": "", "command": [],
-            "profile": "", "confirmed": False,
-            "error": "未找到 Edge 或 Chrome"})
-        tutorial = mock.Mock(return_value=(True, ""))
-        controller = self.make(launcher=launcher, tutorial_opener=tutorial,
-                               opener=mock.Mock(return_value=(False, "", "no browser")))
-        result = controller.install_extension(target)
-        self.assertTrue(result["installed"], result)
-        tutorial.assert_called_once()
-        args = tutorial.call_args
-        url = args[0][0] if args[0] else args[1].get("url", "")
-        self.assertIn("cloud.html", url)
-        self.assertTrue(url.endswith("#extension"), url)
-        self.assertTrue(result["tutorial"]["opened"])
-        hint = controller.extension_hint_text()
-        self.assertIn("手动打开", hint)
-        self.assertIn("教程", hint)
-        self.assertIn("启用开发者模式", hint)
-        self.assertIn("生成配对码", hint)
-
-    def test_install_extension_never_claims_developer_mode_enabled(self):
-        target = os.path.join(self._env_root, "install-target")
-        launcher = mock.Mock(return_value={
-            "attempted": True, "browser": "edge", "command": ["edge.exe"],
-            "profile": "p", "confirmed": False, "error": ""})
-        controller = self.make(launcher=launcher,
-                               opener=mock.Mock(return_value=(True, "edge", "")))
-        controller.install_extension(target)
-        hint = controller.extension_hint_text()
-        self.assertIn("无法确认", hint)
-        for forbidden in ("已自动开启开发者模式", "已为你开启开发者模式"):
-            self.assertNotIn(forbidden, hint)
-        rows = {row["key"]: row for row in controller.component_items()}
-        self.assertIn("尝试", rows["extension"]["action_tip"])
-
-    def test_install_extension_copy_failure_does_not_launch_browser(self):
-        launcher = mock.Mock()
-        tutorial = mock.Mock(return_value=(True, ""))
-        controller = self.make(launcher=launcher, tutorial_opener=tutorial)
-        blocked = os.path.join(self._env_root, "blocked")
-        with open(blocked, "w", encoding="utf-8") as handle:
-            handle.write("not a directory")
-        result = controller.install_extension(blocked)
-        self.assertFalse(result["installed"])
-        launcher.assert_not_called()
-        tutorial.assert_not_called()
 
     # ---------------------------------------------------------------- 下载状态机
     def test_diarization_download_state_machine(self):
@@ -1720,43 +1621,38 @@ class QtViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
         self.assertEqual(dialog.skip_button.height(), 36)
 
     def test_extension_row_installs_and_shows_guidance(self):
-        target = os.path.join(self._env_root, "wizard-extension")
         opener = mock.Mock(return_value=(True, "edge", ""))
         controller, dialog = self.make(
-            self.base_responses(), opener=opener, extension_dir=target)
+            self.base_responses(), opener=opener)
         self.accept_first_page(dialog)
         dialog.next()
         page = dialog.currentPage()
         row = {row.data["key"]: row for row in page.rows}["extension"]
         self.assertEqual((row.action_button.width(),
                           row.action_button.height()), (96, 32))
-        self.assertEqual(row.action_button.text(), "安装")
+        self.assertEqual(row.action_button.text(), "前往安装")
         self.assertEqual(row.badge_text(), "未安装")
 
         row.action_button.click()
-        self.assertTrue(os.path.isfile(os.path.join(target, "manifest.json")))
         opener.assert_called_once_with()
-        self.assertEqual(row.badge_text(), "已安装")
+        self.assertEqual(row.badge_text(), "已前往安装")
+        self.assertEqual(row.action_button.text(), "再次打开")
         self.assertTrue(row.action_button.isEnabled())
-        self.assertIn("加载解压缩的扩展", page.note_label.text())
-        self.assertIn("上方", page.note_label.text())
+        self.assertIn("官方插件商店页", page.note_label.text())
         self.assertIn("配对码", page.note_label.text())
-        self.assertIn(os.path.abspath(target), row.data["detail"])
-        self.assertIn("已安装", " ".join(
-            label.text() for label in page.findChildren(self.QtWidgets.QLabel)))
+        self.assertIn(setup_wizard.EXTENSION_STORE_URL, row.data["detail"])
 
     def test_extension_row_failure_is_shown_without_crash(self):
-        controller, dialog = self.make(self.base_responses())
-        controller.extension_source_dir = lambda: os.path.join(
-            self._env_root, "missing-extension")
+        opener = mock.Mock(return_value=(False, "", "未能自动打开浏览器"))
+        controller, dialog = self.make(self.base_responses(), opener=opener)
         self.accept_first_page(dialog)
         dialog.next()
         page = dialog.currentPage()
         row = {row.data["key"]: row for row in page.rows}["extension"]
         row.action_button.click()
         self.assertTrue(dialog.isVisible())
-        self.assertEqual(row.badge_text(), "安装失败")
-        self.assertIn("未找到随包浏览器插件", page.note_label.text())
+        self.assertEqual(row.badge_text(), "打开失败")
+        self.assertIn(setup_wizard.EXTENSION_STORE_URL, page.note_label.text())
 
     def test_components_skip_link_advances(self):
         controller, dialog = self.make(self.base_responses())
@@ -2471,23 +2367,14 @@ class CloudWizardViewTests(LocalAppDataSandboxMixin, unittest.TestCase):
                             for part in command))
         self.assertTrue(os.path.isdir(profile))
 
-    def test_plugin_failure_opens_extension_tutorial(self):
-        target = os.path.join(self._env_root, "ext-target")
-        launcher = mock.Mock(return_value={
-            "attempted": False, "browser": "", "command": [],
-            "profile": "", "confirmed": False, "error": "no edge"})
+    def test_plugin_failure_shows_store_url(self):
         opener = mock.Mock(return_value=(False, "", "no edge"))
-        tutorial = mock.Mock(return_value=(True, ""))
         controller = setup_wizard.WizardController(
-            BASE, TOKEN, http=FakeHttp({}), opener=opener,
-            extension_dir=target, launcher=launcher,
-            tutorial_opener=tutorial)
+            BASE, TOKEN, http=FakeHttp({}), opener=opener)
         result = controller.install_extension()
-        self.assertTrue(result["installed"])
-        tutorial.assert_called_once()
-        self.assertTrue(tutorial.call_args[0][0].endswith("#extension"))
-        self.assertTrue(result["tutorial"]["opened"])
-        self.assertIn("教程", controller.extension_hint_text())
+        self.assertFalse(result["installed"])
+        self.assertEqual(result["store_url"], setup_wizard.EXTENSION_STORE_URL)
+        self.assertIn(setup_wizard.EXTENSION_STORE_URL, controller.extension_hint_text())
 
 
 class SettingsActionLayoutTests(LocalAppDataSandboxMixin, unittest.TestCase):

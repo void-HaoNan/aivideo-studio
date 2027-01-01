@@ -6,7 +6,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | 2.1.2 |
+| 当前版本 | 2.1.3 |
 | 运行平台 | Windows 10/11 x64 |
 | 运行形态 | 本机 FastAPI 服务 + 系统浏览器界面 + 系统托盘；安装版附带独立命令行客户端 |
 | 原创代码许可 | `GPL-3.0-or-later` |
@@ -149,7 +149,7 @@ py -3.12 -m venv .venv
 | 页面 | 内容 | 是否可跳过 |
 |---|---|---|
 | 欢迎与合规 | 隐私说明与版权声明的两项勾选；两项都勾选后才能继续 | 否 |
-| 组件与下载 | 说话人分离模型、本地转写模型、浏览器插件安装、外部 CLI 行；显示下载/安装进度，可取消与重试 | 可跳过，使用默认状态 |
+| 组件与下载 | 说话人分离模型、本地转写模型、Microsoft Edge 官方商店浏览器插件一键安装、外部 CLI 行；显示下载/安装进度，可取消与重试 | 可跳过，使用默认状态 |
 | 处理偏好 | 本地/云端转写引擎、自动总结、说话人分离、画面文字识别、画面语义 | 可跳过，写入默认值 |
 | 云服务（可选） | 四组可写配置：AI 总结（DeepSeek，默认 provider=deepseek）、豆包云端转写、千问画面语义（含 OpenAI 兼容 base_url、模型下拉与获取模型列表）、DeepSeek 搜索 API；每组带教程按钮 | 可跳过 |
 | 完成 | 本次选择的摘要；完成后进入主界面 | — |
@@ -345,7 +345,7 @@ py -3.12 -m venv .venv
 ### 浏览器扩展
 
 - Manifest V3，权限仅 `activeTab` 与 `storage`；申请的本机访问范围为 `127.0.0.1` / `localhost`，并按支持的平台申请对应页面权限；不申请浏览历史权限。
-- 首次设置向导的「组件与下载」页可把随包插件复制到 `%LOCALAPPDATA%\AIVideoStudio\extension`，并打开浏览器的扩展页；在开发者模式下“加载解压缩的扩展”选择该目录即可。
+- **官方商店一键安装（推荐）**：已正式上架 Microsoft Edge 官方扩展商店（[点击前往安装](https://microsoftedge.microsoft.com/addons/detail/kjigmjodcilfkbcbmiejgbhclifipgph)），支持商店自动更新、无需开启开发者模式；首次设置向导的「组件与下载」页与主程序「设置 → 赞助与插件」均提供「前往安装」快捷入口，点击自动打开浏览器直达商店安装页。
 - 主程序「设置 → 赞助与插件 → 插件配对」生成一次性配对码；插件弹窗填写服务地址、自动探测端口并完成配对。配对码只显示一次，成功后服务端签发独立 Bearer 并绑定扩展 Origin，配对码随即失效。
 - 端口探测覆盖 `8000–8020`，并回退到 `8080`、`8081`、`8888`、`9000`；手动保存地址前会请求 `/healthz` 校验服务身份。
 - 弹窗展示最近任务状态与当前页处理徽标，主题与强调色跟随主程序；扩展图标与主程序玻璃品牌一致。
@@ -423,7 +423,7 @@ Skill 覆盖导入、等待与重连、总结、追问、翻译、导出、设�
 
 ```bat
 set AIVIDEO_CPU_ONLY=1
-python packaging\make_source_offer.py --repo-url https://github.com/void-HaoNan/aivideo-studio --version 2.1.2 --commit <40 位 commit> --tag v2.1.2
+python packaging\make_source_offer.py --repo-url https://github.com/void-HaoNan/aivideo-studio --version 2.1.3 --commit <40 位 commit> --tag v2.1.2
 pyinstaller --noconfirm --clean packaging\ai_video_studio.spec
 .venv\Scripts\python.exe packaging\collect_notices.py --dist dist\AIVideoStudio --strict
 .venv\Scripts\python.exe packaging\audit_dist.py --dist dist\AIVideoStudio
