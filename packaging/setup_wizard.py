@@ -261,7 +261,7 @@ CLOUD_SUMMARY_PROVIDERS = (
     {"key": "spark", "label": "讯飞星火",
      "api_base": "https://spark-api-open.xf-yun.com/v1",
      "model": "generalv3.5"},
-    {"key": "custom", "label": "OpenAI 兼容（自定义）", "api_base": "", "model": ""},
+    {"key": "openai", "label": "OpenAI 兼容（自定义）", "api_base": "", "model": ""},
 )
 CLOUD_VISION_PROVIDERS = (
     {"key": "qwen", "label": "千问（DashScope）",
@@ -1572,7 +1572,12 @@ class WizardController:
         return (self.download_active() or self.local_download_active()
                 or self.any_cli_install_active())
 
-    def start_diarization_download(self):
+    def start_diarization_download(self, consent_accepted=True):
+        if not consent_accepted:
+            self.download_state = dict(
+                IDLE_DOWNLOAD, status="failed",
+                error="请先阅读并同意说话人分离模型许可（MIT / Apache-2.0）")
+            return False
         result = self._request("POST", DIARIZATION_DOWNLOAD_PATH,
                                {"consent_accepted": True})
         if not result.ok:
@@ -1792,6 +1797,8 @@ class WizardController:
         settings = self.settings if isinstance(self.settings, dict) else {}
         summary_provider = str(settings.get("provider")
                                or CLOUD_DEFAULT_SUMMARY_PROVIDER).strip().lower()
+        if summary_provider == "custom":
+            summary_provider = "openai"
         summary_meta = self._provider_meta(CLOUD_SUMMARY_PROVIDERS,
                                            summary_provider)
         summary_base = str(settings.get("api_base")

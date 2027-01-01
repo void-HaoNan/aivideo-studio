@@ -161,6 +161,8 @@ MEDIA_MIME_TYPES = {
     ".aac": "audio/aac", ".flac": "audio/flac", ".ogg": "audio/ogg",
     ".opus": "audio/opus", ".wma": "audio/x-ms-wma", ".amr": "audio/amr",
     ".mka": "audio/x-matroska", ".ac3": "audio/ac3", ".wv": "audio/x-wavpack",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
 }
 
 # 设置值长度上限（字符串键与密钥）。
@@ -2139,7 +2141,7 @@ def parse_link(req: CreateReq):
         raise HTTPException(400, "请输入链接或分享文案")
     if os.path.isfile(raw):
         if not _is_media_path(raw):
-            raise HTTPException(400, "本地导入仅支持明确的视频/音频文件")
+            raise HTTPException(400, "本地导入仅支持明确的视频/音频/图片文件")
         return _meta_for(raw, True)
     source, _ = _normalize_input(raw, False)
     _reject_non_work_douyin(source)
@@ -3649,7 +3651,7 @@ def parse_playlist(req: PlaylistReq):
     if not raw:
         raise HTTPException(400, "请输入链接或分享文案")
     try:
-        return metadata.parse_bilibili_playlist(raw)
+        return metadata.parse_playlist(raw)
     except ValueError:
         raise HTTPException(400, "链接格式无效，请检查后重新粘贴")
 
@@ -4200,6 +4202,18 @@ def _validate_settings(vals: dict):
             and vals["download_quality"] not in DOWNLOAD_QUALITIES:
         raise HTTPException(
             400, "download_quality 只能是 480p / 720p / 1080p / 1080p60 / 4k")
+    if "download_cookies_browser" in vals:
+        browser = str(vals["download_cookies_browser"] or "").strip().lower()
+        if browser not in ("", "edge", "chrome", "firefox"):
+            raise HTTPException(
+                400, "download_cookies_browser 只能留空或为 edge / chrome / firefox")
+        vals["download_cookies_browser"] = browser
+    if "download_proxy" in vals:
+        proxy = str(vals["download_proxy"] or "").strip()
+        if proxy and not proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
+            raise HTTPException(
+                400, "download_proxy 必须留空或以 http:// / https:// / socks5:// 开头")
+        vals["download_proxy"] = proxy
 
 
 def _draft_secret_values(values, keys):

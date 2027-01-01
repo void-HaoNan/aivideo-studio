@@ -1221,7 +1221,7 @@ def _build_prompt(vid, asr_override=None, ocr_override=None, visual_override=Non
     head = (f"【视频标题】{v.get('title') or ''}\n"
             f"【作者】{v.get('author') or ''}\n")
     if description:
-        head += f"【简介】{description[:1000]}\n"
+        head += f"【简介】{description[:3000]}\n"
     head += f"【标签】{'、'.join(tags) if tags else '（无）'}\n"
     if any(_is_image_item(b) for b in list(segs) + list(ocrs) + list(visual)):
         head += ("【图片素材】静态图按 [图N] 引用（如 [图1]），动态图/实况按 "
@@ -2066,7 +2066,7 @@ def _qa_context(vid, question):
                 f"【作者】{video.get('author') or ''}")
     description = str(timeline.get("description") or video.get("description") or "").strip()
     if description:
-        line = f"【简介】{description[:1000]}"
+        line = f"【简介】{description[:3000]}"
         head = f"{head}\n{line}" if head else line
     if any(_is_image_item(item[3]) for item in items):
         head += ("\n【图片素材】静态图用 [图N]、动态图/实况用 [动图N] 引用；"

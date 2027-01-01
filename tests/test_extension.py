@@ -44,32 +44,14 @@ class ExtensionContractTest(unittest.TestCase):
         self.assertNotIn("notifications", manifest["permissions"])
         self.assertEqual(manifest["icons"], BrandIconContractTest.ICONS)
         self.assertEqual(manifest["action"]["default_icon"], BrandIconContractTest.ICONS)
-        matches = manifest["content_scripts"][0]["matches"]
-        host_permissions = manifest["host_permissions"]
-        expected_sites = {
-            "https://*.bilibili.com/*",
-            "https://*.douyin.com/*",
-            "https://*.youtube.com/*",
-            "https://*.b23.tv/*",
-            "https://*.bili2233.cn/*",
-            "https://youtu.be/*",
-            "https://*.youtube-nocookie.com/*",
-            "https://*.iesdouyin.com/*",
-            "https://*.x.com/*",
-            "https://*.twitter.com/*",
-        }
-        self.assertEqual(set(matches), expected_sites)
-        self.assertIs(manifest["content_scripts"][0].get("all_frames"), False,
-                      "内容脚本必须显式只在顶层 frame 运行")
+        self.assertNotIn("content_scripts", manifest,
+                         "商店最小权限：只用 activeTab 读取当前标签页，不向第三方页面注入内容脚本")
         loopback = {
-            "http://127.0.0.1:8000/*",
             "http://127.0.0.1/*",
             "http://localhost/*",
         }
-        self.assertEqual(set(host_permissions) - loopback, expected_sites)
-        self.assertTrue(all(pattern.startswith("https://") for pattern in host_permissions
-                            if "127.0.0.1" not in pattern and "localhost" not in pattern))
-        self.assertTrue(all("*://*" not in pattern for pattern in host_permissions))
+        self.assertEqual(set(manifest["host_permissions"]), loopback,
+                         "商店最小权限：host_permissions 仅允许本机回环地址，不含第三方视频站点")
 
     def test_popup_reuses_shared_presets_instead_of_own_copy(self):
         popup_html = read_text("extension", "popup.html")
@@ -285,9 +267,7 @@ class ExtensionReleaseFeatureContractTest(unittest.TestCase):
 
     def test_manifest_grants_only_loopback_hosts_for_configurable_ports(self):
         hosts = set(self.manifest["host_permissions"])
-        for loopback in ("http://127.0.0.1/*", "http://localhost/*", "http://127.0.0.1:8000/*"):
-            with self.subTest(host=loopback):
-                self.assertIn(loopback, hosts)
+        self.assertEqual(hosts, {"http://127.0.0.1/*", "http://localhost/*"})
         self.assertTrue(all("*://*" not in pattern and "<all_urls>" not in pattern
                             for pattern in hosts))
         self.assertGreaterEqual(len(self.manifest["description"]), 10)
@@ -334,8 +314,8 @@ class ExtensionReleaseFeatureContractTest(unittest.TestCase):
         self.assertIn("activeTab", policy)
         self.assertNotIn("| `tabs` |", policy,
                          "清单已改用 activeTab，隐私政策不得继续声称申请 tabs")
-        self.assertIn("顶层", policy,
-                      "隐私政策应说明内容脚本只在顶层文档运行")
+        self.assertIn("不注入", policy,
+                      "隐私政策应说明插件不向第三方网页注入内容脚本")
         self.assertNotIn("播放状态", policy,
                          "内容脚本只上报标题与规范化链接，不读取播放状态")
         for token in ("/api/settings", "重新处理"):

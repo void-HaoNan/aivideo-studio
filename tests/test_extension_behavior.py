@@ -2199,7 +2199,7 @@ function deferred() {
   const popup = loadPopup({sendMessage: async () => ({ok: true, result: {id: 'vid-1'}})});
   await popup.ready;
   await popup.el('#process').fire('click');
-  assert.equal(popup.ports.length, 3, '读取设置、保存全局设置与创建任务各持有一个保活端口');
+  assert.equal(popup.ports.length, 4, '读取设置、保存全局设置、创建任务与刷新最近任务各持有一个保活端口');
   assert.ok(popup.ports.every(port => port.name === 'keepalive'));
   assert.ok(popup.ports.every(port => port.disconnected === true));
 

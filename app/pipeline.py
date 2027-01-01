@@ -1521,21 +1521,254 @@ def _select_douyin_streams(parts, video_src=""):
     return video, min(compatible, key=lambda a: _duration_gap(a, video["duration"]))
 
 
-def download_generic(url, workdir, cfg, checkpoint=None):
+_YTDLP_QUALITY_HEIGHT = {
+    "480p": 480,
+    "720p": 720,
+    "1080p": 1080,
+    "1080p60": 1080,
+    "4k": 2160,
+}
+
+
+def _ytdlp_quality_format(quality, default_fmt="bv*+ba/b"):
+    """把设置中的默认下载画质映射为 yt-dlp 高度上限格式表达式。"""
+    if default_fmt and default_fmt != "bv*+ba/b":
+        return default_fmt
+    height = _YTDLP_QUALITY_HEIGHT.get(str(quality or "").strip().lower())
+    if not height:
+        return default_fmt or "bv*+ba/b"
+    return f"bv*[height<={height}]+ba/b[height<={height}]/bv*+ba/b"
+
+
+def _download_proxy_setting(cfg=None):
+    try:
+        proxy = str(db.get_setting("download_proxy", "") or "").strip()
+        if proxy:
+            return proxy
+    except Exception:
+        pass
+    return str(((cfg or {}).get("download") or {}).get("proxy") or "").strip()
+
+
+def _download_cookies_browser(cfg=None):
+    try:
+        browser = str(db.get_setting("download_cookies_browser", "") or "").strip().lower()
+        if browser in ("edge", "chrome", "firefox"):
+            return browser
+    except Exception:
+        pass
+    return str(((cfg or {}).get("download") or {}).get("cookies_from_browser") or "").strip()
+
+
+def _translate_ytdlp_error(stderr, platform=""):
+    """把常见 yt-dlp 英文报错翻译成可操作的中文指引。"""
+    raw = str(stderr or "").strip()
+    low = raw.lower()
+    if "not a bot" in low or "sign in to confirm" in low:
+        return ("YouTube 触发人机验证：可在「设置 → 下载画质」选择浏览器 Cookie（Edge/Chrome）"
+                "或配置代理后重试")
+    if "age-restricted" in low or "confirm your age" in low:
+        return "该视频有年龄限制：可在「设置 → 下载画质」启用浏览器 Cookie 后重试"
+    if "private video" in low or "members-only" in low:
+        return "该视频为私密或会员专享内容，请确认权限或启用已登录浏览器 Cookie"
+    if "no video could be found in this tweet" in low:
+        return "该 X 推文不包含视频流（图文/纯文推文）"
+    if platform == "twitter" and ("nsfw" in low or "sensitive" in low or "login" in low or "authenticate" in low):
+        return "该 X 推文需要登录态查看：可在「设置 → 下载画质」启用浏览器 Cookie 后重试"
+    if any(k in low for k in ("timed out", "connectionreseterror", "winerror 10054",
+                              "unable to download webpage", "proxyerror", "eof occurred")):
+        return (f"网络连接超时或被重置（访问 {platform or '目标站点'} 时请在「设置 → 下载画质」"
+                "检查代理设置后重试）")
+    return f"下载失败：{raw[-500:]}"
+
+
+def _extract_tweet_id(url):
+    m = re.search(r"/(?:status|statuses)/(\d+)", str(url or ""))
+    return m.group(1) if m else ""
+
+
+def _x_syndication_token(tweet_id):
+    """X 官方嵌入组件公开 token 算法（用于 cdn.syndication.twimg.com）。"""
+    import math
+    val = (int(tweet_id) / 1e15) * math.pi
+    # Base-36 近似编码，去除前导/尾随 0 与小数点
+    int_part = int(val)
+    frac = val - int_part
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = []
+    if int_part == 0:
+        out.append("0")
+    else:
+        n = int_part
+        while n > 0:
+            out.append(digits[n % 36])
+            n //= 36
+        out.reverse()
+    frac_chars = []
+    for _ in range(12):
+        frac *= 36
+        d = int(frac)
+        frac_chars.append(digits[d])
+        frac -= d
+    return ("".join(out) + "".join(frac_chars)).replace("0", "").replace(".", "")[:16] or "x"
+
+
+def _fetch_x_syndication(tweet_id, timeout=15, proxy=""):
+    """调用 X 官方公开嵌入接口（cdn.syndication.twimg.com）获取图文推文元数据。"""
+    import urllib.request
+    token = _x_syndication_token(tweet_id)
+    api_url = (f"https://cdn.syndication.twimg.com/tweet-result"
+               f"?id={tweet_id}&lang=zh-cn&token={token}")
+    req = urllib.request.Request(api_url, headers={
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 Chrome/131.0 Safari/537.36"),
+        "Accept": "application/json",
+    })
+    handlers = []
+    if proxy and proxy.startswith(("http://", "https://")):
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
+    with opener.open(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="ignore"))
+
+
+def _download_x_image(img_url, dst_path, proxy="", timeout=30):
+    import urllib.parse
+    import urllib.request
+    host = (urllib.parse.urlsplit(img_url).hostname or "").lower()
+    if not (host == "twimg.com" or host.endswith(".twimg.com")):
+        raise ValueError(f"拒绝非 X 官方图片域名：{host}")
+    req = urllib.request.Request(img_url, headers={
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 Chrome/131.0 Safari/537.36"),
+        "Accept": "image/*",
+    })
+    handlers = []
+    if proxy and proxy.startswith(("http://", "https://")):
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
+    with opener.open(req, timeout=timeout) as resp:
+        data = resp.read(20 * 1024 * 1024)
+    if not data:
+        raise ValueError("图片为空")
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    with open(dst_path, "wb") as f:
+        f.write(data)
+    return dst_path
+
+
+def download_twitter(url, workdir, cfg, checkpoint=None, vid=None):
+    """X / Twitter：优先 yt-dlp 下载视频；纯图/多图推文回退 X 官方嵌入接口落地图文清单。"""
+    proxy = _download_proxy_setting(cfg)
+    tweet_id = _extract_tweet_id(url)
+    yt_error = None
+    try:
+        video_path = download_generic(url, workdir, cfg, checkpoint, platform="twitter")
+        # 若该推文为“视频 + 图片”混合或有更完整长文，顺手用官方接口补全简介
+        if tweet_id:
+            try:
+                tweet = _fetch_x_syndication(tweet_id, timeout=10, proxy=proxy)
+                note = (tweet.get("note_tweet") or {}).get("text") if isinstance(tweet, dict) else ""
+                body = str(note or (tweet.get("text") if isinstance(tweet, dict) else "") or "").strip()
+                if body:
+                    _backfill_description(vid, body)
+            except Exception:
+                pass
+        return video_path
+    except Exception as exc:
+        yt_error = exc
+        msg = str(exc)
+        if not tweet_id or ("不包含视频流" not in msg and "No video could be found" not in msg
+                            and "未找到媒体文件" not in msg):
+            raise
+
+    # 纯图 / 多图推文回退：只访问 X 官方 cdn.syndication.twimg.com 与 pbs.twimg.com
+    try:
+        tweet = _fetch_x_syndication(tweet_id, timeout=15, proxy=proxy)
+    except Exception as syn_exc:
+        raise RuntimeError(f"{yt_error}（尝试读取 X 图文推文失败：{syn_exc}）") from syn_exc
+
+    if not isinstance(tweet, dict):
+        raise yt_error
+    note = (tweet.get("note_tweet") or {}).get("text")
+    full_text = str(note or tweet.get("text") or "").strip()
+    user = tweet.get("user") if isinstance(tweet.get("user"), dict) else {}
+    author = str(user.get("name") or user.get("screen_name") or "").strip()
+    if full_text:
+        _backfill_description(vid, full_text)
+    if author and vid:
+        try:
+            db.update(vid, author=author[:80])
+        except Exception:
+            pass
+
+    media_list = tweet.get("mediaDetails") or tweet.get("photos") or []
+    items = []
+    assets_dir = os.path.join(workdir, "assets")
+    for idx, media in enumerate(media_list, 1):
+        if not isinstance(media, dict):
+            continue
+        mtype = str(media.get("type") or "photo").lower()
+        img_url = str(media.get("media_url_https") or media.get("url") or "").strip()
+        if not img_url or mtype not in ("photo", "image"):
+            continue
+        ext = os.path.splitext(img_url.split("?", 1)[0])[1].lower()
+        if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+            ext = ".jpg"
+        rel = f"assets/x_photo_{idx}{ext}"
+        dst = os.path.join(workdir, rel)
+        try:
+            _download_x_image(img_url, dst, proxy=proxy)
+            items.append({
+                "id": f"image-{idx}",
+                "kind": "image",
+                "motion": "still",
+                "path": rel,
+                "order": idx,
+                "source_url": img_url,
+                "caption": str(media.get("ext_alt_text") or "").strip()[:200],
+            })
+        except Exception as img_exc:
+            log.warning("X 配图下载失败（%s）：%s", img_url, img_exc)
+
+    if not items:
+        if full_text:
+            raise RuntimeError("该 X 推文为纯文字帖（无视频与配图）；完整正文已无法作为媒体导入")
+        raise yt_error
+
+    title_line = (full_text.splitlines()[0] if full_text else f"X 图文 {tweet_id}")[:100]
+    manifest_payload = {
+        "kind": "image",
+        "title": title_line,
+        "description": full_text,
+        "items": items,
+    }
+    content_assets.write_manifest(workdir, manifest_payload)
+    return os.path.join(workdir, items[0]["path"])
+
+
+def download_generic(url, workdir, cfg, checkpoint=None, platform=""):
     exe = metadata.yt_dlp_exe()          # 第2批-2：复用 metadata 的实现
     if not exe:
         raise RuntimeError("未找到 yt-dlp")
 
     out_tpl = os.path.join(workdir, "source.%(ext)s")
-    cmd = [exe, "-f", cfg["download"].get("format", "bv*+ba/b"), "--no-playlist",
+    fmt = _ytdlp_quality_format(
+        _download_quality(),
+        (cfg.get("download") or {}).get("format", "bv*+ba/b"),
+    )
+    cmd = [exe, "-f", fmt, "--no-playlist",
            "-o", out_tpl, "--print", "after_move:filepath", url]
-    ck = cfg["download"].get("cookies_from_browser")
+    proxy = _download_proxy_setting(cfg)
+    if proxy and proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
+        cmd[1:1] = ["--proxy", proxy]
+    ck = _download_cookies_browser(cfg)
     if ck:
         cmd[1:1] = ["--cookies-from-browser", ck]
 
     p = run(cmd, 3600, checkpoint=checkpoint, kill_tree=True)
     if p.returncode != 0:
-        raise RuntimeError(f"下载失败：{(p.stderr or p.stdout or '')[-500:]}")
+        raise RuntimeError(_translate_ytdlp_error(p.stderr or p.stdout or "", platform=platform))
 
     printed = _printed_media_path(p.stdout)
     if printed:
@@ -1845,6 +2078,8 @@ def download(url, workdir, cfg, checkpoint=None, vid=None):
     platform = metadata.detect_platform(url)
     if platform == "douyin":
         return download_douyin(url, workdir, cfg, checkpoint, vid=vid), platform
+    if platform == "twitter":
+        return download_twitter(url, workdir, cfg, checkpoint, vid=vid), platform
     if platform == "bilibili" and _bit_download_ready():
         try:
             result = download_bili(url, workdir, cfg, checkpoint, vid=vid)
@@ -1863,7 +2098,7 @@ def download(url, workdir, cfg, checkpoint=None, vid=None):
                 db.update(vid, stage=stage)
                 events.publish(vid, {"type": "stage", "stage": stage})
             return result["path"], platform
-    return download_generic(url, workdir, cfg, checkpoint), platform
+    return download_generic(url, workdir, cfg, checkpoint, platform=platform), platform
 
 
 # ------------------------------------------------------------------ 音频
@@ -2439,6 +2674,13 @@ def process(vid):
                 and bool(cfg.get("ocr", {}).get("enabled", True)))
 
     ocr_on = visual_capable and ocr_current()
+    # 纯图片任务（无主视频）在默认“仅字幕转写”预设下若 OCR 与视觉全关，会静默产出空结果；
+    # 除非该任务明确做过单任务自定义，否则自动启用本地离线 OCR（不产生云端费用）。
+    if (content_kind == "image" and not video and manifest_images
+            and not ocr_on and not vision_on
+            and not v.get("options_customized")
+            and bool(cfg.get("ocr", {}).get("enabled", True))):
+        ocr_on = True
     # 未启用的视觉模块立即落 skipped，避免在下载/抽帧阶段误显示为“等待中”
     if not pure_audio:
         if not ocr_on:

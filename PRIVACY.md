@@ -76,11 +76,11 @@
 
 ---
 
-### 3.2 第三方 API 的数据条款
+### 3.2 第三方 API 与应用更新说明
 
 第三方服务商可能按其条款记录请求、做内容审核或用于服务改进。请在配置前阅读对应服务商的隐私政策与数据处理条款，并自行判断视频内容是否适合发送。你可以随时关闭相关开关、清空 API Key，回到纯本地模式。
 
-软件不内置自动更新：启动与运行时不向开发者服务器发起版本检查、心跳或使用统计。
+关于应用更新与模型/CLI 下载：应用不做任何遥测、心跳或使用统计；只有当你主动点击「检查更新」、或显式开启默认关闭的「自动更新」开关时，程序才会以只读方式向 GitHub Releases（`github.com/void-HaoNan/aivideo-studio`）查询最新版本号并在确认/空闲时下载安装包；当你主动下载本地 Whisper / 说话人分离模型或安装抖音/B站官方 CLI 时，程序会直接向对应开源托管源拉取文件。
 
 ---
 
@@ -102,13 +102,11 @@
 
 | 权限 | 用途 | 是否可读取浏览历史 | 是否上传数据 |
 |---|---|---|---|
-| `activeTab` | 你点击插件图标后临时读取**当前活动标签页**的 URL 与标题，判断是否为支持的视频页面，并在你提交时把链接交给本机服务 | 否，不申请 `history` | 否，只发给本机 |
-| `storage` | 只保存本机服务地址（`serverUrl`）、配对令牌（`pairToken`）、最近打开的任务编号（`currentTaskId`）与弹窗主题偏好（`consoleTheme`）；处理预设保存在本机服务的全局设置中，最近任务只在内存中缓存 3 秒 | 否 | 否，保存在浏览器本地 |
+| `activeTab` | 你点击插件图标后临时读取**当前活动标签页**的 URL 与标题，在弹窗本地规范化受支持页面链接，并在你提交时交给本机服务 | 否，不申请 `history` | 否，只发给本机 |
+| `storage` | 只保存本机服务地址（`serverUrl`）、配对令牌（`pairToken`）、最近打开的任务编号（`currentTaskId`）、弹窗主题偏好（`consoleTheme`）与非敏感处理开关缓存（不含最近任务或密钥）；最近任务只在内存中缓存 3 秒 | 否 | 否，保存在浏览器本地 |
 | `host_permissions` 中的 `http://127.0.0.1/*`、`http://localhost/*` | 与本机 `8000`–`8020` 服务通信（端口可配置） | 否 | 仅本机回环 |
-| `host_permissions` 中的视频站点域名 | 在哔哩哔哩、抖音、YouTube、X/Twitter 等页面注入内容脚本，读取当前视频页面的标题与规范化链接（不读取播放状态） | 否，只作用于当前打开的受支持页面 | 否 |
-| `content_scripts` | 在受支持视频页面运行 `sites.js` / `content.js`，响应插件弹窗的“检查页面/提交任务”请求 | 否 | 否 |
 
-插件**不申请**：`tabs`、`history`、`cookies`、`webRequest`、`downloads`、`bookmarks`、`management`、`nativeMessaging`、`<all_urls>` 或任何远程代码执行权限。
+插件**不申请**任何第三方网站 `host_permissions` 或 `content_scripts`，也**不申请**：`tabs`、`history`、`cookies`、`webRequest`、`downloads`、`bookmarks`、`management`、`nativeMessaging`、`<all_urls>` 或任何远程代码执行权限。
 
 ### 5.2 插件的数据流
 
@@ -223,7 +221,7 @@ The desktop app binds only to `127.0.0.1` (ports 8000–8020), validates Host/Or
 
 User data is stored under `%LOCALAPPDATA%\AIVideoStudio` (or the directory you configure), including a dedicated `browser_profile` directory used by the visible Edge window for Douyin imports, which may retain platform login cookies and browsing history and can be deleted as a whole. You can delete individual tasks, clean completed media, clear API keys, remove the whole data directory, or uninstall; the installer asks whether to keep the data directory. Deleting local data does not delete copies already received by third-party providers.
 
-The app has no account system, license server, activation check or purchase telemetry. It does not auto-update or contact the developer's servers.
+The app has no account system, license server, activation check or purchase telemetry. Update checks to GitHub Releases run only when you click "Check for Updates" or explicitly enable the opt-in auto-update switch (off by default); no analytics or telemetry are sent.
 
 On first launch, a local setup wizard runs before the main window opens: privacy and copyright confirmations, an environment check and optional cloud configuration are completed there, and the main window is not opened automatically until setup is marked complete when the native wizard is available; without the optional Qt component the app falls back to the browser UI with a setup reminder. The same wizard can be reopened from the tray menu. The in-app sponsorship entry is a voluntary way to support maintenance: it changes no features, unlocks nothing, and only stores a marker in local browser storage. The app does not process payment details, store transaction records or upload that marker.
 
@@ -233,7 +231,7 @@ Contact: the deepest voluntary sponsorship tier in the app reveals the author's 
 
 ## 11. 联系方式
 
-- 公开源码仓库地址尚待发布（见 `README.md`）；当前以发布页的说明为准；
+- 公开源码仓库：`https://github.com/void-HaoNan/aivideo-studio`；
 - 作者联系方式：应用内赞助页最深一档展示作者手机 13402897089 与 QQ 2190344209（作者已批准公开）；
 - 商业授权与隐私问题：请通过上述手机 / QQ 或发布页说明联系权利人；
 - 我们会在合理期限内回复与本政策相关的问题。

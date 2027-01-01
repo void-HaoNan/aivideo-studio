@@ -187,7 +187,19 @@
           <option value="4k">4K</option>
         </select>
       </div>
-      <p class="hintline" id="setDownloadQualityHint">当前视频不支持所选画质时自动逐级回退到可用画质</p>
+      <p class="hintline" id="setDownloadQualityHint">对 B站、YouTube、X 均生效；当前视频不支持所选画质时自动逐级回退到可用画质</p>
+      <div class="field-row">
+        <div class="field"><label for="setDownloadProxy">下载代理（可选）</label><input id="setDownloadProxy" name="download_proxy" type="text" autocomplete="off" spellcheck="false" placeholder="如 http://127.0.0.1:7890" /></div>
+        <div class="field"><label for="setDownloadCookiesBrowser">浏览器 Cookie（可选）</label>
+          <select id="setDownloadCookiesBrowser" name="download_cookies_browser">
+            <option value="">不读取（默认）</option>
+            <option value="edge">Microsoft Edge</option>
+            <option value="chrome">Google Chrome</option>
+            <option value="firefox">Firefox</option>
+          </select>
+        </div>
+      </div>
+      <p class="hintline">仅在访问 YouTube 人机验证/年龄限制或 X 登录墙时按需启用；默认关闭，绝不自动读取浏览器 Cookie。</p>
     </div>
 
     <div class="sec accent sec-subs">字幕与翻译</div>
@@ -439,7 +451,7 @@
         <figure class="qr-item"><img src="/pay-wechat.png" alt="微信收款码" loading="lazy" /><figcaption>微信支付</figcaption></figure>
         <figure class="qr-item"><img src="/pay-alipay.png" alt="支付宝收款码" loading="lazy" /><figcaption>支付宝</figcaption></figure>
       </div>
-      <p class="hintline sponsor-amount" id="sponsorAmount">请支付 <b>¥19.9</b></p>
+      <p class="hintline sponsor-amount" id="sponsorAmount">建议自愿赞助 <b>¥19.9</b>（金额随意）</p>
       <div class="sponsor-actions" id="sponsorActions">
         <button class="btn" id="sponsorConfirm" type="button">我已完成赞助</button>
         <button class="btn ghost" id="sponsorReset" type="button" hidden>撤回本机赞助记录</button>
@@ -463,7 +475,7 @@
     <div class="sec accent sec-ext">插件配对</div>
     <div class="card" id="extensionGate">
       <div class="setting-row"><span title="视频信息提取台插件配对">插件配对</span><button class="btn ghost" id="setExtensionToken" type="button" aria-label="生成插件配对码">生成配对码</button></div>
-      <div class="field" id="extensionPairField" hidden><label for="extensionPairCode">插件配对码（仅本次显示）</label><input id="extensionPairCode" readonly /></div>
+      <div class="field" id="extensionPairField" hidden><label for="extensionPairCode">插件配对码（仅本次显示）</label><div class="field-inline"><input id="extensionPairCode" readonly /><button class="btn ghost" id="extensionPairCopy" type="button">复制</button></div></div>
       <p class="hintline stop-path" id="extensionStopPath">插件配对本机服务。从右下角托盘退出，或从开始菜单点击「视频信息提取台 停止服务」。关闭浏览器窗口不会停止后台服务。</p>
     </div>
   </section>
@@ -534,6 +546,7 @@
         <button type="button" class="vf-pill" data-vf="ocr" aria-pressed="false">仅画面文字</button>
         <button type="button" class="vf-pill" data-vf="visual" aria-pressed="false">仅画面语义</button>
         <button type="button" class="vf-pill" data-vf="fused" aria-pressed="false">语音+画面融合</button>
+        <button type="button" class="vf-pill vf-scope" id="visualScopeToggle" aria-pressed="false" hidden>仅当前素材</button>
       </div>
       <div class="pane-search-row">
         <input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="搜索字幕转写…" aria-label="搜索当前面板" />
@@ -562,7 +575,7 @@
       <button class="btn ghost sum-tool-btn" id="qaClear" type="button" hidden>清空记录</button>
     </div>
     <div class="scroll" id="sumBody"><div class="empty" id="sumEmpty">选中任务后点击「生成总结」<br>由大模型总结要点与实体</div></div>
-    <div class="scroll" id="qaBody" hidden><div class="empty">切换到「追问对话」后向当前视频提问</div></div>
+    <div class="scroll" id="qaBody" hidden><div class="empty">选中任务后即可向当前视频提问</div></div>
     <div class="qa-status" id="qaStatus" hidden data-state="idle">
       <span class="qa-status-dot" aria-hidden="true"></span>
       <span class="qa-status-text" id="qaStatusText" role="status" aria-live="polite"></span>
@@ -583,6 +596,7 @@
 <dialog class="app-dialog wide glass-panel" id="setupConfirmDialog" aria-labelledby="setupConfirmTitle">
   <h2 id="setupConfirmTitle">隐私与版权确认</h2>
   <p class="dialog-description">本软件默认纯本地运行：视频、字幕与总结保存在本机。只有在你主动配置云端 API（AI 总结、云端字幕转写、画面语义转写或官方搜索 API）时，相关文本或抽帧才会发送给对应服务商，并按其条款计费与处理。</p>
+  <p class="dialog-description">手动点击「检查更新」或显式开启默认关闭的「自动更新」时，仅向 GitHub Releases 查询新版本，无任何遥测与统计。</p>
   <p class="dialog-description">请仅导入你拥有或已获得授权的内容，不得用于侵权、隐私侵害或其他违法用途。</p>
   <label class="compliance-ack"><input type="checkbox" id="setupConfirmPrivacy" /><span>我已阅读并知晓上述说明（本地优先，云端能力可选）</span></label>
   <label class="compliance-ack"><input type="checkbox" id="setupConfirmCopyright" /><span>我确认只导入自己拥有或已获得授权的内容</span></label>
@@ -699,18 +713,18 @@
 <dialog class="app-dialog wide" id="batchDialog" aria-labelledby="batchTitle">
   <form id="batchForm">
     <h2 id="batchTitle">批量导入</h2>
-    <p class="dialog-description">每行粘贴一条链接，或把本地视频文件拖到下方区域；单次最多 50 条。</p>
-    <div class="field"><label for="batchUrls">视频链接（每行一条）</label><textarea id="batchUrls" rows="4" spellcheck="false" placeholder="https://www.bilibili.com/video/BV…&#10;D:\\videos\\lesson.mp4"></textarea></div>
-    <div class="batch-drop" id="batchDrop" tabindex="0" aria-label="拖拽本地视频文件到这里">
-      拖拽本地视频文件到这里，或
+    <p class="dialog-description">每行粘贴一条链接，或把本地视频/音频/图片文件拖到下方区域；单次最多 50 条。</p>
+    <div class="field"><label for="batchUrls">链接或路径（每行一条）</label><textarea id="batchUrls" rows="4" spellcheck="false" placeholder="https://www.bilibili.com/video/BV…&#10;https://www.youtube.com/playlist?list=…&#10;D:\\videos\\lesson.mp4"></textarea></div>
+    <div class="batch-drop" id="batchDrop" tabindex="0" aria-label="拖拽本地视频、音频或图片文件到这里">
+      拖拽本地视频/音频/图片文件到这里，或
       <button class="btn ghost" id="batchPick" type="button">选择本地文件</button>
-      <input id="batchFiles" type="file" accept="video/*,audio/*" multiple hidden />
+      <input id="batchFiles" type="file" accept="video/*,audio/*,image/*" multiple hidden />
       <div class="hintline" id="batchLastDir"></div>
       <div class="upload-status" id="uploadStatus" role="status" aria-live="polite"></div>
     </div>
     <div class="field-inline">
       <button class="btn ghost" id="batchPlaylist" type="button">解析分 P / 合集</button>
-      <span class="hintline">支持 B 站多 P / 合集链接</span>
+      <span class="hintline">支持 B站分 P / 合集 与 YouTube 播放列表</span>
     </div>
     <div class="batch-options-strip" id="batchOptionsStrip" role="status"></div>
     <div class="playlist-box" id="playlistBox" hidden></div>
@@ -751,6 +765,7 @@
   <button class="media-lightbox-btn media-lightbox-prev" id="mediaLightboxPrev" type="button" aria-label="上一张"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
   <button class="media-lightbox-btn media-lightbox-next" id="mediaLightboxNext" type="button" aria-label="下一张"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
   <img class="media-lightbox-img" id="mediaLightboxImg" alt="" />
+  <div class="media-lightbox-caption" id="mediaLightboxCaption" hidden></div>
   <div class="media-lightbox-counter" id="mediaLightboxCounter" role="status" aria-live="polite">1/1</div>
 </dialog>
 

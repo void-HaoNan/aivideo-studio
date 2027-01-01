@@ -329,8 +329,15 @@ function friendlyError(error) {
 
 function extensionOrigin() {
   try {
-    const id = typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime.id : "";
-    return id ? `chrome-extension://${id}` : "";
+    if (typeof chrome !== "undefined" && chrome.runtime) {
+      if (typeof chrome.runtime.getURL === "function") {
+        const origin = new URL(chrome.runtime.getURL("")).origin;
+        if (origin && origin !== "null") return origin;
+      }
+      const id = chrome.runtime.id || "";
+      return id ? `chrome-extension://${id}` : "";
+    }
+    return "";
   } catch {
     return "";
   }
@@ -481,9 +488,23 @@ function restoreCachedTheme() {
   } catch (error) { /* 缓存不可用时保持默认主题 */ }
 }
 
-// 处理中服务端响应慢时，弹窗不能整面板禁用干等：先用上次缓存的设置/最近任务
-// 立即恢复可点击状态，再后台拉取新鲜数据覆盖。
+// 处理中服务端响应慢时，弹窗不能整面板禁用干等：先用上次缓存的非敏感设置
+// 立即恢复可点击状态，再后台拉取新鲜数据覆盖（绝不缓存 recent_tasks 或任何密钥）。
 const SETTINGS_CACHE_KEY = "consoleSettingsCache";
+function pickCacheableSettings(settings) {
+  if (!settings || typeof settings !== "object") return null;
+  return {
+    task_preset: settings.task_preset,
+    asr_enabled: Boolean(settings.asr_enabled),
+    ocr_enabled: Boolean(settings.ocr_enabled),
+    vision_enabled: Boolean(settings.vision_enabled),
+    diarization_enabled: Boolean(settings.diarization_enabled),
+    ui_theme: settings.ui_theme || "",
+    ui_accent: settings.ui_accent || "",
+    extension_origin: settings.extension_origin || "",
+    extension_token_set: settings.extension_token_set === true,
+  };
+}
 async function restoreCachedSettings() {
   try {
     if (settingsLoaded) return;
@@ -492,7 +513,6 @@ async function restoreCachedSettings() {
     if (!cached || typeof cached !== "object" || settingsLoaded) return;
     applyGlobalSettings(cached);
     applyConsoleTheme(cached.ui_theme, cached.ui_accent);
-    renderRecent(recentItems(cached.recent_tasks));
     settingsLoaded = true;
     if (settingsPaired(cached)) clearPairingRequirement();
     updateSummary();
@@ -690,8 +710,11 @@ async function loadGlobalSettings(options) {
     applyConsoleTheme(settings.ui_theme, settings.ui_accent);
     renderRecent(Array.isArray(settings.recent_tasks) ? settings.recent_tasks : []);
     settingsLoaded = true;
-    try { chrome.storage.local.set({[SETTINGS_CACHE_KEY]: settings}).catch(() => {}); }
-    catch (error) { /* 缓存写入失败不影响本次加载 */ }
+    const safeCache = pickCacheableSettings(settings);
+    if (safeCache) {
+      try { chrome.storage.local.set({[SETTINGS_CACHE_KEY]: safeCache}).catch(() => {}); }
+      catch (error) { /* 缓存写入失败不影响本次加载 */ }
+    }
     if (settingsPaired(settings)) clearPairingRequirement();
     else requirePairing(PAIRING_REQUIRED_TEXT);
     clearLoadingStatus();
@@ -790,6 +813,8 @@ function bindEvents() {
         $("#reprocess").hidden = true;
         $("#reprocess").dataset.id = "";
       }
+      refreshRecent(false);
+      notifyPageStatus();
     } catch (error) {
       const message = friendlyError(error);
       if (isUnpairedError(error)) requirePairing(message);
@@ -818,6 +843,8 @@ function bindEvents() {
       await rememberTask(next);
       setStatus(`已开始重新处理任务 ${next}`, "ok");
       $("#reprocess").hidden = true;
+      refreshRecent(false);
+      notifyPageStatus();
     } catch (error) {
       const message = friendlyError(error);
       if (isUnpairedError(error)) requirePairing(message);
@@ -850,10 +877,21 @@ function bindEvents() {
     chrome.tabs.create({url: consoleUrl("")});
   });
 
+  const statusEl = $("#status");
+  if (statusEl) {
+    statusEl.addEventListener("click", () => {
+      if (statusEl.dataset.tone === "error") setStatus("");
+    });
+  }
+
   $("#pair").addEventListener("click", async () => {
     if (pairing) return;
     const token = $("#pairToken").value.trim();
-    if (!token) return;
+    if (!token) {
+      setStatus("请先粘贴从视频信息提取台生成的配对码", "error");
+      $("#pairToken").focus();
+      return;
+    }
     pairing = true;
     $("#pair").disabled = true;
     try {
@@ -905,6 +943,25 @@ async function loadCurrentVideo() {
     updateSummary();
     return;
   }
+  // 优先通过 activeTab 返回的 tab.url / tab.title 本地规范化，无需向第三方页面注入内容脚本。
+  if (tab && tab.url && typeof VideoSites === "object" && VideoSites
+      && typeof VideoSites.canonicalize === "function") {
+    const canonical = VideoSites.canonicalize(tab.url);
+    if (!canonical) {
+      currentVideo = null;
+      $("#video").textContent = UNSUPPORTED_PAGE_TEXT;
+      updateSummary();
+      return;
+    }
+    let host = "";
+    try { host = new URL(tab.url).hostname; } catch {}
+    currentVideo = {url: canonical, title: tab.title || canonical, platform: host};
+    $("#video").textContent = currentVideo.title;
+    notifyPageStatus();
+    updateSummary();
+    return;
+  }
+  // 兼容旧测试替身：当模拟环境未提供 tab.url 时回退消息通道
   try {
     const info = await withTimeout(
       chrome.tabs.sendMessage(tab.id, {type: "GET_VIDEO_INFO"}),

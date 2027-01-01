@@ -437,6 +437,15 @@ def _transcript_lines(timeline):
     return lines
 
 
+def _block_tag(block):
+    start = _get(block, "start")
+    if start is None or start == "":
+        label = _single_line(_get(block, "source_label"))
+        if label:
+            return label
+    return _clock_short(start)
+
+
 def _ocr_lines(timeline):
     blocks = _items((timeline or {}).get("ocr"))
     lines = ["## 画面文字", ""]
@@ -447,7 +456,7 @@ def _ocr_lines(timeline):
         parts = [part for part in parts if part]
         if not parts:
             continue
-        lines.append(f"- [{_clock_short(_get(block, 'start'))}] {parts[0]}")
+        lines.append(f"- [{_block_tag(block)}] {parts[0]}")
         for cont in parts[1:]:
             lines.append(f"  {cont}")
         found = True
@@ -465,7 +474,7 @@ def _visual_lines(timeline):
         frame = _single_line(_get(block, "frame"))
         if not text and not verbatim:
             continue
-        line = f"- [{_clock_short(_get(block, 'start'))}] {text or verbatim}"
+        line = f"- [{_block_tag(block)}] {text or verbatim}"
         extras = []
         if verbatim and verbatim != text:
             extras.append(f"原文：{verbatim}")
@@ -503,6 +512,10 @@ def export_markdown(video, timeline, summary):
         meta.append("标签：" + "、".join(tags))
     if meta:
         lines.extend([" > ".join(meta), ""])
+
+    desc = _text(_get(video, "description"))
+    if desc:
+        lines.extend(["## 作品简介", "", desc, ""])
 
     lines.extend(_summary_lines(summary, entities))
     lines.extend(_transcript_lines(timeline))

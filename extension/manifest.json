@@ -3,22 +3,12 @@
   "name": "视频信息提取台插件",
   "version": "2.1.2",
   "minimum_chrome_version": "116",
-  "description": "按用户选择的处理方式，将当前视频交给本机视频信息提取台。",
+  "homepage_url": "https://github.com/void-HaoNan/aivideo-studio",
+  "description": "将当前受支持的视频页面交给本机「视频信息提取台」进行本地字幕转写与笔记整理。",
   "permissions": ["activeTab", "storage"],
   "host_permissions": [
-    "http://127.0.0.1:8000/*",
     "http://127.0.0.1/*",
-    "http://localhost/*",
-    "https://*.bilibili.com/*",
-    "https://*.b23.tv/*",
-    "https://*.bili2233.cn/*",
-    "https://*.douyin.com/*",
-    "https://*.iesdouyin.com/*",
-    "https://*.youtube.com/*",
-    "https://youtu.be/*",
-    "https://*.youtube-nocookie.com/*",
-    "https://*.x.com/*",
-    "https://*.twitter.com/*"
+    "http://localhost/*"
   ],
   "icons": {
     "16": "icons/brand-16.png",
@@ -35,22 +25,5 @@
       "128": "icons/brand-128.png"
     }
   },
-  "background": {"service_worker": "service-worker.js"},
-  "content_scripts": [{
-    "matches": [
-      "https://*.bilibili.com/*",
-      "https://*.b23.tv/*",
-      "https://*.bili2233.cn/*",
-      "https://*.douyin.com/*",
-      "https://*.iesdouyin.com/*",
-      "https://*.youtube.com/*",
-      "https://youtu.be/*",
-      "https://*.youtube-nocookie.com/*",
-      "https://*.x.com/*",
-      "https://*.twitter.com/*"
-    ],
-    "js": ["sites.js", "content.js"],
-    "all_frames": false,
-    "run_at": "document_idle"
-  }]
+  "background": {"service_worker": "service-worker.js"}
 }

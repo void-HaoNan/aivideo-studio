@@ -1320,14 +1320,24 @@ globalThis.__v2scenarios = {
       attr: row ? row.getAttribute('data-frame') : null,
       count: v2all('#pane .visual-row[data-frame]').length
     };
+    const thumbBtn = row ? row.querySelector('.visual-thumb') : null;
+    const thumbImg = thumbBtn ? thumbBtn.querySelector('img') : null;
     if (row) v2fire(row, 'mouseenter', {});
-    const preview = {
-      hidden: v2q('#framePreview').hidden,
-      src: v2q('#framePreviewImg').getAttribute('src')
+    const hoverHidden = v2q('#framePreview').hidden;
+    if (thumbBtn && thumbBtn.onclick) thumbBtn.onclick({stopPropagation() {}});
+    const lightbox = {
+      open: !!(v2q('#mediaLightbox') && v2q('#mediaLightbox').open),
+      src: v2q('#mediaLightboxImg').getAttribute('src')
     };
-    if (row) v2fire(row, 'mouseleave', {});
-    const afterLeave = v2q('#framePreview').hidden;
-    return { frames, preview, afterLeave };
+    if (v2q('#mediaLightboxClose') && v2q('#mediaLightboxClose').onclick) v2q('#mediaLightboxClose').onclick();
+    const afterClose = !(v2q('#mediaLightbox') && v2q('#mediaLightbox').open);
+    return {
+      frames,
+      thumbSrc: thumbImg ? thumbImg.getAttribute('src') : null,
+      hoverHidden,
+      lightbox,
+      afterClose
+    };
   },
 
   async v2_frames_cycle() {
@@ -1341,7 +1351,7 @@ globalThis.__v2scenarios = {
     if (card) card.getBoundingClientRect = () => ({top: 80, bottom: 720, left: 0, right: 800, width: 800, height: 640});
     if (row) row.getBoundingClientRect = () => ({top: 300, bottom: 340, left: 20, right: 780, width: 760, height: 40});
     const src = () => v2q('#framePreviewImg').getAttribute('src');
-    if (row) v2fire(row, 'mouseenter', {});
+    if (row) showFramePreview(row.dataset.frame, row, row.dataset.frameKind);
     const initial = src();
     globalThis.__app.tickIntervals();
     const second = src();
@@ -1350,7 +1360,7 @@ globalThis.__v2scenarios = {
     globalThis.__app.tickIntervals();
     const wrapped = src();
     const timerMs = globalThis.__app.intervalSpecs().filter(ms => ms === 700);
-    if (row) v2fire(row, 'mouseleave', {});
+    hideFramePreview();
     const stopped = src();
     globalThis.__app.tickIntervals();
     return {
@@ -2476,15 +2486,17 @@ globalThis.__v2scenarios = {
     byAsset['4'] = await pick(3);
     const previewFor = async row => {
       if (!row) return null;
-      v2fire(row, 'mouseenter', {});
+      showFramePreview(row.dataset.frame, row, row.dataset.frameKind);
       await v2flush(2);
-      return {
+      const out = {
         img: v2q('#framePreviewImg').getAttribute('src'),
         imgHidden: v2q('#framePreviewImg').hidden,
         video: v2q('#framePreviewVideo').getAttribute('src'),
         videoHidden: v2q('#framePreviewVideo').hidden,
         placement: v2q('#framePreview').dataset.placement || ''
       };
+      hideFramePreview();
+      return out;
     };
     const selectAssetRow = async index => {
       const thumb = v2all('#assetStrip .asset-thumb')[index];
@@ -2558,12 +2570,12 @@ globalThis.__v2scenarios = {
     image.naturalWidth = 1280;
     image.naturalHeight = 720;
     rect(rows[0], 400, 40);
-    v2fire(rows[0], 'mouseenter', {});
+    showFramePreview(rows[0].dataset.frame, rows[0], rows[0].dataset.frameKind);
     v2fire(image, 'load', {});
     const above = read();
     paneRect = {top: 100, bottom: 200, left: 0, right: 800, width: 800, height: 100, x: 0, y: 100};
     rect(rows[1], 110, 40);
-    v2fire(rows[1], 'mouseenter', {});
+    showFramePreview(rows[1].dataset.frame, rows[1], rows[1].dataset.frameKind);
     v2fire(image, 'load', {});
     const nearTop = read();
     paneRect = {top: 100, bottom: 700, left: 0, right: 800, width: 800, height: 600, x: 0, y: 100};
@@ -2571,7 +2583,7 @@ globalThis.__v2scenarios = {
     v2fire(pane, 'scroll', {});
     v2fire(image, 'load', {});
     const afterScroll = read();
-    v2fire(rows[1], 'mouseleave', {});
+    hideFramePreview();
     const afterLeave = read();
     return {above, nearTop, afterScroll, afterLeave};
   },
@@ -6921,9 +6933,12 @@ class FrontendV2Test(unittest.TestCase):
         r = self.run_scenario("v2_frames_preview", cfg)
         self.assertEqual(r["frames"]["count"], 1)
         self.assertEqual(r["frames"]["attr"], "/api/videos/v1/frames/f_00001.jpg")
-        self.assertFalse(r["preview"]["hidden"], "悬停画面行应显示帧预览")
-        self.assertEqual(r["preview"]["src"], "/api/videos/v1/frames/f_00001.jpg")
-        self.assertTrue(r["afterLeave"])
+        self.assertEqual(r["thumbSrc"], "/api/videos/v1/frames/f_00001.jpg",
+                         "画面行左侧应固定显示对应抽帧缩略图")
+        self.assertTrue(r["hoverHidden"], "悬停画面行不得弹出遮挡文字的浮窗")
+        self.assertTrue(r["lightbox"]["open"], "点击左侧缩略图应打开大图灯箱")
+        self.assertEqual(r["lightbox"]["src"], "/api/videos/v1/frames/f_00001.jpg")
+        self.assertTrue(r["afterClose"])
 
     def test_frame_preview_cycles_only_frames_inside_current_row_interval(self):
         data = dict(FIXTURE_DATA)

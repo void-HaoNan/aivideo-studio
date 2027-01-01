@@ -21,23 +21,22 @@
 
 | 权限 | 具体用途 | 是否读取浏览历史 | 是否上传到开发者 |
 |---|---|---|---|
-| `activeTab` | 你点击插件图标后，临时读取**当前活动标签页**的 URL 与标题，判断是否为支持的视频页面 | 否 | 否 |
-| `storage` | 保存本机服务地址（`serverUrl`）、配对令牌（`pairToken`）、最近打开的任务编号（`currentTaskId`）与弹窗主题偏好（`consoleTheme`）；最近任务列表每次打开弹窗时从本机服务读取，不写入浏览器存储 | 否 | 否，仅浏览器本地 |
+| `activeTab` | 你点击插件图标后，临时读取**当前活动标签页**的 URL 与标题，在弹窗内本地校验并规范化受支持页面的链接 | 否 | 否 |
+| `storage` | 保存本机服务地址（`serverUrl`）、配对令牌（`pairToken`）、最近打开的任务编号（`currentTaskId`）、弹窗主题偏好（`consoleTheme`）与非敏感处理开关缓存（`consoleSettingsCache`，不含最近任务或密钥）；最近任务列表每次打开弹窗时从本机服务实时读取，不写入浏览器存储 | 否 | 否，仅浏览器本地 |
 | `http://127.0.0.1/*`、`http://localhost/*` | 与本机 `8000`–`8020` 服务通信；自动检测时也尝试 `8080`、`8081`、`8888`、`9000` 备用端口 | 否 | 仅本机回环 |
-| `https://*.bilibili.com/*`、`*.douyin.com/*`、`*.youtube.com/*`、`*.x.com/*`、`*.twitter.com/*` 等视频站点 | 在受支持页面的**顶层文档**注入内容脚本，读取当前页面标题与规范化视频链接，响应你的操作；不进入 iframe | 否，只作用于当前页面 | 否 |
 
-插件**不申请**：`tabs`、`history`、`cookies`、`webRequest`、`downloads`、`bookmarks`、`management`、`nativeMessaging`、`<all_urls>`、`scripting` 的任意代码执行权限或远程代码权限。
+插件**不申请**任何第三方网站 `host_permissions`，也**不注入**任何 `content_scripts`；不申请 `tabs`、`history`、`cookies`、`webRequest`、`downloads`、`bookmarks`、`management`、`nativeMessaging`、`<all_urls>`、`scripting` 或远程代码权限。
 
-> 权限最小化说明：`activeTab` 只在用户点击插件图标后临时授予，插件没有遍历全部标签页或读取历史记录的能力。Manifest 的 `host_permissions` 只覆盖明确列出的视频平台与回环地址，不使用通配全部网站的 `<all_urls>`。
+> 权限最小化说明：`activeTab` 只在用户点击插件图标后临时授予，插件没有遍历全部标签页、后台读取网页或读取浏览历史的能力。Manifest 的 `host_permissions` 仅包含本机回环地址 `127.0.0.1` 与 `localhost`。
 
 ---
 
 ## 3. 数据处理流程
 
-1. 你点击插件图标打开弹窗时，`activeTab` 临时授予插件读取当前活动标签页的 URL 与标题；支持页面由**顶层文档**中的内容脚本返回规范化后的视频链接（不读取 iframe）；
+1. 你点击插件图标打开弹窗时，`activeTab` 临时授予插件读取当前活动标签页的 URL 与标题，弹窗在本地完成链接规范化，不向网页注入脚本；
 2. 弹窗打开时会向本机服务查询该页面 URL 是否已在任务列表中（读取最近 100 条任务用于匹配，用于图标徽标与“已处理”提示）；这一步不创建任务；
 3. **只有你点击“处理当前视频”后**，插件才向 `127.0.0.1` / `localhost` 的本机服务发送该页面 URL 与你选择的处理预设；
-4. 桌面程序在本机完成下载、转写、OCR、总结与存储；
+4. 桌面程序在本机完成字幕转写、画面文字识别、学习笔记整理与本地存储；
 5. 弹窗每次打开都会从本机服务读取全局处理设置，并用 `/api/videos` 返回的最近 100 条任务匹配当前页面；最近任务最多展示 5 条（列表默认完整显示 3 条，其余滚动查看）。这些任务数据只在内存中缓存 3 秒，不写入浏览器 `storage`。
 
 插件不会：
@@ -108,9 +107,9 @@
 
 **AIVideoStudio Helper — Privacy Policy (Summary)**
 
-This extension has a single purpose: send the **current supported video page** to the locally running AIVideoStudio desktop app when you click “Submit”. It requests only `activeTab` and `storage`, plus loopback and listed video-site host permissions. It does **not** request `history`, `cookies`, `webRequest`, `<all_urls>` or remote-code permissions.
+This extension has a single purpose: send the **current supported video page** to the locally running AIVideoStudio desktop companion app for local transcription and note-taking when you click “Submit”. It requests only `activeTab`, `storage`, and loopback host permissions (`http://127.0.0.1/*`, `http://localhost/*`). It injects **no content scripts** into third-party websites and requests **no third-party site host permissions**, `tabs`, `history`, `cookies`, `webRequest`, `<all_urls>` or remote-code permissions.
 
-The extension does **not collect browsing history**, does **not upload data to the developer**, and contains **no telemetry, analytics or ads**. When you open the popup it reads the active tab's URL/title, asks the local service whether that URL has already been processed (the latest 100 tasks are read for matching, cached in memory for 3 seconds and never written to browser storage), and shows up to five recent tasks fetched from the local service. Data is sent only to `127.0.0.1` / `localhost` (default port 8000; auto-detection covers 8000–8020 plus 8080/8081/8888/9000). Only `serverUrl`, `pairToken`, `currentTaskId` and `consoleTheme` are stored in browser `storage`; processing presets live in the local service's global settings, and removing the extension clears its stored keys. Before saving a manually entered server address, the extension verifies `/healthz` service identity so the pairing token is never sent to an unrelated program on the same port.
+The extension does **not collect browsing history**, does **not upload data to the developer**, and contains **no telemetry, analytics or ads**. When you open the popup it reads the active tab's URL/title via `activeTab`, asks the local service whether that URL has already been processed (the latest 100 tasks are read for matching, cached in memory for 3 seconds and never written to browser storage), and shows up to five recent tasks fetched from the local service. Data is sent only to `127.0.0.1` / `localhost` (default port 8000; auto-detection covers 8000–8020 plus 8080/8081/8888/9000). Only `serverUrl`, `pairToken`, `currentTaskId`, `consoleTheme`, and non-sensitive UI preset toggles (`consoleSettingsCache`, excluding task history and API keys) are stored in browser `storage`. Removing the extension clears all stored keys. Before saving a manually entered server address, the extension verifies `/healthz` service identity so the pairing token is never sent to an unrelated program on the same port.
 
 The desktop app performs all processing locally by default. Only when you enable and configure a third-party feature (Doubao cloud ASR, LLM summarization, vision understanding or web search) does the desktop app send the necessary data directly to the provider you selected, using your own API key (BYOK). The developer does not receive that data.
 

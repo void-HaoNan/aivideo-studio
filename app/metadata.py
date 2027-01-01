@@ -563,6 +563,106 @@ def parse_bilibili_playlist(raw: str, timeout: int = 25) -> dict:
     return single
 
 
+def _youtube_entry_url(entry):
+    for key in ("webpage_url", "original_url", "url"):
+        value = str(entry.get(key) or "").strip()
+        if value.startswith(("http://", "https://")):
+            return value
+        if re.fullmatch(r"[-_A-Za-z0-9]{6,20}", value):
+            return f"https://www.youtube.com/watch?v={value}"
+    entry_id = str(entry.get("id") or "").strip()
+    if entry_id and re.fullmatch(r"[-_A-Za-z0-9]{6,20}", entry_id):
+        return f"https://www.youtube.com/watch?v={entry_id}"
+    return ""
+
+
+def parse_youtube_playlist(raw: str, timeout: int = 25) -> dict:
+    """识别 YouTube 播放列表链接（含 watch?v=...&list=...），异常降级为单条目。"""
+    share = clean_share_text(raw or "")
+    raw_url = (share["url"] or (raw or "").strip()).strip()
+    canonical = normalize_url(raw_url)
+    fallback_title = (share["title"] or os.path.basename(canonical or raw_url) or "YouTube 视频")[:120]
+    single = {
+        "is_collection": False,
+        "title": fallback_title,
+        "items": [{"index": 1, "title": fallback_title,
+                   "url": canonical or raw_url, "duration": 0.0}],
+    }
+    if detect_platform(raw_url) != "youtube" or not raw_url.startswith(("http://", "https://")):
+        return single
+    try:
+        parts = urllib.parse.urlsplit(raw_url)
+        query = urllib.parse.parse_qs(parts.query, keep_blank_values=False)
+        list_id = (query.get("list") or [""])[0].strip()
+    except ValueError:
+        list_id = ""
+    if not list_id:
+        return single
+    playlist_url = f"https://www.youtube.com/playlist?list={urllib.parse.quote(list_id)}"
+    exe = yt_dlp_exe()
+    if not exe:
+        return single
+    try:
+        proc = subprocess.run(
+            [exe, "--flat-playlist", "-J", "--skip-download", "--no-warnings",
+             playlist_url],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore",
+            timeout=timeout, **_subprocess_kwargs())
+        if proc.returncode == 0 and (proc.stdout or "").strip().startswith("{"):
+            info = json.loads(proc.stdout)
+            entries = info.get("entries") if isinstance(info, dict) else None
+            items = []
+            for position, entry in enumerate(entries or [], 1):
+                if not isinstance(entry, dict):
+                    continue
+                item_url = _youtube_entry_url(entry)
+                if not item_url:
+                    continue
+                title = (clean_title(str(entry.get("title") or ""))
+                         or f"视频 {position}")
+                items.append({
+                    "index": position,
+                    "title": title[:120],
+                    "url": item_url,
+                    "duration": _numeric_duration(entry.get("duration")),
+                })
+            if items:
+                title = clean_title(str(info.get("title") or "")) or fallback_title
+                return {
+                    "is_collection": True,
+                    "title": title[:120],
+                    "items": items,
+                }
+    except Exception:
+        pass
+    return single
+
+
+def parse_playlist(raw: str, timeout: int = 25) -> dict:
+    """统一分 P / 合集解析：支持 B 站分 P/合集 与 YouTube 播放列表。"""
+    share = clean_share_text(raw or "")
+    target = (share["url"] or (raw or "").strip()).strip()
+    if detect_platform(target) == "youtube":
+        return parse_youtube_playlist(raw, timeout=timeout)
+    return parse_bilibili_playlist(raw, timeout=timeout)
+
+
+def _ytdlp_network_args():
+    """从本机设置读取可选下载代理与浏览器 Cookie（未配置或无数据库时为空）。"""
+    args = []
+    try:
+        import db as _db
+        proxy = str(_db.get_setting("download_proxy", "") or "").strip()
+        browser = str(_db.get_setting("download_cookies_browser", "") or "").strip().lower()
+        if proxy and proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
+            args.extend(["--proxy", proxy])
+        if browser in ("edge", "chrome", "firefox"):
+            args.extend(["--cookies-from-browser", browser])
+    except Exception:
+        pass
+    return args
+
+
 def parse(raw: str, timeout: int = 25) -> dict:
     """解析分享文案/链接；任何异常都降级为「文案 + 规范链接」，不阻断导入。"""
     share = clean_share_text(raw)
@@ -583,8 +683,11 @@ def parse(raw: str, timeout: int = 25) -> dict:
     if not exe:
         return result
     try:
+        cmd = [exe, "-J", "--no-playlist", "--skip-download", "--no-warnings"]
+        cmd.extend(_ytdlp_network_args())
+        cmd.append(canonical)
         p = subprocess.run(
-            [exe, "-J", "--no-playlist", "--skip-download", "--no-warnings", canonical],
+            cmd,
             capture_output=True, text=True, encoding="utf-8", errors="ignore",
             timeout=timeout, **_subprocess_kwargs(),
         )
@@ -773,7 +876,8 @@ def _open_pinned(url):
                 "User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 "AppleWebKit/537.36 Chrome/131.0 Safari/537.36")
-            connection.putheader("Referer", "https://www.bilibili.com/")
+            if _host_matches(host, ("bilibili.com", "hdslb.com", "b23.tv")):
+                connection.putheader("Referer", "https://www.bilibili.com/")
             connection.putheader("Accept", "image/*")
             connection.putheader("Connection", "close")
             connection.endheaders()
