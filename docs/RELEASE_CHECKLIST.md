@@ -37,9 +37,10 @@
 
 ## 3. 一键升版与打包发布
 
-1. **统一修改版本号（单一真源 `VERSION`）**：
+1. **统一修改版本号（桌面端与插件独立版本，互不耦合）**：
    ```powershell
-   python scripts/bump_version.py 2.1.4
+   python scripts/bump_version.py 2.1.4               # 只升桌面主体版本号（不动 Edge 插件）
+   python scripts/bump_version.py --extension 2.2.0   # 仅改动 extension/ 准备提审微软商店时单独升插件号
    python scripts/bump_version.py --check
    ```
 2. **提交版本改动并生成 `SOURCE_OFFER.md`**：

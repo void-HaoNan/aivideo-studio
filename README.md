@@ -6,7 +6,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | 2.1.3 |
+| 桌面端版本 | 2.1.3 |
+| 官方插件版本 | 2.1.2（独立版本号，[Edge 官方商店一键安装](https://microsoftedge.microsoft.com/addons/detail/kjigmjodcilfkbcbmiejgbhclifipgph)） |
 | 运行平台 | Windows 10/11 x64 |
 | 运行形态 | 本机 FastAPI 服务 + 系统浏览器界面 + 系统托盘；安装版附带独立命令行客户端 |
 | 原创代码许可 | `GPL-3.0-or-later` |
