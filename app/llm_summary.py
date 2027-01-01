@@ -442,8 +442,8 @@ def _emit_event(on_event, event):
         return
     try:
         on_event(event)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger("aivideo.summary").debug("流式事件回调异常（已忽略）：%s", _exc)
 
 
 def _stream_llm_with_usage(messages, timeout=180, json_mode=True, config=None,
@@ -1262,8 +1262,9 @@ def _build_prompt(vid, asr_override=None, ocr_override=None, visual_override=Non
             _gloss = _matched + _rule_hits
             if _gloss:
                 parts.append(f"\n【用户术语拼写参考（仅在内容实际提及时统一写法）】\n{'、'.join(_gloss)}")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger("aivideo.summary").warning(
+            "加载用户术语拼写参考失败（已跳过）：%s", _exc)
     if sources:
         parts.append("\n" + websearch.format_for_prompt(sources))
     parts.append("\n请按系统要求输出严格 json。")

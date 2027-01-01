@@ -1,0 +1,31 @@
+name: Release Tag Check
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+jobs:
+  validate-tag:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches VERSION and SOURCE_OFFER
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          python scripts/bump_version.py --check
+          python packaging/make_source_offer.py --check packaging/SOURCE_OFFER.md
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$ver") {
+            Write-Error "Tag $($env:GITHUB_REF_NAME) does not match VERSION (v$ver)"
+            exit 1
+          }
+          Write-Host "Release tag v$ver validated cleanly."

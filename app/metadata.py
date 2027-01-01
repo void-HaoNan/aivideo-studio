@@ -9,6 +9,7 @@ import http.client
 import io
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
@@ -16,9 +17,12 @@ import socket
 import ssl
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 import urllib.error
+
+log = logging.getLogger("aivideo.metadata")
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
@@ -465,7 +469,8 @@ def _fetch_bilibili_web_info(canonical: str, timeout: int = 10) -> dict:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8", errors="ignore"))
-    except Exception:
+    except Exception as exc:
+        log.warning("B站公开视频接口获取失败（%s）：%s", video_id, exc)
         return {}
     if not isinstance(payload, dict) or payload.get("code") not in (0, None):
         return {}
@@ -516,8 +521,8 @@ def fetch_bilibili_meta(url: str, timeout: int = 10) -> dict:
                 "thumbnail_url": thumb,
                 "duration": _numeric_duration(resolved.get("duration")),
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("B站 bit CLI 兜底解析不可用（%s）：%s", canonical, exc)
     return {}
 
 
@@ -762,6 +767,7 @@ def parse(raw: str, timeout: int = 25) -> dict:
         return result
     exe = yt_dlp_exe()
     if exe:
+        t0 = time.monotonic()
         try:
             cmd = [exe, "-J", "--no-playlist", "--skip-download", "--no-warnings"]
             cmd.extend(_ytdlp_network_args())
@@ -781,8 +787,15 @@ def parse(raw: str, timeout: int = 25) -> dict:
                     result.update(merged)
                     result["title"] = share["title"][:120]
                 result["source"] = canonical
-        except Exception:
-            pass
+            else:
+                err_tail = (p.stderr or "").strip().splitlines()[-1:] or [""]
+                log.warning(
+                    "yt-dlp 元数据解析返回 %s（耗时 %.2fs，%s）：%s",
+                    p.returncode, time.monotonic() - t0, canonical, err_tail[0][:200])
+        except Exception as exc:
+            log.warning(
+                "yt-dlp 元数据解析异常（耗时 %.2fs，%s）：%s",
+                time.monotonic() - t0, canonical, exc)
     # B 站 yt-dlp 匿名 -J 容易遇到风控/超时导致标题退化为裸 BV 号：
     # 当标题为空、仍为裸 BV/av 号或缺少作者/封面时，用 B 站公开详情接口 + bit CLI 兜底补全。
     if result["platform"] == "bilibili" and (
